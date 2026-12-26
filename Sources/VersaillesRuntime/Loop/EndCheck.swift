@@ -100,12 +100,14 @@ enum EndCheck {
         case offered(String)
         /// It asks whether to do more of what was just done, and the request goes on from it (`goesOn`).
         case offeredMore(String)
+        /// `done` came with the step that opened another page, while a later part of the request was never tried.
+        case untriedLaterPart
 
         /// Seen on the screen, which may be a moment behind: it is read again before it is held against the end.
         var isReadOnTheScreen: Bool {
             switch self {
             case .nothingWritten, .saveStillAsked, .nothingChanged, .noTimeOnReminder: true
-            case .nothingCopied, .unseen, .offered, .offeredMore: false
+            case .nothingCopied, .unseen, .offered, .offeredMore, .untriedLaterPart: false
             }
         }
     }
@@ -138,6 +140,7 @@ enum EndCheck {
             if RequestHints.asksForAReminderInTime(words), !showsTheTime(words, seen) { return .noTimeOnReminder }
             if asksToBeTold(words) || onlyOpenedTheWay(words, seen) || leftUnanswered(words, seen) || leftUntold(request, words, seen) || leftBlank(words, seen)
                 || leftUnwritten(request, seen) { return .unseen }
+            if leftUntriedLaterPart(request, seen) { return .untriedLaterPart }
             return changedNothing(seen) ? .nothingChanged : nil
         case let .answer(text):
             if leftUncopied(words, seen) { return .nothingCopied }
@@ -266,6 +269,35 @@ enum EndCheck {
     private static func leftForAnotherScreen(_ seen: Seen) -> Bool {
         guard let planned = seen.planned, let now = seen.now else { return false }
         return now.isAnotherPage(than: planned) || OnePressRequest.isAnotherWindow(now, than: planned)
+    }
+
+    /// "Abre http://…/loja.html e clica em Continuar": `done` in the same answer that opened the page, with nothing
+    /// in the steps for the part after it. The new round sees the page and can try that part. A request whose later
+    /// part was written, clicked or copied in the same answer is already done; so is one with no later part.
+    private static func leftUntriedLaterPart(_ request: String, _ seen: Seen) -> Bool {
+        let actedJustNow = seen.worked.last.map { $0.byModel && $0.round == seen.round } == true
+        guard actedJustNow, leftForAnotherScreen(seen) else { return false }
+        let words = RequestHints.words(request)
+        // The part after the first joining word ("e", "and", "depois", "then", or a comma) is what was left over.
+        // URLs, addresses and amounts have no joining word, nor do they begin a new part.
+        let joiners = Set(["e", "and", "depois", "entao", "then", "ai", "after"])
+        let said = plain(request)
+        guard let join = said.range(of: #"(?:,|;|\s(?:e|and|depois|entao|then|ai|after))\s+"#, options: .regularExpression),
+              !said[..<join.lowerBound].trimmingCharacters(in: .whitespaces).isEmpty,
+              !said[join.upperBound...].trimmingCharacters(in: .whitespaces).isEmpty,
+              let at = words.firstIndex(where: { joiners.contains($0) || ["quando", "antes", "sem", "por", "mas"].contains($0) }),
+              words.dropFirst(at + 1).contains(where: { CalledByName.isVerbOfAnOrder($0) }) else { return false }
+        // A step aimed at the page (a click, a key, a text) is what tries the later part, whatever its target was
+        // called. Opening a page, activating an app or waiting is only the way to it.
+        let tried = seen.worked.contains { worked in
+            worked.byModel && {
+                switch worked.action {
+                case .openApplication, .openURL, .activate, .wait: false
+                default: true
+                }
+            }()
+        }
+        return !tried
     }
 
     /// "Entra no primeiro e me diz o preço": `done` never says it, `answer` does. "Responde e diz que vou" is to be written.
@@ -550,7 +582,7 @@ extension EndCheck.Doubt {
         case .noTimeOnReminder:
             "The reminder shows no day or hour on this screen yet. Set what the request says in its date and time controls and see it there. If it "
                 + "is there, write only done."
-        case .unseen:
+        case .unseen, .untriedLaterPart:
             "Your last answer ended before you saw the screen its steps left. This is it: go on with what the request still asks for, and what it "
                 + "asks to be told goes in answer. Ask only for a fact the person alone has. If nothing is left, write only done."
         case let .offered(text):
@@ -580,6 +612,8 @@ extension EndCheck.Doubt {
             appText("Não vi a data no lembrete. Confira se ela ficou marcada.", "I did not see the date on the reminder. Check that it was set.")
         case .unseen, .offered, .offeredMore:
             nil
+        case .untriedLaterPart:
+            appText("Não terminei: ainda faltou a última parte do pedido.", "I didn't finish: the last part of the request is still missing.")
         }
     }
 
@@ -591,7 +625,7 @@ extension EndCheck.Doubt {
         case .saveStillAsked: "save-still-asked"
         case .nothingChanged: "nothing-changed"
         case .noTimeOnReminder: "no-time-on-reminder"
-        case .unseen: "unseen"
+        case .unseen, .untriedLaterPart: "unseen"
         case .offered: "offered"
         case .offeredMore: "offered-more"
         }

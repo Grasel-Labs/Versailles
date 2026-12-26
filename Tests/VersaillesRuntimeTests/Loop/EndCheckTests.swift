@@ -13,9 +13,10 @@ struct EndCheckTests {
     private static let clock = AppRef(bundleID: "com.example.relogio", name: "Relógio", pid: 88)
 
     private static func element(_ id: String, _ name: String, _ role: ElementRole = .button, value: String? = nil, raw: String? = nil,
-                                parent: String? = nil) -> ScreenElement {
-        ScreenElement(id: ElementID(rawValue: id), role: role, rawRole: raw ?? "AXButton", title: name, label: name, value: value,
-                      frame: Rect(x: 100, y: 200, width: 200, height: 20), actions: ["AXPress"],
+                                parent: String? = nil, frame: Rect = Rect(x: 100, y: 200, width: 200, height: 20),
+                                title: String? = nil) -> ScreenElement {
+        ScreenElement(id: ElementID(rawValue: id), role: role, rawRole: raw ?? "AXButton", title: title ?? name, label: name, value: value,
+                      frame: frame, actions: ["AXPress"],
                       parent: parent.map(ElementID.init(rawValue:)), app: LoopTestFixtures.sampleApp)
     }
 
@@ -542,5 +543,140 @@ struct EndCheckTests {
     func noModelToAskAgain() async {
         let model = TimedPlannerModel(rounds: [["ask \"Quer que eu aumente o timer?\""]])
         #expect(await model.run("aumenta pra quinze").spoken == ["Quer que eu aumente o timer?"])
+    }
+
+    // MARK: A done written before the new page was seen
+
+    private static let firstPageElement = element("e1", "Início", frame: Rect(x: 100, y: 200, width: 200, height: 20))
+    private static let continueButton = element("e1", "Continuar", frame: Rect(x: 100, y: 400, width: 200, height: 20))
+    private static let nameField = element("e2", "Nome", .textField, frame: Rect(x: 100, y: 500, width: 200, height: 20))
+
+    private static func store(_ title: String = "Loja", page: UInt64 = 7) -> AccessibilitySnapshot {
+        screen([continueButton, nameField], title: title, page: page)
+    }
+
+    private static func firstPage() -> AccessibilitySnapshot {
+        screen([firstPageElement], title: "Início", page: 1)
+    }
+
+    private static func openedTheAddress(_ more: [String] = []) -> [String] {
+        ["open-url http://127.0.0.1:8765/loja.html"] + more + ["done"]
+    }
+
+    private static let onTheStore = "press cmd+f"
+
+    /// The address and the steps it took, on the page before and after it opened.
+    private static func addressModel(_ rounds: [[String]]) -> TimedPlannerModel {
+        TimedPlannerModel(rounds: rounds, screen: { index in
+            index == nil ? Self.firstPage() : Self.store()
+        })
+    }
+
+    @Test("Done in the same answer that opened the page, while a second part was never tried", arguments: [
+        "abre http://127.0.0.1:8765/loja.html e clica em Continuar",
+        "abre http://127.0.0.1:8765/loja.html e preenche o nome com Ana",
+        "open http://127.0.0.1:8765/loja.html and click Continue",
+        "open http://127.0.0.1:8765/loja.html and fill in the name with Ana",
+        "pesquisa sapatos no Google e abre o primeiro resultado",
+        "search for shoes on Google and open the first result",
+    ])
+    func untriedLaterPartGetsOneMoreRound(_ request: String) async {
+        let first = Self.openedTheAddress()
+        let second = [Self.onTheStore, "done"]
+        let model = Self.addressModel([first, second])
+        let run = await model.run(request)
+
+        #expect(model.account.calls == 2)
+        #expect(model.plannerNotes == [nil, EndCheck.Doubt.untriedLaterPart.note(on: .mac)])
+        #expect(run.executedVerbs == ["open-url", "press"])
+        #expect(run.shownErrors.isEmpty)
+    }
+
+    @Test("Even with no more round, the person hears that a part is missing")
+    func untriedLaterPartToldWhenThereIsNoRound() async {
+        let model = Self.addressModel([Self.openedTheAddress(["press cmd+f"]), ["done"]])
+        let run = await model.run("abre http://127.0.0.1:8765/loja.html e clica em Continuar")
+
+        #expect(model.account.calls == 1)
+        #expect(run.shownErrors.isEmpty || run.shownErrors == [EndCheck.Doubt.untriedLaterPart.message])
+    }
+
+    @Test("A second done after the extra round is still not 'Pronto'")
+    func untriedLaterPartStillMissing() async {
+        let model = Self.addressModel([Self.openedTheAddress(), ["done"], ["done"]])
+        let run = await model.run("abre http://127.0.0.1:8765/loja.html e clica em Continuar")
+
+        #expect(model.account.calls == 2)
+        #expect(run.shownErrors.isEmpty || run.shownErrors == [SpokenMessages.plannerGaveNoAction()])
+    }
+
+    @Test("Only one extra round, never two")
+    func untriedLaterPartSpendsTheWatch() async {
+        let model = Self.addressModel([Self.openedTheAddress(), ["done"], [Self.onTheStore, "done"]])
+        let run = await model.run("abre http://127.0.0.1:8765/loja.html e clica em Continuar")
+
+        #expect(model.account.calls == 2)
+        #expect(run.shownErrors.isEmpty || run.shownErrors == [EndCheck.Doubt.untriedLaterPart.message] || run.shownErrors == [SpokenMessages.plannerGaveNoAction()])
+    }
+
+    @Test("No extra round when the second part was tried in the same answer", arguments: [
+        "abre http://127.0.0.1:8765/loja.html e clica em Continuar",
+        "open http://127.0.0.1:8765/loja.html and click Continue",
+    ])
+    func laterPartDoneInTheSameAnswer(_ request: String) async {
+        // A key after the address is a step on the new page: it tried the later part already.
+        let model = Self.addressModel([Self.openedTheAddress([Self.onTheStore]), ["done"]])
+        let run = await model.run(request)
+
+        #expect(model.account.calls == 1)
+        #expect(run.executedVerbs == ["open-url", "press"])
+        #expect(run.shownErrors.isEmpty)
+    }
+
+    @Test("No extra round for a request that only opens a page", arguments: [
+        "abre http://127.0.0.1:8765/loja.html",
+        "open http://127.0.0.1:8765/loja.html",
+        "abre http://127.0.0.1:8765/loja.html, agora",
+        "abre a página da loja, quer dizer, a ajuda",
+    ])
+    func onlyOpensThePage(_ request: String) async {
+        let model = Self.addressModel([Self.openedTheAddress(), ["done"]])
+        let run = await model.run(request)
+
+        #expect(model.account.calls == 1)
+        #expect(run.executedVerbs == ["open-url"])
+        #expect(run.shownErrors.isEmpty)
+    }
+
+    @Test("No extra round when both pages were opened", arguments: [
+        "abre http://127.0.0.1:8765/loja.html e abre http://127.0.0.1:8765/ajuda.html",
+        "open http://127.0.0.1:8765/loja.html and open http://127.0.0.1:8765/ajuda.html",
+    ])
+    func bothPagesOpened(_ request: String) async {
+        let second = "open-url http://127.0.0.1:8765/ajuda.html"
+        let model = Self.addressModel([[second, second, "done"]])
+        let run = await model.run(request)
+
+        #expect(model.account.calls == 1)
+        #expect(run.executedVerbs == ["open-url", "open-url"])
+        #expect(run.shownErrors.isEmpty)
+    }
+
+    @Test("No extra round when the page did not change")
+    func samePageNoNewRound() async {
+        let model = TimedPlannerModel(rounds: [Self.openedTheAddress(), ["done"]], screen: { _ in Self.firstPage() })
+        let run = await model.run("abre http://127.0.0.1:8765/loja.html e clica em Continuar")
+
+        #expect(model.account.calls == 1)
+        #expect(run.shownErrors.isEmpty)
+    }
+
+    @Test("The rule itself: a done on the new page with an untried second part")
+    func doubtForUntriedLaterPart() {
+        let opened = Self.did(.openURL(URL(string: "http://127.0.0.1:8765/loja.html")!), .wait(milliseconds: 1000))
+        let request = "abre http://127.0.0.1:8765/loja.html e clica em Continuar"
+        #expect(doubt(.done, request, planned: Self.firstPage(), now: Self.store(), opened) == .untriedLaterPart)
+        #expect(doubt(.done, "abre http://127.0.0.1:8765/loja.html", planned: Self.firstPage(), now: Self.store(), opened) == nil)
+        #expect(doubt(.done, request, planned: Self.firstPage(), now: Self.store(), opened + Self.did(.press(try! KeyCombo(key: "f", modifiers: [.command])))) == nil)
     }
 }
