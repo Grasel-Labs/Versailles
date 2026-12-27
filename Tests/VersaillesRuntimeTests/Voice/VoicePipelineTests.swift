@@ -825,8 +825,8 @@ struct VoicePipelineTests {
         #expect(await !output.isPlaying)
     }
 
-    @Test(.timeLimit(.minutes(5)))
-    func oneLoudLevelSampleDoesNotBargeInButSustainedSpeechDoes() async throws {
+    @Test(.timeLimit(.minutes(5)), arguments: 1...30)
+    func oneLoudLevelSampleDoesNotBargeInButSustainedSpeechDoes(round: Int) async throws {
         // The sustain time is measured on a clock the test moves, and each chunk is awaited until the pipeline has
         // handled it, so the outcome never depends on how busy the machine is (it used to use real sleeps and
         // could hang on a level it started listening for too late).
