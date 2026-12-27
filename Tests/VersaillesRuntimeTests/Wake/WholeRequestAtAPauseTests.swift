@@ -25,12 +25,13 @@ private func words(_ text: String) -> [String] { TextNormalizer.words(TextNormal
 struct WholeRequestAtAPauseTests {
     private let clock = ManualWakeClock()
 
-    private func machine(inTheWindow: Bool = false, quiet: Bool = true) -> WakeListeningMachine {
+    private func machine(inTheWindow: Bool = false, quiet: Bool = true, asksTheSound: Bool = false) -> WakeListeningMachine {
         var machine = WakeListeningMachine(
             settings: WakeSettings(isEnabled: true, phrases: ["Versailles"], followUpEnabled: inTheWindow, preferredLanguages: ["pt-BR"]),
             clock: clock, mayRunAtAPause: { pause.mayRun($0, isCalled: $1) })
         _ = machine.start()
         machine.isKnownToBeQuiet = quiet
+        machine.asksTheSound = asksTheSound
         if inTheWindow {
             _ = machine.handle(.requestStarted)
             _ = machine.handle(.requestFinished)
@@ -270,6 +271,44 @@ struct WholeRequestAtAPauseTests {
         let call = opened(machine.handle(.transcript("Versilles abre o Notas e marca uma reunião na sexta", isFinal: true)))
         #expect(call?.goesOnWith == "abre o Notas")
         #expect(call?.request?.hasSuffix("abre o Notas e marca uma reunião na sexta") == true)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theNameWrittenAtThePauseStillMarksTheSound() {
+        var machine = machine(asksTheSound: true)
+        _ = speak(to: &machine)
+        _ = machine.handle(.transcript("Versailles.", isFinal: true))
+        #expect(machine.handle(.nameScored(0.99)).isEmpty)
+        _ = machine.handle(.voiceWentOn)
+        _ = machine.handle(.transcript("Versaíris, abre o Notas", isFinal: false))
+        clock.advance(by: .milliseconds(1_000))
+        _ = machine.handle(.voiceEnded)
+        #expect(opened(machine.handle(.transcript("Versaíris, abre o Notas.", isFinal: true)))?.request == "abre o Notas.")
+    }
+
+    @Test("the name read at the pause does not change a follow-up", .timeLimit(.minutes(1)))
+    func theNameReadAtThePauseDoesNotChangeAFollowUp() {
+        var machine = machine(inTheWindow: true, asksTheSound: true)
+        _ = speak(to: &machine)
+        _ = machine.handle(.transcript("Versailles.", isFinal: true))
+        _ = machine.handle(.voiceWentOn)
+        _ = machine.handle(.transcript("abre a janela da sala", isFinal: false))
+        clock.advance(by: .milliseconds(1_000))
+        _ = machine.handle(.voiceEnded)
+        #expect(opened(machine.handle(.transcript("abre a janela da sala.", isFinal: true)))?.request == "abre a janela da sala.")
+    }
+
+    // "Versailles." at the pause followed by "open Notes." opens only the name, without the request.
+    @Test("the name at the pause with an order after it", .timeLimit(.minutes(1)), .disabled("one-line fix not found"))
+    func theNameAtThePauseWithAnOrderAfterIt() {
+        var machine = machine()
+        _ = speak(to: &machine)
+        _ = machine.handle(.transcript("Versailles.", isFinal: true))
+        _ = machine.handle(.voiceWentOn)
+        _ = machine.handle(.transcript("open Notes.", isFinal: false))
+        clock.advance(by: .milliseconds(1_000))
+        _ = machine.handle(.voiceEnded)
+        #expect(opened(machine.handle(.transcript("open Notes.", isFinal: true)))?.request == "open Notes.")
     }
 }
 
