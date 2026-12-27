@@ -492,3 +492,47 @@ extension WindowsPillTests {
     }
 }
 #endif
+
+// ---- Só da sessão de tela (não vai para o PR) ----
+
+#if os(Windows)
+extension WindowsPillTests {
+    @MainActor
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VERSAILLES_PICTURES"] != nil)) func sessaoLogin() async throws {
+        let folder = URL(fileURLWithPath: (ProcessInfo.processInfo.environment["VERSAILLES_PICTURES"] ?? "") + "/")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var guide: [(name: String, lines: [SettingsLine])] = []
+        for (name, waits, answer) in [("codigo", true, nil), ("conectado", false, nil), ("negado", false, (400, #"{"error":"access_denied"}"#))] as [(String, Bool, (Int, String)?)] {
+            let bench = try await opened(saved: [], waits: waits)
+            defer { bench.end() }
+            try bench.serve(token: answer)
+            await bench.settings.show(welcome: true)
+            await bench.take("welcome.next\t", "welcome.next\t", "welcome.skip\t", "provider.add\t", "provider.addKind:quebraGalho\t")
+            if waits {
+                guide.append(("entrar", await bench.settings.lines))
+                await bench.waitForTheCode()
+                await bench.heard()
+            } else {
+                await bench.signIn()
+            }
+            guide.append((name, await bench.settings.lines))
+        }
+        let pages = try await moments("pt-BR")
+        for light in [true, false] {
+            try withWindows(light: light) {
+                let settings = HiddenSettings(pages[0].lines, .providers)
+                defer { settings.host.stop() }
+                for (tall, height) in [("", 554), ("inteira-", 1100)] {
+                    settings.size(864, height, scale: 192)
+                    for (kind, section, all) in [("ajustes", SettingsSection.providers, pages), ("assistente", nil, guide)] as [(String, SettingsSection?, [(name: String, lines: [SettingsLine])])] {
+                        for (name, lines) in all {
+                            settings.open(lines, section)
+                            try picture(of: #require(settings.window)).write(to: folder.appendingPathComponent("login-\(tall)\(light ? "claro" : "escuro")-\(kind)-\(name).png"))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+#endif
