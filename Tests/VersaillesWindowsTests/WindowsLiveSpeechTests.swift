@@ -283,9 +283,9 @@ struct WindowsLiveSpeechTests {
         bench.clock.goOn(until: .seconds(7))
         await pollWhile { await bench.voice.live?.live.hasRequestRunning != true }
         bench.gate.letGo()
-        await bench.opens(2)
+        try await bench.opens(2)
         #expect(bench.opened == [Self.notepad, Self.painting])
-        await bench.end()
+        try await bench.end()
     }
 
     /// Only what asks for something waits.
@@ -299,7 +299,7 @@ struct WindowsLiveSpeechTests {
         #expect(await bench.session.wasStopped)
         bench.gate.letGo()
         #expect(bench.opened == [])
-        await bench.end()
+        try await bench.end()
     }
 
     private static let twoOrders = "Abre o bloco de notas e abre a pintura."
