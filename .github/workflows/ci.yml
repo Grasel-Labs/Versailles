@@ -110,7 +110,7 @@ jobs:
         run: |
           apt-get -qq update
           apt-get -qq install -y --no-install-recommends libglib2.0-dev libsecret-1-dev libgcrypt20-dev libpng-dev \
-            libturbojpeg0-dev libpulse-dev libsqlite3-dev espeak-ng locales dpkg-dev python3 gjs gir1.2-gtk-4.0 \
+            libpulse-dev libsqlite3-dev espeak-ng locales dpkg-dev python3 gir1.2-gtk-4.0 \
             gir1.2-adw-1 xvfb xauth > /dev/null
           localedef -i pt_BR -f UTF-8 pt_BR.UTF-8
       # Another compiler, system, folder or Package.swift means another key, so the build starts from nothing.
@@ -161,6 +161,7 @@ jobs:
           }
       # It skips what it cannot do and still passes, so a skip fails here.
       - name: Test the Linux package and the window of Settings
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           xvfb-run -a bash scripts/tests/package-linux-test.sh 2>&1 | tee "$RUNNER_TEMP/package-linux.log"
