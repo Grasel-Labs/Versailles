@@ -190,7 +190,10 @@ extension WindowsSessionAssembly {
 
     func connectVoice(to dependencies: inout SessionCoordinator.Dependencies) {
         dependencies.measureVoice = { [weak self] in await self?.whoSaid($0, at: $1) }
-        dependencies.voiceFailureMessage = { LinuxSpeech.whyItFailed($0) }
+        dependencies.voiceFailureMessage = { [weak self] in
+            // The words were kept for a model that never came: nobody read them.
+            LinuxSpeech.whyItFailed($0) ?? (self?.modelOfTheVoice == .failed ? VoiceProblem.preparationFailed.message(on: .linux) : nil)
+        }
         dependencies.sound = listeningVolume
         // Behind a locked screen no microphone opens and no request begins.
         dependencies.confirmPresent = { [voiceSession] in voiceSession.isPresent() }
@@ -566,13 +569,16 @@ extension WindowsSessionAssembly {
 
     // MARK: - What hears and what speaks
 
+    /// How the one that was last used is.
+    var modelOfTheVoice: WindowsParakeet.Phase { stateLock.withLock { voiceState.parakeet?.phase } ?? .out }
+
     /// The model chosen for this computer. With none in use, it leaves the memory.
     func parakeetInUse() -> WindowsParakeet? {
         let models = voiceModels, model = models.inUse, folder = model.flatMap(models.folder(of:))
         return stateLock.withLock {
             if voiceState.parakeet?.folder != folder {
                 // Settings then offers to download it again.
-                voiceState.parakeet = folder.map { WindowsParakeet(folder: $0, onLoadFailed: { Task { if let model { await models.markDamaged(model.id) } } }) }
+                voiceState.parakeet = folder.map { WindowsParakeet(folder: $0, hooks: test.parakeet, onLoadFailed: { Task { if let model { await models.markDamaged(model.id) } } }) }
             }
             return voiceState.parakeet
         }

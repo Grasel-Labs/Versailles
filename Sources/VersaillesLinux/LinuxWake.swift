@@ -6,18 +6,14 @@ import VersaillesRuntime
 // Called by the name.
 extension WindowsSessionAssembly {
     /// Between requests. It shows itself, so it needs somewhere to.
-    func listenForTheName(showingOn uiHost: WindowsUIHost) -> NameListening {
+    func listenForTheName(showingOn uiHost: WindowsUIHost) -> NameListening { NameListening(app: callsByName(showingOn: uiHost), tail: tail) }
+
+    func callsByName(showingOn uiHost: WindowsUIHost) -> NameListening.App {
         let tail = tail
-        return NameListening(app: .init(
-            recognizer: { [weak self] in
-                guard self?.parakeetInUse() != nil else { return nil }
-                // Whichever is in use when somebody speaks.
-                return SpeechProviderWakeRecognizer(provider: WindowsParakeetProvider(hear: { [weak self] in
-                    guard let engine = self?.parakeetInUse() else { throw VersaillesError.providerUnavailable("No voice model") }
-                    return try await engine.read($0)
-                }, reserve: nil), isOnDevice: true)
-            },
-            microphone: { NameMicrophone(tail: tail) },
+        let model: @Sendable () -> WindowsParakeet.Phase = { [weak self] in self?.modelOfTheVoice ?? .out }
+        return .init(
+            recognizer: { [weak self] in self?.nameRecognizer() },
+            microphone: { NameMicrophone(tail: tail, model: model) },
             knownVoiceLevel: { MicrophoneVoiceMemory().level },
             soundPlaying: { CoreAudioPlaybackProbe.anotherProcessIsAudible() },
             whoSaid: { [weak self] in await self?.whoSaid([$0.phrase, $0.request].compactMap { $0 }.joined(separator: " "), at: $0.wordTimes) },
@@ -39,7 +35,23 @@ extension WindowsSessionAssembly {
             open: { [weak self] in await self?.called($0, locks: $1) ?? false },
             isResting: { [weak self] in await self?.isResting() ?? true },
             requestMicrophoneOpened: { [microphone] in for await _ in microphone.level { return } },
-            locks: { [voiceSession] in voiceSession.locks }), tail: tail)
+            model: model,
+            tellNotListening: { [weak self] in
+                self?.uiOverlay?.showNotice(WakeSettingsText.notListeningTitle(), WakeSettingsText.notListeningDetail(.recognizerFailed, on: .linux)) == true
+            },
+            locks: { [voiceSession] in voiceSession.locks })
+    }
+
+    /// Nil with no model on this computer.
+    func nameRecognizer() -> (any WakeRecognizer)? {
+        guard let engine = parakeetInUse() else { return nil }
+        // In the memory before anybody calls, and tried again when it could not load.
+        engine.prepare()
+        // Whichever is in use when somebody speaks.
+        return SpeechProviderWakeRecognizer(provider: WindowsParakeetProvider(hear: { [weak self] in
+            guard let engine = self?.parakeetInUse() else { throw VersaillesError.providerUnavailable("No voice model") }
+            return try await engine.read($0)
+        }, reserve: nil), isOnDevice: true)
     }
 
     /// Somebody said the name. With a request it is done, and otherwise listened to. False: something else goes on, or the screen

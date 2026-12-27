@@ -95,6 +95,7 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 ## Voz
 
 - **O modelo** (Parakeet, pelo sherpa-onnx) é um só para o app inteiro e sai da memória 5 min depois do último uso. Fica enquanto “Manter a voz sempre pronta” ou “Acionar pela voz” está ligado (cerca de 1 GB). A sessão que o usa é a do Mac, `ParakeetSpeechSession`.
+- **O que é dito enquanto o modelo carrega** não se perde. O pedido pelo atalho espera na fila do próprio modelo. A chamada pelo nome espera no `NameMicrophone`, com a idade de cada pedaço de som, porque o `WakeListener` desiste de uma frase em menos tempo do que uma carga leva. Guarda pelo menos os últimos 10 s. Se a carga falha, a pílula avisa e o microfone do nome fecha até a próxima tentativa.
 - **Só o pedido sai.** Quem usa um serviço de voz da internet manda para ele só a frase dita depois do atalho. O que o microfone ouve por conta própria (a conversa aberta, a resposta a uma pergunta, o que vem depois do nome) é lido aqui ou por ninguém: é o `OnlyTheRequestLeaves` do Windows. Sem um modelo neste computador para o idioma da pessoa, o microfone não abre sozinho.
 - **Uma thread.** Com mais, o motor gira meio segundo depois de cada leitura: quatro gastavam 4,9 s de processador para ler 3 s de som, e uma gasta 0,18 s.
 - **O idioma.** O modelo descobre o idioma pelo som, e uma frase curta não basta: “para” saía “But”, e o nome, “Версай”. `ParakeetOpening` põe antes do som algumas palavras do eSpeak no idioma da pessoa e tira do texto o que veio delas.

@@ -35,6 +35,10 @@ actor NameListening {
         var isResting: @Sendable () async -> Bool
         /// The microphone of the request gives sound: until then the one of the name stays open.
         var requestMicrophoneOpened: @Sendable () async -> Void = {}
+        /// The one that reads the sentences.
+        var model: @Sendable () -> WindowsParakeet.Phase = { .ready }
+        /// It cannot load: nobody is heard, and nothing else would tell. False: there was no room to say it.
+        var tellNotListening: @Sendable () -> Bool = { true }
         /// How many times the screen locked: what was heard before one of them is nobody's call after it.
         var locks: @Sendable () -> Int = { 0 }
         var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
@@ -56,6 +60,8 @@ actor NameListening {
     private var locks = 0
     /// Of the microphone, in a row.
     private var failures = 0
+    /// The person knows that the voice model does not load.
+    private var saidWhy = false
     private var ending: Task<Void, Never>?, retrying: Task<Void, Never>?
     /// One thing at a time, in the order they came.
     private var last: Task<Void, Never>?
@@ -135,14 +141,16 @@ actor NameListening {
         WindowsTrace.log("name: not listening")
     }
 
-    private func microphoneWorks() { failures = 0 }
+    private func microphoneWorks() { (failures, saidWhy) = (0, false) }
 
     private func microphoneFailed() {
         guard retrying == nil, listener != nil else { return }
         // With no microphone at all, less and less often: 5 s, 10 s… 5 min.
         let wait = min(300, 5 << min(failures, 6))
         failures += 1
-        WindowsTrace.log("name: no microphone, again in \(wait) s")
+        let isTheModel = app.model() == .failed
+        WindowsTrace.log("name: no \(isTheModel ? "voice model" : "microphone"), again in \(wait) s")
+        if isTheModel, !saidWhy { saidWhy = app.tellNotListening() }
         retrying = Task {
             try? await app.sleep(.seconds(wait))
             retrying = nil
@@ -232,13 +240,17 @@ final class NameMicrophone: WakeAudioSource, @unchecked Sendable {
     private let microphone: any AudioInput
     private let tail: MicrophoneTail
     private let mayOpen: @Sendable () -> Bool
+    private let model: @Sendable () -> WindowsParakeet.Phase
     private let lock = NSLock()
     private var reading: Task<Void, Never>?
     private var gaveWay = false
 
+    /// `model`: how the one that reads is. While it loads, what is heard waits here with its age: the listening counts the time of a
+    /// sentence from when it gets it, and gives up in less than a load takes. When it cannot load, this closes.
     init(_ microphone: any AudioInput = WindowsAudioInput.ofTheName, tail: MicrophoneTail,
-         mayOpen: @escaping @Sendable () -> Bool = { versailles_win_has_microphone() != 0 }) {
-        (self.microphone, self.tail, self.mayOpen) = (microphone, tail, mayOpen)
+         mayOpen: @escaping @Sendable () -> Bool = { versailles_win_has_microphone() != 0 },
+         model: @escaping @Sendable () -> WindowsParakeet.Phase = { .ready }) {
+        (self.microphone, self.tail, self.mayOpen, self.model) = (microphone, tail, mayOpen, model)
     }
 
     func startWakeListening() async throws -> AsyncStream<WakeAudioFrame> {
@@ -251,16 +263,21 @@ final class NameMicrophone: WakeAudioSource, @unchecked Sendable {
             throw error
         }
         let (frames, frame) = AsyncStream<WakeAudioFrame>.makeStream(bufferingPolicy: .bufferingNewest(MicrophoneTail.piecesWaiting))
-        let task = Task { [tail] in
+        let task = Task { [tail, model] in
+            var waiting: [MicrophoneTail.Heard] = []
             do {
                 for try await chunk in sound {
-                    let gaveWay = self.lock.withLock { self.gaveWay }
+                    let gaveWay = self.lock.withLock { self.gaveWay }, model = model()
                     let heard = tail.take(chunk, level: ChunkRMSLevel.level(of: chunk), from: .wake, keeps: tail.isKept, isRead: !gaveWay)
-                    guard !gaveWay, let end = heard.last?.chunk.hostTimeNanos else { continue }
-                    for piece in heard {
+                    guard !gaveWay else { waiting = []; continue }
+                    waiting = Array((waiting + heard).suffix(MicrophoneTail.piecesWaiting))
+                    if model == .failed { await self.microphone.stop(); break }
+                    guard model != .loading, let end = waiting.last?.chunk.hostTimeNanos else { continue }
+                    for piece in waiting {
                         let age = end - min(end, piece.chunk.hostTimeNanos)
                         frame.yield(WakeAudioFrame(chunk: piece.chunk, level: piece.level, age: .nanoseconds(Int64(clamping: age))))
                     }
+                    waiting = []
                 }
             } catch {}
             tail.closed(.wake)

@@ -9,28 +9,48 @@ import VersaillesRuntime
 /// memory and 1–2 s to load, so one engine serves every session, and leaves the memory some time after the last one. The person
 /// speaks meanwhile: a request is seldom over before it is loaded.
 final class WindowsParakeet: @unchecked Sendable {
+    /// What the engine asks of the library, and how long an unused model stays: a test puts its own in its place.
+    struct Hooks: Sendable {
+        // More threads spin for half a second after each reading, and nothing here can tell them not to: four took 4.9 s of
+        // processor to read 3 s of sound in 0.11 s, and one takes 0.18 s for both.
+        var load: @Sendable (URL) -> UnsafeMutableRawPointer? = { versailles_win_parakeet_load(VoiceEngine.sherpa(in: $0), nativePath($0), 1) }
+        var unload: @Sendable (UnsafeMutableRawPointer?) -> Void = { versailles_win_parakeet_unload($0) }
+        var read: @Sendable (UnsafeMutableRawPointer?, [Float]) -> ParakeetReading? = { handle, samples in
+            guard let heard = versailles_win_parakeet_transcribe(handle, samples, Int32(samples.count), 16_000) else { return nil }
+            defer { versailles_win_free(heard) }
+            return WindowsParakeet.reading(String(cString: heard), of: samples.count)
+        }
+        var idle: DispatchTimeInterval = .seconds(300)
+    }
+
     let folder: URL
     private let queue = DispatchQueue(label: "versailles.parakeet", qos: .userInitiated)
-    private let idle: DispatchTimeInterval
+    private let hooks: Hooks
     private let keep: @Sendable () -> Bool
     private let onLoadFailed: @Sendable () -> Void
+    /// For who may not wait for the queue.
+    enum Phase: Sendable { case out, loading, ready, failed }
+    private let now = OSAllocatedUnfairLock(initialState: Phase.out)
+    var phase: Phase { now.withLock { $0 } }
     // On the queue only.
     private var handle: UnsafeMutableRawPointer?
     private var cannotLoad = false
     private var leaving: DispatchWorkItem?
 
     /// `keep`: it stays, by choice or because somebody may call at any moment.
-    init(folder: URL, idle: DispatchTimeInterval = .seconds(300),
+    init(folder: URL, hooks: Hooks = Hooks(),
          keep: @escaping @Sendable () -> Bool = { VoiceModelResidency.keepVoiceModelLoaded() || WakeSettings.load().isActive },
          onLoadFailed: @escaping @Sendable () -> Void = {}) {
-        (self.folder, self.idle, self.keep, self.onLoadFailed) = (folder, idle, keep, onLoadFailed)
+        (self.folder, self.hooks, self.keep, self.onLoadFailed) = (folder, hooks, keep, onLoadFailed)
         if keep() { prepare() }
     }
 
-    deinit { versailles_win_parakeet_unload(handle) }
+    deinit { hooks.unload(handle) }
 
     /// Somebody is about to speak, or `keep` changed: loads out of the way.
     func prepare() {
+        // From now on, and not when the queue gets there: the person may already speak.
+        now.withLock { if $0 != .ready { $0 = .loading } }
         queue.async { [self] in
             cannotLoad = false
             _ = loaded()
@@ -44,10 +64,10 @@ final class WindowsParakeet: @unchecked Sendable {
     private func loaded() -> UnsafeMutableRawPointer? {
         guard handle == nil, !cannotLoad else { return handle }
         let started = Date()
-        // More threads spin for half a second after each reading, and nothing here can tell them not to: four took 4.9 s of
-        // processor to read 3 s of sound in 0.11 s, and one takes 0.18 s for both.
-        handle = versailles_win_parakeet_load(VoiceEngine.sherpa(in: folder), nativePath(folder), 1)
+        now.withLock { $0 = .loading }
+        handle = hooks.load(folder)
         cannotLoad = handle == nil
+        now.withLock { [cannotLoad] in $0 = cannotLoad ? .failed : .ready }
         WindowsTrace.log(cannotLoad ? "parakeet: could not load the model" : "parakeet: ready in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
         if cannotLoad { onLoadFailed() }
         return handle
@@ -57,12 +77,13 @@ final class WindowsParakeet: @unchecked Sendable {
         leaving?.cancel()
         let item = DispatchWorkItem { [weak self] in
             guard let self, handle != nil, !keep() else { return }
-            versailles_win_parakeet_unload(handle)
+            hooks.unload(handle)
             handle = nil
+            now.withLock { $0 = .out }
             WindowsTrace.log("parakeet: left the memory")
         }
         leaving = item
-        queue.asyncAfter(deadline: .now() + idle, execute: item)
+        queue.asyncAfter(deadline: .now() + hooks.idle, execute: item)
     }
 
     /// The words in 16 kHz samples and when each was said; empty when there are none. While the model loads, it waits: the
@@ -72,11 +93,10 @@ final class WindowsParakeet: @unchecked Sendable {
         return try await withCheckedThrowingContinuation { continuation in
             queue.async { [self] in
                 defer { leaveLater() }
-                guard let heard = versailles_win_parakeet_transcribe(loaded(), samples, Int32(samples.count), 16_000) else {
+                guard let reading = hooks.read(loaded(), samples) else {
                     return continuation.resume(throwing: VersaillesError.providerUnavailable("Parakeet gave no answer"))
                 }
-                defer { versailles_win_free(heard) }
-                continuation.resume(returning: Self.reading(String(cString: heard), of: samples.count))
+                continuation.resume(returning: reading)
             }
         }
     }

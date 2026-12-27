@@ -265,6 +265,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         var router: (@Sendable (any TurnRouter) -> any TurnRouter)?
         /// In the place of the models and the services that write what is said.
         var recognizer: (any OnDeviceSpeechRecognizing)?
+        /// The library of the voice model.
+        var parakeet = WindowsParakeet.Hooks()
     }
 
     // MARK: - Platform ports (public so the app shell and CLI can reach them)
