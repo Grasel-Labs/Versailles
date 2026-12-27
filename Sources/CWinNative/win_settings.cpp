@@ -514,6 +514,39 @@ bool waits(std::function<void()> what) {
     return true;
 }
 unsigned opened = 0; // how many times the app asked for Settings
+
+// While a control is in the middle of something: a click, a choice, the focus. What it says then may change the page or close the window, and Windows
+// goes back into the control after that. So none is destroyed meanwhile: it leaves the page at once, and goes with the next message.
+int within = 0;
+HWND away = nullptr; // where they wait, which nobody sees
+struct Within {
+    Within() { ++within; }
+    ~Within() { if (!--within && away) PostMessageW(away, WM_APP, 0, 0); }
+    Within(const Within&) = delete;
+};
+
+LRESULT CALLBACK awayProc(HWND window, UINT message, WPARAM w, LPARAM l) {
+    if (message == WM_APP && !within) { away = nullptr; DestroyWindow(window); return 0; } // and all that is in it
+    return DefWindowProcW(window, message, w, l);
+}
+
+void discard(HWND control) {
+    if (!within) { DestroyWindow(control); return; }
+    if (GetWindowThreadProcessId(away, nullptr) != GetCurrentThreadId()) {
+        static const bool registered = [] {
+            WNDCLASSW kind{};
+            kind.hInstance = GetModuleHandleW(nullptr);
+            kind.lpfnWndProc = awayProc;
+            kind.lpszClassName = L"VersaillesSettingsAway";
+            return RegisterClassW(&kind) != 0;
+        }();
+        away = registered ? CreateWindowExW(0, L"VersaillesSettingsAway", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr) : nullptr;
+    }
+    ShowWindow(control, SW_HIDE);
+    if (GetFocus() == control) SetFocus(nullptr);
+    if (GetCapture() == control) ReleaseCapture();
+    if (away) SetParent(control, away);
+}
 std::atomic<HWND> levels{nullptr}; // the window, for who tells the level from another thread
 
 int s(int points) { return MulDiv(points, static_cast<int>(g->dpi), 96); }
@@ -3084,6 +3117,7 @@ bool chipHeard(const Item& chip, UINT message, WPARAM w, LPARAM l) {
 }
 
 LRESULT CALLBACK controlProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR isTab) {
+    const Within control;
     if (!g) return DefSubclassProc(window, message, w, l);
     if (message == WM_CAPTURECHANGED) resume();
     LRESULT answer;
@@ -3158,6 +3192,7 @@ void boxChanged(const Item& item, bool here) {
 const Item* adderOf(const Item& field);
 
 LRESULT CALLBACK fieldProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+    const Within control;
     const Item* item = g ? itemOf(window) : nullptr;
     if (!item) return DefSubclassProc(window, message, w, l);
     const bool isTallOne = isTall(item->kind);
@@ -3207,6 +3242,7 @@ LRESULT CALLBACK fieldProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT_P
 
 // The list of a search. Letters go on being typed in the field, so the person never has to go back to it.
 LRESULT CALLBACK foundProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+    const Within control;
     const Item* item = g ? itemOf(window) : nullptr;
     if (!item) return DefSubclassProc(window, message, w, l);
     const HWND field = item[-1].window;
@@ -3347,7 +3383,7 @@ void removeControls() {
     for (Item& item : g->items()) {
         if (!item.window) continue;
         if (g->names) g->names->ClearHwndProps(item.window, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, said, 3);
-        DestroyWindow(item.window);
+        discard(item.window);
         item.window = nullptr;
     }
 }
@@ -3668,9 +3704,9 @@ void syncMode(bool nextSetup, std::vector<Page>& pages) {
         if (g->setupProgress) {
             static const GUID said[] = {LiveSetting_Property_GUID};
             if (g->names) g->names->ClearHwndProps(g->setupProgress, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, said, 1);
-            DestroyWindow(std::exchange(g->setupProgress, nullptr));
+            discard(std::exchange(g->setupProgress, nullptr));
         }
-        for (HWND tab : g->tabs) DestroyWindow(tab);
+        for (HWND tab : g->tabs) discard(tab);
         g->tabs.clear();
         g->pages.swap(pages);
         for (const Page& page : g->pages) {
@@ -3737,7 +3773,7 @@ void receive(const std::string& description, const std::wstring& section) {
         removeControls();
         g->pages.swap(pages);
         g->shown = wanted;
-        for (HWND tab : g->tabs) DestroyWindow(tab);
+        for (HWND tab : g->tabs) discard(tab);
         g->tabs.clear();
         for (const Page& page : g->pages) {
             g->tabs.push_back(make(L"BUTTON", page.title, WS_VISIBLE | BS_AUTORADIOBUTTON | (g->tabs.empty() ? WS_TABSTOP | WS_GROUP : 0), g->main, controlProc, true));
@@ -3955,7 +3991,7 @@ LRESULT CALLBACK pageProc(HWND window, UINT message, WPARAM w, LPARAM l) {
     case WM_LBUTTONDOWN: case WM_MOUSEMOVE: case WM_LBUTTONUP: case WM_CAPTURECHANGED:
         return keyPointed(message, l) ? 0 : DefWindowProcW(window, message, w, l);
     case WM_SIZE: if (!g->ours && !g->pages.empty()) { const Ours ours; place(); } return 0;
-    case WM_COMMAND: heard(reinterpret_cast<HWND>(l), HIWORD(w)); return 0;
+    case WM_COMMAND: { const Within notice; heard(reinterpret_cast<HWND>(l), HIWORD(w)); return 0; }
     case WM_CTLCOLOREDIT: case WM_CTLCOLORLISTBOX:
         SetTextColor(reinterpret_cast<HDC>(w), g->theme.text.ToCOLORREF());
         SetBkColor(reinterpret_cast<HDC>(w), g->theme.field.ToCOLORREF());
@@ -4049,6 +4085,7 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_COMMAND: {
+        const Within notice;
         if (LOWORD(w) == IDOK && !l) { enter(); return 0; }
         if (LOWORD(w) == IDCANCEL && !l) { escape(); return 0; }
         if (l) {
@@ -4123,6 +4160,8 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
             g->setupProgress = nullptr;
         }
         removeControls();
+        for (HWND tab : g->tabs) discard(tab);
+        g->tabs.clear();
         return 0;
     case WM_NCDESTROY: {
         freeLook();

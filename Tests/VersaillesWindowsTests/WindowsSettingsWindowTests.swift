@@ -105,6 +105,9 @@ final class HiddenSettings: @unchecked Sendable {
         children("VersaillesSettingsPage", of: window).first.map { children(kind, of: $0) } ?? []
     }
 
+    /// All that the person can use, and what they read.
+    var everyControl: [HWND] { tabs + ["BUTTON", "EDIT", "COMBOBOX", "LISTBOX", "STATIC"].flatMap(controls) }
+
     /// The names of the sections.
     var tabs: [HWND] { children("BUTTON", of: window) }
 
@@ -227,9 +230,10 @@ private nonisolated(unsafe) var announced: [HWND?] = []
     }
 }
 
-private func words(_ value: String = "", more: Bool = false) -> [SettingsLine] {
+private func words(_ value: String = "", more: Bool = false, mode: String = "a") -> [SettingsLine] {
     [.page(.voice, title: "Voz"), .row("Palavras"), .text("word", value: value, width: 200), .adder("add", "Adicionar"),
-     .row(""), .chip("drop", word: "Pix", name: "Tirar Pix"), .row("Uma linha"), .handle("move", up: "Subir", down: "Descer")]
+     .row(""), .chip("drop", word: "Pix", name: "Tirar Pix"), .row("Uma linha"), .handle("move", up: "Subir", down: "Descer"),
+     .option("mode", value: "a", on: mode == "a", title: "Modo A", detail: ""), .option("mode", value: "b", on: mode == "b", title: "Modo B", detail: "")]
         + (more ? [.row("Mais uma"), .toggle("more", false)] : [])
 }
 
@@ -290,6 +294,9 @@ private struct Way: CustomTestStringConvertible, Sendable {
             $0.type("voz", in: field)
             for message in [WM_LBUTTONDOWN, WM_LBUTTONUP] { SendMessageW(handle, UINT(message), 0, 0) }
         },
+        Way(testDescription: "an option", isOfWords: true, first: "mode=b") { try $0.click("Modo B") },
+        Way(testDescription: "a switch", first: "switch=0") { try $0.click("Um interruptor") },
+        Way(testDescription: "a button", first: "button=") { try $0.click("Fazer") },
     ]
 }
 
@@ -792,9 +799,16 @@ extension WindowsPillTests {
     @Test(arguments: Way.all) private func theAppMayCloseTheWindowInTheMiddleOfWhatItHears(_ way: Way) throws {
         let settings = HiddenSettings(way.page())
         defer { settings.host.stop() }
-        settings.answer(way.first) { settings.close() }
+        nonisolated(unsafe) let before = settings.everyControl
+        nonisolated(unsafe) var stayed = false
+        settings.answer(way.first) {
+            settings.close()
+            stayed = before.allSatisfy { IsWindow($0) }
+        }
         try way.act(settings)
         settings.settle()
+        #expect(stayed || way.testDescription == "closing", "Windows still goes back into what was pressed")
+        #expect(!before.contains { IsWindow($0) }, "and then it is gone")
         #expect(settings.heard() == [way.first] + way.left + ["window.closed="])
         #expect(settings.window == nil)
         settings.open(way.page())
@@ -804,11 +818,17 @@ extension WindowsPillTests {
     @Test(arguments: Way.all) private func theAppMayMakeThePageAgainInTheMiddleOfWhatItHears(_ way: Way) throws {
         let settings = HiddenSettings(way.page())
         defer { settings.host.stop() }
-        let before = settings.controls("EDIT")
-        settings.answer(way.first) { settings.atOnce { $0.updateSettings(SettingsLine.encode(way.page(more: true))) } }
+        nonisolated(unsafe) let before = settings.controls("EDIT")
+        nonisolated(unsafe) var stayed = false
+        settings.answer(way.first) {
+            settings.atOnce { $0.updateSettings(SettingsLine.encode(way.page(more: true))) }
+            stayed = before.allSatisfy { IsWindow($0) }
+        }
         try way.act(settings)
         settings.settle()
         #expect(settings.heard() == [way.first] + way.then, "each once, and what the person asked for is done")
+        #expect(stayed || way.testDescription == "closing", "Windows still goes back into what was pressed")
+        #expect(!before.contains { IsWindow($0) }, "and then it is gone")
         if way.then.last == "window.closed=" { #expect(settings.window == nil); return }
         #expect(settings.controls("EDIT") != before)
         #expect(throws: Never.self) { try settings.button(way.testDescription == "another section" ? "Letra Y" : "Mais uma") }
@@ -825,6 +845,52 @@ extension WindowsPillTests {
             #expect(settings.heard() == [way.first] + way.left, "\(way.testDescription)")
             #expect(settings.controls("BUTTON").map(settings.text) == ["Outro botão"], "\(way.testDescription)")
         }
+    }
+
+    /// Two pages in the answer to one click: the last one is what stays, with the keyboard where the person had it.
+    @Test func ofTwoAnswersToAClickTheLastOneStays() throws {
+        let settings = HiddenSettings(words())
+        defer { settings.host.stop() }
+        settings.answer("mode=b") {
+            settings.atOnce { $0.updateSettings(SettingsLine.encode([.page(.voice, title: "Voz"), .row("Outra"), .button("other", "Outro botão")])) }
+            settings.atOnce { $0.updateSettings(SettingsLine.encode(words(more: true, mode: "b"))) }
+        }
+        try settings.click("Modo B")
+        settings.settle()
+        #expect(settings.heard() == ["mode=b"])
+        #expect(throws: Never.self) { try settings.button("Mais uma") }
+        #expect(try settings.read().filter { $0.contains("Modo") } == ["RadioButton | Modo A", "RadioButton | Modo B | chosen"])
+        settings.answer("mode=a") { settings.atOnce { $0.updateSettings(SettingsLine.encode(words(mode: "a"))) } }
+        try settings.click("Modo A")
+        settings.settle()
+        let again = try settings.button("Modo A")
+        #expect(settings.focused == again, "the keyboard is in the option that was chosen, made again")
+    }
+
+    /// Esc gives up a search and a line of its list ends it: either way the app takes both away at that moment.
+    @Test(arguments: ["Esc", "a line"]) func theAppMayTakeTheSearchAwayAsItEnds(_ how: String) throws {
+        let settings = HiddenSettings([
+            .page(.voice, title: "Voz"),
+            .search("name", value: "b", hint: "Buscar", of: "de", none: "Nada", rows: 3, [.init(value: "a", title: "Letra A"), .init(value: "b", title: "Letra B")]),
+        ])
+        defer { settings.host.stop() }
+        let field = try #require(settings.controls("EDIT").first), list = try #require(settings.controls("LISTBOX").first)
+        nonisolated(unsafe) let before = settings.everyControl
+        nonisolated(unsafe) var stayed = false
+        let first = how == "Esc" ? "name.close=" : "name=a"
+        settings.answer(first) {
+            settings.atOnce { $0.updateSettings(SettingsLine.encode([.page(.voice, title: "Voz"), .row("Outra"), .button("other", "Outro botão")])) }
+            stayed = before.allSatisfy { IsWindow($0) }
+        }
+        settings.enter(field)
+        if how == "Esc" { settings.press(VK_ESCAPE) } else {
+            for message in [WM_LBUTTONDOWN, WM_LBUTTONUP] { SendMessageW(list, UINT(message), 0, 5 << 16 | 5) }
+        }
+        settings.settle()
+        #expect(settings.heard() == [first])
+        #expect(stayed, "Windows still goes back into what was pressed")
+        #expect(!IsWindow(field) && !IsWindow(list), "and then it is gone")
+        #expect(settings.controls("BUTTON").map(settings.text) == ["Outro botão"])
     }
 
     @Test func theAppMayOpenItAgainAsSoonAsItHearsThatItClosed() throws {
