@@ -104,11 +104,9 @@ enum DraftScreen {
     ///
     /// This one is an `NSRegularExpression` because it needs a lookbehind (no slash glued before), which the Swift
     /// regex literal does not support; `clock` and `progress` stay Swift regex literals.
-    private nonisolated(unsafe) static let counting: NSRegularExpression = {
-        try! NSRegularExpression(
-            pattern: #"\b\d+\s*(?:de|of)\s+(?!(?:19|20)\d{2}\b)\d+\b|(?<!/)\b\d+/(?!(?:19|20)\d{2}\b)\d+\b(?!/)"#,
-            options: [.caseInsensitive])
-    }()
+    private static let counting = try? NSRegularExpression(
+        pattern: #"\b\d+\s*(?:de|of)\s+(?!(?:19|20)\d{2}\b)\d+\b|(?<!/)\b\d+/(?!(?:19|20)\d{2}\b)\d+\b(?!/)"#,
+        options: [.caseInsensitive])
 
     private nonisolated(unsafe) static let clock =
         /\b\d+(?::\d{2})+\b|\b\d+(?:[.,]\d+)?\s?(?:%|(?:ms|s|seg|segs|segundos?|sec|secs|seconds?|m|min|mins|minutos?|minutes?|h|hrs?|horas?|hours?|d|dias?|days?)\b)/
@@ -120,6 +118,7 @@ enum DraftScreen {
         .ignoresCase()
 
     private static func replaceCounting(in text: String) -> String {
-        counting.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "#")
+        guard let counting else { return text }
+        return counting.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "#")
     }
 }
