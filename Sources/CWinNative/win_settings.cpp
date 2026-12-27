@@ -456,6 +456,8 @@ struct DrawnKeys {
     std::vector<Key> keys;
     double next = 0;    // when the rule wants to be told of the time
     int pointed = -1;   // the one the mouse holds
+    bool ctrlWaits = false; // a left Ctrl came down, and may be half of AltGr: the next key or the clock says
+    DWORD ctrlAt = 0;
 };
 
 struct Window {
@@ -2966,6 +2968,7 @@ void tellKeys(int what, int key = 0, bool down = false, const std::string& names
 void letKeysGo(bool gone = false) {
     DrawnKeys& drawn = g->drawn;
     if (std::exchange(drawn.pointed, -1) >= 0 && GetCapture() == g->page) ReleaseCapture();
+    drawn.ctrlWaits = false;
     if (drawn.names.empty()) return;
     if (gone) { drawn = {}; KillTimer(g->page, kKeysTimer); tellKeys(VERSAILLES_WIN_DRAWN_KEYS_SHOW); return; }
     std::string names;
@@ -2985,8 +2988,15 @@ bool keysAreHere() {
     return item;
 }
 
+// AltGr is one key, and Windows says it is two: a left Ctrl that nobody pressed, and of the same moment the right Alt. The Alt may not be here yet when
+// the Ctrl comes, so a left Ctrl waits for the next key, or for the next tick of the clock.
+void ctrlIsItself() {
+    if (std::exchange(g->drawn.ctrlWaits, false)) tellKeys(VERSAILLES_WIN_DRAWN_KEYS_KEY, VK_LCONTROL, true);
+}
+
 void moveKeys() {
     DrawnKeys& drawn = g->drawn;
+    ctrlIsItself();
     const double now = dobra::seconds();
     if (drawn.next > 0 && now >= drawn.next) tellKeys(VERSAILLES_WIN_DRAWN_KEYS_LATER);
     if (const Item* item = keysOnPage()) InvalidateRect(item->window, nullptr, FALSE);
@@ -2996,19 +3006,22 @@ void moveKeys() {
     if (drawn.next == 0 && !(moving && isAnimated())) KillTimer(g->page, kKeysTimer);
 }
 
-// AltGr is one key, and Windows says it is two: a left Ctrl that nobody pressed, and at the same moment the right Alt.
-bool isCtrlOfAltGr(const MSG& message) {
-    MSG next;
-    return message.wParam == VK_CONTROL && !(message.lParam & (1 << 24))
-        && PeekMessageW(&next, nullptr, WM_KEYFIRST, WM_KEYLAST, PM_NOREMOVE | PM_QS_INPUT)
-        && (next.message == WM_KEYDOWN || next.message == WM_SYSKEYDOWN) && next.wParam == VK_MENU && next.lParam & (1 << 24) && next.time == message.time;
-}
-
 // Every key that comes to the window, which goes on to where it was going.
 void keyMoved(const MSG& message) {
     const bool down = message.message == WM_KEYDOWN || message.message == WM_SYSKEYDOWN;
     if ((!down && message.message != WM_KEYUP && message.message != WM_SYSKEYUP) || (message.hwnd != g->main && !IsChild(g->main, message.hwnd))) return;
-    if ((down && message.lParam & (1 << 30)) || !keysAreHere() || (down && isCtrlOfAltGr(message))) return;
+    if ((down && message.lParam & (1 << 30)) || !keysAreHere()) return;
+    const bool isRight = message.lParam & (1 << 24);
+    if (down && message.wParam == VK_MENU && isRight && message.time == g->drawn.ctrlAt) {
+        if (!std::exchange(g->drawn.ctrlWaits, false)) tellKeys(VERSAILLES_WIN_DRAWN_KEYS_KEY, VK_LCONTROL); // it came later than the clock
+    }
+    ctrlIsItself();
+    if (down && message.wParam == VK_CONTROL && !isRight) {
+        g->drawn.ctrlWaits = true;
+        g->drawn.ctrlAt = message.time;
+        SetTimer(g->page, kKeysTimer, 15, nullptr);
+        return;
+    }
     if (!down && message.wParam == VK_SHIFT) { // with both down, Windows tells only of the last one to come up
         for (const int side : {VK_LSHIFT, VK_RSHIFT}) tellKeys(VERSAILLES_WIN_DRAWN_KEYS_KEY, side);
         return;

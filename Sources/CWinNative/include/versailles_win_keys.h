@@ -39,6 +39,9 @@ int versailles_win_ui_set_modifier_chord(void* handle, unsigned int physical_mod
                                          versailles_win_keys_callback callback, void* context,
                                          versailles_win_shortcut_accepted_callback accepted, void* accepted_context);
 
+// Whether Ctrl+Alt comes from AltGr, which writes: from which Alt keys are down, and the keyboard in use (an HKL).
+int versailles_win_keys_is_writing(int right_alt, int left_alt, void* keyboard);
+
 // Session presence signals delivered by the hidden keys window (lock, unlock, sleep, wake, display, user switch).
 enum {
     VERSAILLES_WIN_PRESENCE_LOCKED = 0,

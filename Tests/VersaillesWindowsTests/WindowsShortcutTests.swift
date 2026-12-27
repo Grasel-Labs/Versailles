@@ -1,3 +1,4 @@
+import CWinNative
 import Foundation
 import Testing
 @testable import VersaillesWindows
@@ -24,6 +25,18 @@ import WinSDK
     @Test func theOnesOfTheFactoryWriteNothing() {
         #expect(WindowsShortcut.factory.allSatisfy { $0.refusal() == nil })
         #expect(WindowsShortcut(modifiers: WindowsShortcut.control | WindowsShortcut.shift, key: 69).typed == nil, "without Alt it is no AltGr")
+    }
+
+    /// Brazilian, United States and United States international: the second one has no AltGr, and its right Alt is an Alt.
+    @Test(arguments: [("00010416", true), ("00000409", false), ("00020409", true)]) func whatAltGrWritesIsNoShortcut(_ name: String, _ hasAltGr: Bool) throws {
+        var before = [HKL?](repeating: nil, count: Int(GetKeyboardLayoutList(0, nil)))
+        GetKeyboardLayoutList(Int32(before.count), &before)
+        let keyboard = try #require(LoadKeyboardLayoutW(wideString(name), UINT(KLF_NOTELLSHELL)))
+        defer { if !before.contains(keyboard) { UnloadKeyboardLayout(keyboard) } }
+        func isWriting(right: Bool, left: Bool) -> Bool { versailles_win_keys_is_writing(right ? 1 : 0, left ? 1 : 0, keyboard) != 0 }
+        #expect(isWriting(right: true, left: false) == hasAltGr)
+        #expect(!isWriting(right: false, left: true), "the left Alt never writes")
+        #expect(!isWriting(right: true, left: true))
     }
 
     @Test(arguments: ["", "3", "3,", "a,32", "16,32", "3,999", "3,32,1", "-3,32"]) func anythingElseIsNone(_ text: String) { #expect(WindowsShortcut(text) == nil) }

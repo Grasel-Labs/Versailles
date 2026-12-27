@@ -136,6 +136,31 @@ extension WindowsPillTests {
         #expect(settings.heard().isEmpty, "it is only for the eye")
     }
 
+    /// It comes as a left Ctrl and a right Alt of the same moment, and the second may be late.
+    @Test(arguments: [20, 100]) func altGrMovesOnlyTheAlt(_ pause: Int) async throws {
+        let settings = HiddenSettings(shortcutPage, .shortcut)
+        defer { settings.host.stop() }
+        settings.key(VK_MENU, scan: 0x38, right: true, down: true)
+        let alt = try #require(try await wait(settings, for: 1).first)
+        settings.key(VK_MENU, scan: 0x38, right: true, down: false)
+        _ = try await wait(settings, for: 0)
+
+        let start = GetTickCount()
+        while GetTickCount() == start {} // so that both are of the same moment
+        PostMessageW(settings.window, UINT(WM_KEYDOWN), WPARAM(VK_CONTROL), 1 | 0x1D << 16)
+        PostMessageW(settings.window, UINT(WM_KEYDOWN), WPARAM(VK_MENU), 1 | 0x38 << 16 | 1 << 24)
+        settings.settle()
+        #expect(try await wait(settings, for: 1).first.map { abs($0 - alt) <= 1 } == true)
+        settings.key(VK_CONTROL, scan: 0x1D, down: false)
+        settings.key(VK_MENU, scan: 0x38, right: true, down: false)
+        _ = try await wait(settings, for: 0)
+
+        settings.key(VK_CONTROL, scan: 0x1D, down: true)
+        try await Task.sleep(for: .milliseconds(pause))
+        settings.key(VK_MENU, scan: 0x38, right: true, down: true)
+        _ = try await wait(settings, for: 2) // a Ctrl of the person goes down as ever
+    }
+
     @Test func aClickMovesTheKeyAndNothingElse() async throws {
         let settings = HiddenSettings(shortcutPage, .shortcut)
         defer { settings.host.stop() }

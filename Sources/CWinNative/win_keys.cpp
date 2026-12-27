@@ -289,9 +289,55 @@ UINT registeredHotkeyMods = 0;
 UINT registeredChordMask = 0;
 std::wstring hotkeyName;
 
+// Whether AltGr writes on this keyboard. Only then does Windows make a Ctrl and an Alt of it; on the others, the right Alt is an Alt.
+bool hasAltGr(HKL keyboard) {
+    static HKL last = nullptr;
+    static bool has = false;
+    if (keyboard == last) return has;
+    BYTE state[256]{};
+    for (const int key : {VK_CONTROL, VK_LCONTROL, VK_MENU, VK_RMENU}) state[key] = 0x80;
+    has = false;
+    for (UINT key = VK_SPACE; key < 0xFF && !has; ++key) {
+        WCHAR text[8]{};
+        // 4: an accent the person has just typed goes on waiting for its letter. Less than 0: this one is an accent.
+        has = ToUnicodeEx(key, MapVirtualKeyExW(key, MAPVK_VK_TO_VSC, keyboard), state, text, 8, 4, keyboard) != 0 && text[0] > L' ';
+    }
+    last = keyboard;
+    return has;
+}
+
+// Writing never calls the app: with AltGr down, Ctrl+Alt is no Ctrl+Alt of the person. The keyboard is the one in use now, not the one of when the
+// shortcut was chosen.
+bool isWriting(bool rightAlt, bool leftAlt, HKL keyboard) { return rightAlt && !leftAlt && hasAltGr(keyboard); }
+
+// Windows kept the key of the shortcut from the program that is in front. It goes there now, as if there were no shortcut.
+void giveBack(UINT key) {
+    static DWORD last = 0;
+    if (GetTickCount() - last < 30) return; // no person is that fast: it is the one below
+    UnregisterHotKey(window, hotkeyId);
+    INPUT press{};
+    press.type = INPUT_KEYBOARD;
+    press.ki.wVk = static_cast<WORD>(key);
+    const UINT place = MapVirtualKeyW(key, MAPVK_VK_TO_VSC_EX);
+    press.ki.wScan = static_cast<WORD>(place & 0xFF);
+    press.ki.dwFlags = place & 0xE000 ? KEYEVENTF_EXTENDEDKEY : 0;
+    const bool isUp = GetAsyncKeyState(static_cast<int>(key)) >= 0; // or else the person lets it go later
+    SendInput(1, &press, sizeof(press));
+    press.ki.dwFlags |= KEYEVENTF_KEYUP;
+    if (isUp) SendInput(1, &press, sizeof(press));
+    RegisterHotKey(window, hotkeyId, registeredHotkeyMods | MOD_NOREPEAT, registeredHotkeyVk);
+    last = GetTickCount();
+}
+
 LRESULT CALLBACK keysProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_HOTKEY:
+        if ((lParam & (MOD_CONTROL | MOD_ALT)) == (MOD_CONTROL | MOD_ALT)
+            && isWriting(GetAsyncKeyState(VK_RMENU) < 0, GetAsyncKeyState(VK_LMENU) < 0,
+                         GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), nullptr)))) {
+            giveBack(HIWORD(lParam));
+            return 0;
+        }
         if (settings::tookHotkey(LOWORD(lParam) & 0xF, HIWORD(lParam))) return 0;
         if (held && SendMessageW(held->window, WM_APP_SHORTCUT, GetMessageTime(), lParam)) return 0;
         // As on the Mac, the shortcut also closes what it opened.
@@ -392,6 +438,8 @@ const std::wstring& name() { return hotkeyName; }
 } // namespace keys
 
 extern "C" {
+
+int versailles_win_keys_is_writing(int right_alt, int left_alt, void* keyboard) { return isWriting(right_alt, left_alt, static_cast<HKL>(keyboard)); }
 
 int versailles_win_ui_set_hotkey(void* handle, unsigned int modifiers, unsigned int vk, const char* name_utf8,
                                 versailles_win_keys_callback callback, void* context,
