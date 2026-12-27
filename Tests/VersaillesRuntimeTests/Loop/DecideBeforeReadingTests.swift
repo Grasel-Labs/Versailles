@@ -216,13 +216,17 @@ struct DecideBeforeReadingTests {
         let observer = FakeObserver(), mover = Mover(), opening = LoopLatch()
         await observer.answerGlance(Self.glance)
         await observer.setObservation(Self.screen("test.maps"))
-        // The one that was opened is still coming.
+        // The one that was opened is still coming, and stays so: whoever asks what is in front, however late, finds the one before it.
         await observer.answerFront(Self.screen("com.apple.Safari"))
         await observer.holdReobserve(on: opening)
         let harness = Self.placing(observer, by: mover)
         await harness.coordinator.runTurn(transcript: LoopTestFixtures.transcript("abre o Mapas"))
         let placing = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.transcript("põe essa janela na direita")) }
-        #expect(await SignalWait.poll { await observer.reobserveActions.count == 1 })
+        // The second request runs by now, and the reading it finds is still under way. One that ended before would be no reading to wait for.
+        #expect(await SignalWait.poll {
+            let (requests, readings) = await (observer.beginCount, observer.reobserveActions.count)
+            return requests == 2 && readings == 1
+        })
         await opening.open()
         await placing.value
         #expect(await mover.moved == ["test.maps"])
