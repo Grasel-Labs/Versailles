@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Name=Versailles
+GenericName=Voice assistant
+GenericName[pt]=Assistente de voz
+GenericName[pt_BR]=Assistente de voz
+Comment=Say or type what you want done
+Comment[pt]=Fale ou digite o que quer que seja feito
+Comment[pt_BR]=Fale ou digite o que quer que seja feito
+Exec=/usr/lib/versailles/VersaillesLinuxApp
+Icon=dev.versailles.Versailles
+Categories=Utility;Accessibility;
+Keywords=voice;assistant;voz;assistente;
+StartupNotify=false
+Actions=back;
+
+[Desktop Action back]
+Name=Go back to the previous version
+Name[pt]=Voltar à versão anterior
+Name[pt_BR]=Voltar à versão anterior
+Exec=/usr/bin/gjs -m /usr/lib/versailles/way-back.js

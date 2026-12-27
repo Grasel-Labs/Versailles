@@ -599,6 +599,8 @@ enum SafetyTextAnalysis {
                 "applescript", "jar", "workflow", "action", "shortcut", "service"].contains(pathExtension)
             || system == .windows && ["msi", "msp", "msix", "msixbundle", "appx", "appxbundle", "appinstaller", "com", "bat", "cmd", "ps1", "vbs", "vbe", "js",
                                       "jse", "wsf", "hta", "scr", "pif", "cpl", "msc", "reg", "lnk"].contains(pathExtension)
+            // Packages, and a program that comes in one file or in the words of a launcher.
+            || system == .linux && ["deb", "rpm", "appimage", "run", "desktop", "flatpak", "flatpakref", "flatpakrepo", "snap"].contains(pathExtension)
     }
 
     /// Whether an http(s) URL is ordinary navigation rather than a custom external scheme.

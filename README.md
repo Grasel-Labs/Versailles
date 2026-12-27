@@ -1,8 +1,8 @@
 # Versailles
 
-Versailles is a free, open-source voice assistant that uses your Mac or Windows
-PC for you. You speak or type, it looks at the screen, clicks, types and
-scrolls, and you can stop it at any moment.
+Versailles is a free, open-source voice assistant that uses your Mac, Windows PC
+or Ubuntu computer for you. You speak or type, it looks at the screen, clicks,
+types and scrolls, and you can stop it at any moment.
 
 It is bring-your-own-key (BYOK): you choose the models and use your own API
 keys or subscriptions. Nothing that exists today will be locked behind a paid
@@ -79,6 +79,38 @@ This is the first Windows version. It was tested on Windows 11 in a virtual
 machine, with a real microphone, and on test machines in the cloud. See
 [Not there yet](#not-there-yet) for what has not been proven.
 
+### Linux
+
+You need Ubuntu 26.04 with its own desktop (GNOME 50, on Wayland), on a 64-bit
+Intel or AMD computer. Other distributions, other versions of GNOME, KDE and X11
+are not supported.
+
+1. Download `versailles_<version>_amd64.deb` and
+   `versailles_<version>_amd64.deb.sha256`.
+2. To check the download (optional), run this in the folder with both files:
+   `sha256sum -c versailles_<version>_amd64.deb.sha256`
+3. In that folder, run `sudo apt install ./versailles_<version>_amd64.deb`. It
+   asks for the administrator password and also installs what the app needs from
+   Ubuntu.
+4. Open Versailles from the list of apps, then **log out and in again, once**.
+   It brings a small GNOME extension, which GNOME loads only at login. The setup
+   walks you through the rest.
+
+- **Update:** once a day the app checks for a new version, downloads it and
+  checks its signature and SHA-256, as on Windows. Click **Install** in
+  Settings › General, type the administrator password in the window of the
+  system, then log out and in again. If the new version fails to start, the
+  previous one comes back. Your settings, keys and memory stay.
+- **Remove:** `sudo apt remove versailles`. Your settings, memory and downloaded
+  voices stay in your home folder, and the keys in the system keyring.
+
+What is different from the Mac: the shortcut is `Ctrl+Alt+Space`, the voice is a
+download in Settings › Voice, and the app does nothing while the screen is locked
+or the system asks for a password.
+
+This is the first Linux version. It was tested on Ubuntu 26.04, GNOME 50 and
+Wayland, on virtual machines.
+
 ## What it does today
 
 - **Voice or text.** Hold the shortcut to talk (`⌥Space` on Mac,
@@ -137,8 +169,8 @@ English otherwise. Commands work in both.
 
 ## Model providers
 
-You add them in Settings. Keys are stored in the macOS Keychain on Mac and in
-Windows Credential Manager on Windows.
+You add them in Settings. Keys are stored in the macOS Keychain on Mac, in
+Windows Credential Manager on Windows and in the system keyring on Linux.
 
 | Used for | Options |
 |---|---|
@@ -171,6 +203,11 @@ apps) if you want to use voice.
 
 Windows does not let Versailles act on programs opened as administrator, nor on
 Windows password or UAC prompts.
+
+### Linux
+
+There is no permission to grant. GNOME turns the app's extension on after you log
+out and in, and only through it the app sees the windows, clicks and types.
 
 ## Privacy
 
@@ -207,14 +244,17 @@ Windows password or UAC prompts.
   nothing about you or your computer, though GitHub sees your IP address, as
   with any site. On Mac, a new version only goes in if it has the same Apple
   signature and was notarized by Apple. On Windows, it only goes in if its
-  signature matches the author's key and the SHA-256 matches. Turn automatic
-  updates off in Settings › General and the app only checks when you ask.
+  signature matches the author's key and the SHA-256 matches. On Linux it is the
+  same, and the system asks for the administrator password: the app never sees
+  it. Turn automatic updates off in Settings › General and the app only checks
+  when you ask.
 - **Browser history** is read locally (only after initial setup) to open sites
   by name. You can turn this off in Settings › Privacy.
 
 ## Not there yet
 
-- Linux. Parts of the code are portable, but there is no app.
+- On Linux: any system other than Ubuntu 26.04 with GNOME 50 on Wayland, and ARM
+  computers.
 - A TV, another device or people talking nearby can still confuse it. It only
   removes sound that comes from the same computer.
 - Not proven on Windows yet: calling it by name, "stop" in the middle of a
@@ -250,6 +290,38 @@ the permissions to your terminal instead.
 Prerequisites, building `VersaillesWinApp`, packaging the installer, the
 `versailles-win` CLI, and Windows platform internals are documented in
 [docs/windows/build.md](docs/windows/build.md).
+
+### Linux
+
+Ubuntu 26.04 with its GNOME desktop (GNOME Shell 50, on Wayland). The portable
+targets build on any Linux, and the desktop part only where its libraries are.
+
+```sh
+sudo apt install libglib2.0-dev libsecret-1-dev libpng-dev libturbojpeg0-dev libpulse-dev libsqlite3-dev dpkg-dev
+scripts/package-linux.sh                        # a .deb in ~/.versailles-build/
+sudo apt install ~/.versailles-build/versailles_*.deb
+```
+
+Open Versailles, then **log out and in again, once**: on Wayland only the shell
+may see the windows, press keys and take pictures, so Versailles brings a small
+GNOME extension, which GNOME loads at login. It talks only to the app it opened
+itself, by a private channel, takes no picture and presses nothing while the system
+asks for a password, and is off while the screen is locked.
+
+`Ctrl+Alt+Space` opens the bar, until you record another shortcut. The pill,
+the questions and the icon by the clock are drawn by the extension and are left
+out of the pictures sent to providers. Keys go to the system keyring. Speech is
+recognized on the computer, with the models of Settings › Voice. The natural
+voice of the answers, in Portuguese and English, is a download there too
+(169 MB); without it, and in other languages, eSpeak NG reads them.
+
+`versailles-linux` does from a terminal what is useful to diagnose: `probe`,
+`windows`, `screenshot`, `run "…"`, `open`, `say`, `listen`, `permissions`,
+`hardware` and `secrets`. The package leaves it out; `scripts/package-linux.sh
+--diagnostics` puts it in one for a test machine. The ones that need the screen
+work only with `Resources/linux/development.js` copied beside the extension,
+which no package has. More in
+[`docs/arquitetura/linux.md`](docs/arquitetura/linux.md) (Portuguese).
 
 ## Documentation
 

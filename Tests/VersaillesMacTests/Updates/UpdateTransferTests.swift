@@ -13,15 +13,17 @@ import VersaillesRuntime
 import VersaillesTestServer
 #if canImport(VersaillesMac)
 @testable import VersaillesMac
+#elseif canImport(VersaillesLinux)
+@testable import VersaillesLinux
 #else
 @testable import VersaillesWindows
 #endif
 
 /// Answers in place of the network. Each test has its own path, so they run side by side.
 private final class FakeNetwork: URLProtocol {
-    /// The Foundation of Windows ends the process when a `URLProtocol` says that it was redirected. Its own network does redirect.
+    /// The Foundation of Windows and Linux ends the process when a `URLProtocol` says that it was redirected. Its own network does redirect.
     static let canRedirect: Bool = {
-        #if os(Windows)
+        #if canImport(FoundationNetworking)
         false
         #else
         true
@@ -114,7 +116,7 @@ struct UpdateTransferTests {
     }
     #endif
 
-    @Test(.enabled(if: FakeNetwork.canRedirect, "corelibs-foundation on Windows traps on a URLProtocol redirect; real HTTP covers it"))
+    @Test(.enabled(if: FakeNetwork.canRedirect, "corelibs-foundation traps on a URLProtocol redirect; real HTTP covers it"))
     func bringsTheImageThroughGitHubsStorageAndSaysNothingOfThePerson() async throws {
         FakeNetwork.set(address, .redirect(storage))
         FakeNetwork.set(storage, .data(content))
@@ -145,7 +147,7 @@ struct UpdateTransferTests {
         await #expect(throws: UpdateTransferError.refusedByServer) { try await download(image()) }
     }
 
-    @Test(.enabled(if: FakeNetwork.canRedirect, "corelibs-foundation on Windows traps on a URLProtocol redirect; real HTTP covers it"))
+    @Test(.enabled(if: FakeNetwork.canRedirect, "corelibs-foundation traps on a URLProtocol redirect; real HTTP covers it"))
     func neverLeavesTheSource() async throws {
         let outside = "https://example.com/\(id)"
         FakeNetwork.set(outside, .data(content))
@@ -222,7 +224,7 @@ struct UpdateTransferTests {
         let source = try #require(UpdateSource(localFeed: feed.absoluteString))
         #endif
         let transfer = UpdateTransfer(source: source)
-        #if !os(Windows)
+        #if canImport(Darwin)
         let offer = try #require(try await transfer.offer())
         #else
         // This test is about local files, not about which installer each host selects.

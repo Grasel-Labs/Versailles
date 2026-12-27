@@ -88,7 +88,7 @@ private struct WelcomeHardwareBridge: HardwareProfileProvider, Sendable {
         return HardwareInfo(
             chip: "PC", architecture: "x86_64",
             physicalMemoryBytes: 8 * 1_073_741_824,
-            hasNeuralEngine: false, osName: "Windows",
+            hasNeuralEngine: false, osName: SystemNames.system,
             osVersion: OSVersion(major: 10, minor: 0, patch: 22_621)
         )
     }
@@ -139,7 +139,8 @@ extension WindowsSettings {
 
     /// True when step 6 can run the spoken Calculator test (a voice was chosen, microphone is allowed, shortcut is registered).
     var canTestBySpeaking: Bool {
-        guard welcomeState.state.selectedSpeechEngine != nil,
+        guard !outside.missing.contains(.spokenTest),
+              welcomeState.state.selectedSpeechEngine != nil,
               !welcomeState.state.skippedSteps.contains(.voice),
               permissions.microphone == .granted,
               shortcut.inForce != nil else { return false }

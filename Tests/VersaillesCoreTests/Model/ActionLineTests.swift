@@ -299,7 +299,9 @@ func aScrollIsReadInAWordAndKeptInNumbers(_ word: String, _ dy: Double) throws {
         try action.validate(on: .windows)
         #expect(try action.line(on: .windows) == "press \(command.rawValue)")
         #expect(Action(line: "press \(command.rawValue)", on: .windows) == action)
-        #expect(action.isCanonicallySerializable == (HostSystem.current == .windows || command.isOnAMac), "\(command)")
+        #expect((Action(line: "press \(command.rawValue)", on: .mac) != nil) == command.isOnAMac, "\(command)")
+        #expect(action.isCanonicallySerializable(on: .linux) == ([.printScreen, .showDesktop, .startMenu].contains(command) || command.isOnAMac), "\(command)")
+        #expect(action.isCanonicallySerializable == action.isCanonicallySerializable(on: .current), "\(command)")
     }
 
     var modified = KeyCombo(.hideApp)

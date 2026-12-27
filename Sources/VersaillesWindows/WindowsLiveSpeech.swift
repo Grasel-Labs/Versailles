@@ -29,6 +29,8 @@ final class WindowsLiveSpeech {
     private var isHeld = false
     private var isReleased = false
     private var preparesForSpeech = false
+    /// The last sentence taken here for what of it ran, and not as an answer.
+    private(set) var lastThatRan: UUID?
     /// Words came, and not their final.
     private(set) var isMidSentence = false
     /// What ran last was a part of a sentence, or a stop said in it: no turn of the session ends the request.
@@ -200,6 +202,7 @@ final class WindowsLiveSpeech {
         }
         live.logFinal(requests, finalCharacters: final.text.count)
         endSentence()
+        lastThatRan = final.id
         await session.endUtterance()
         live.enqueue(requests)
         return true
@@ -341,6 +344,8 @@ extension WindowsLiveSpeech: InvocationLiveSpeechHost {
         // The hand stopped what ran: what waited behind it was stopped too.
         if await session.wasStopped, !stopsItself { return giveUp() }
         await drawing?.value
+        // Given up meanwhile, as the screen locked: it will not run, and nobody would end it.
+        guard !Task.isCancelled else { return }
         (stopsItself, owesTheEnd, pillStays) = (false, early, early)
         kept = (nil, nil)
     }

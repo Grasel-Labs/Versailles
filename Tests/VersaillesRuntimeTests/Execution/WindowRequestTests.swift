@@ -20,13 +20,14 @@ struct WindowRequestTests {
     private static let finder = CitedApplicationFinder(applications: installed, openBundleIDs: { ["com.example.lumora", "com.example.letters"] })
     private static let front = AppRef(bundleID: "com.example.lumora", name: "Lumora", pid: 7)
 
-    /// The same requests on the two systems, by the names of the Mac's keys.
+    /// The same requests on every system, by the names of the Mac's keys.
     private func lines(_ request: String) -> [String]? {
         func lines(on system: HostSystem) -> [String]? {
             WindowRequest.actions(for: request, front: Self.front, applications: Self.finder, on: system)?.compactMap { try? $0.line(on: system) }
         }
         let onAMac = lines(on: .mac)
         #expect(lines(on: .windows) == onAMac?.map(Self.onWindows), "\(request)")
+        #expect(lines(on: .linux) == onAMac, "\(request)")
         return onAMac
     }
 
@@ -216,7 +217,7 @@ struct WindowRequestTests {
     private func route(_ request: String, menu: Menu?, on system: HostSystem = .mac) async throws -> (decision: RouteDecision, modelCalls: Int) {
         let generator = FakeGeneratorProvider(events: [.textDelta("done\n"), .finished(GenerationUsage(model: "fake", total: .zero))])
         var engine = TurnRouterEngine(fastPath: FastPathEngine(system: system), generator: generator,
-                                      plannerPromptBuilder: PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: system == .windows)))
+                                      plannerPromptBuilder: PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: system == .windows, isLinux: system == .linux)))
         engine.citedApplications = Self.finder
         engine.menuCommand = menu
         var transcript = RoutingFixtures.transcript(request)
@@ -236,7 +237,7 @@ struct WindowRequestTests {
             let routed = try await route(request, menu: nil, on: system)
             guard case let .steps(steps, _, route) = routed.decision else { Issue.record("not local"); return }
             #expect(route == .local && steps.allSatisfy { $0.origin == .fastPath } && routed.modelCalls == 0)
-            #expect(steps.compactMap { try? $0.action.line(on: system) } == (system == .mac ? expected : expected.map(Self.onWindows)))
+            #expect(steps.compactMap { try? $0.action.line(on: system) } == (system == .windows ? expected.map(Self.onWindows) : expected))
         }
     }
 
@@ -393,14 +394,14 @@ struct WindowRequestTests {
         var told: [PlannedStep] = []
         for try await step in stream { told.append(step) }
         #expect(told == [.control(.answer(PlannerAnswer(text: SpokenMessages.windowNotPlaced(.left), readsScreen: false)))] && routed.modelCalls == 0)
-        #expect(SpokenMessages.windowNotPlaced(.right, preferredLanguages: ["pt-BR"]) == "Não deu pra pôr a janela na direita.")
-        #expect(SpokenMessages.windowNotPlaced(.bottomLeft, preferredLanguages: ["pt-BR"]) == "Não deu pra pôr a janela no canto inferior esquerdo.")
-        #expect(SpokenMessages.windowNotPlaced(.left, preferredLanguages: ["en-US"]) == "I couldn't put the window on the left.")
+        #expect(SpokenMessages.windowNotPlaced(.right, preferredLanguages: ["pt-BR"], on: .mac) == "Não deu pra pôr a janela na direita.")
+        #expect(SpokenMessages.windowNotPlaced(.bottomLeft, preferredLanguages: ["pt-BR"], on: .mac) == "Não deu pra pôr a janela no canto inferior esquerdo.")
+        #expect(SpokenMessages.windowNotPlaced(.left, preferredLanguages: ["en-US"], on: .mac) == "I couldn't put the window on the left.")
     }
 
     @Test("The gate lets the keys run, also with nobody knowing what has the focus: the system takes them before any application", arguments: [left, right] + WindowPlace.allCases.dropFirst(2).map(named), HostSystem.allCases)
     func gate(_ line: String, _ system: HostSystem) throws {
-        let action = try #require(Action(line: system == .mac ? line : Self.onWindows(line), on: system))
+        let action = try #require(Action(line: system == .windows ? Self.onWindows(line) : line, on: system))
         func verdict(_ origin: ActionOrigin, focused: Bool) -> SafetyVerdictKind {
             let step = ActionStep(id: UUID(), action: action, origin: origin)
             var target = TargetContext(app: Self.front, element: Self.screen(focused: focused).elements.first)
@@ -585,6 +586,18 @@ struct WindowRequestTests {
         #expect(ActionExecutor.windowNotPlaced("No application known to be in front") == nil)
     }
 
+    @Test("On Linux the shell is asked for a half, also of a terminal, and nothing is typed", arguments: [left, right])
+    func linuxAsksItsShell(_ line: String) async throws {
+        let menu = Menu(.pressed), terminal = AppRef(bundleID: "org.gnome.Ptyxis", name: "Terminal", pid: 8)
+        let pressed = try await press(line, menu: menu, in: terminal, on: .linux)
+        #expect(pressed.outcome == .success && pressed.keys.isEmpty)
+        #expect(await menu.asked.map(\.submenus) == [WindowPlace.menuTitles])
+        let routed = try await route(line == Self.left ? "põe o Lumora na esquerda" : "põe o Lumora na direita", menu: menu, on: .linux)
+        guard case let .steps(steps, _, _) = routed.decision else { Issue.record("not local"); return }
+        #expect(steps.isEmpty)
+        #expect(await menu.asked.count == 2)
+    }
+
     @Test("With nobody to press a menu the keys are sent")
     func keysWithoutAMenu() async throws {
         #expect(try await press(Self.left, menu: nil).keys == [.press(KeyCombo(key: "left", modifiers: [.control, .function]))])
@@ -598,6 +611,30 @@ struct WindowRequestTests {
         #expect(pressed.keys.isEmpty)
         guard case let .failed(reason) = pressed.outcome else { Issue.record("not a failure"); return }
         #expect(ActionExecutor.windowNotPlaced(reason) == (line == Self.left ? .left : .right))
+    }
+
+    /// On Linux the shell moves the window by itself, for a terminal as for any other.
+    @Test("In a terminal of any system the window goes where something can put it, with no key, and nobody is told that it went when it did not", arguments: [
+        (HostSystem.mac, "com.apple.Terminal", "Terminal"), (.windows, "windowsterminal.exe", "Terminal"), (.linux, "org.gnome.Ptyxis", "Ptyxis"),
+    ])
+    func aTerminalOnEverySystem(_ system: HostSystem, _ id: String, _ name: String) async throws {
+        let terminal = AppRef(bundleID: id, name: name, pid: 8)
+        try #require(SurfaceClassifier.isShellSurface(app: terminal, on: system))
+        for (line, half) in [(Self.left, WindowPlace.left), (Self.right, .right)] {
+            for goes in [true, false] {
+                let menu = Menu(goes ? .pressed : .notPressed), applications = FakeApplicationController(runningApplications: [terminal])
+                if !goes { applications.refuseCommands() }
+                let pressed = try await press(system == .windows ? Self.onWindows(line) : line, menu: menu, in: terminal, applications: applications, on: system)
+                #expect(pressed.keys.isEmpty)
+                #expect(await menu.asked.count == (system == .windows ? 0 : 1))
+                if goes {
+                    #expect(pressed.outcome == .success)
+                } else {
+                    guard case let .failed(reason) = pressed.outcome else { Issue.record("not a failure"); return }
+                    #expect(ActionExecutor.windowNotPlaced(reason) == half)
+                }
+            }
+        }
     }
 
     @Test("What no key of Windows does is done to the window, and nothing is typed", arguments: WindowsCommand.allCases.filter(\.isDoneWithoutKeys))

@@ -384,16 +384,20 @@ main() {
     else
         step "Nothing was published. These are the steps that are left:"
     fi
-    # The Mac and Windows always go out together, in one release with one number.
+    # The Mac, Windows and Linux always go out together, in one release with one number.
     dist="$RELEASE_DIR/dist"
     setup="Versailles-Setup-$VERSION.exe"
-    step "1. Put $setup in that folder, write its digest and sign it:"
-    printf '  (cd "%s" && shasum -a 256 %s >%s.sha256)\n' "$dist" "$setup" "$setup"
-    printf '  "%s/scripts/sign-windows-update.sh" "%s/%s.sha256"\n' "$ROOT" "$dist" "$setup"
-    step "2. Check the five files and create the GitHub release as a draft:"
+    package="versailles_${VERSION}_amd64.deb"
+    step "1. Put $setup and $package in that folder, write their digests and sign them:"
+    for file in "$setup" "$package"; do
+        printf '  (cd "%s" && shasum -a 256 %s >%s.sha256)\n' "$dist" "$file" "$file"
+        printf '  "%s/scripts/sign-windows-update.sh" "%s/%s.sha256"\n' "$ROOT" "$dist" "$file"
+    done
+    step "2. Check the eight files and create the GitHub release as a draft:"
     printf '  "%s/scripts/check-release-files.sh" "%s" %s &&\n' "$ROOT" "$dist" "$VERSION"
     printf '  gh release create v%s' "$VERSION"
-    printf ' "%s"' "$dist/$name.dmg" "$dist/$name.dmg.sha256" "$dist/$setup" "$dist/$setup.sha256" "$dist/$setup.sha256.sig"
+    printf ' "%s"' "$dist/$name.dmg" "$dist/$name.dmg.sha256" "$dist/$setup" "$dist/$setup.sha256" "$dist/$setup.sha256.sig" \
+        "$dist/$package" "$dist/$package.sha256" "$dist/$package.sha256.sig"
     printf ' --title "Versailles %s" --generate-notes --draft\n' "$VERSION"
 }
 

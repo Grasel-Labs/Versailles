@@ -96,17 +96,6 @@ extension UpdateModel.Work {
             hasPower: { UpdatePower.isEnough() })
     }
 }
-extension UpdateRefusal {
-    /// What came is not what was published. Taken for an ordinary failure, the person would be told to get it from the page.
-    init?(_ error: UpdateTransferError) {
-        switch error {
-        case .brokenSignature: self = .brokenSignature
-        case .wrongDigest: self = .wrongDigest
-        case .wrongSize: self = .wrongSize
-        case .foreignAddress, .refusedByServer, .networkNotForThis: return nil
-        }
-    }
-}
 
 extension WindowsLaunch {
     static func placeIsTaken() -> Bool {

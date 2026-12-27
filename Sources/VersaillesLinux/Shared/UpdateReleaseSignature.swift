@@ -1,0 +1,1 @@
+../../VersaillesMac/Updates/UpdateReleaseSignature.swift

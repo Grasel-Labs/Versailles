@@ -5,9 +5,10 @@ import Foundation
 /// pasting.
 enum CalculatorKeys {
     /// Whether that calculator is what `target` is in, with nothing open over it. By which program it is and never by its name; on Windows
-    /// where the program lives is not enough, and who signed it was checked too (`TargetContext.editsDocuments`).
+    /// where the program lives is not enough, and who signed it was checked too (`TargetContext.editsDocuments`). On Linux a window says by
+    /// itself which program it is of, so what was checked is the file that runs.
     static func areInFront(_ target: TargetContext) -> Bool {
-        KnownApplications.isSystemCalculator(target.app?.bundleID) && target.returnIsANewLine && target.sensitiveFlows.isEmpty
+        KnownApplications.isSystemCalculator(target.app?.bundleID, on: target.system) && target.returnIsANewLine && target.sensitiveFlows.isEmpty
             && !target.mayShowADialog && !target.isSecureTextField && !target.isFocusedElementSecure && !target.isSystemSecurityDialog
             && !target.isOwnConfirmationUI
     }

@@ -15,8 +15,8 @@ public struct VoiceTrouble: Equatable, Sendable {
     /// known to.
     /// `online`: the voice over the internet, as it is saved. `hasItsKey`: the key it needs is there.
     static func known(hasVoice: Bool, online: ConfiguredProvider?, hasItsKey: Bool, microphone: PermissionStatus,
-                      languages: [String] = Locale.preferredLanguages) -> VoiceTrouble? {
-        func say(_ problem: VoiceProblem) -> String { problem.message(preferredLanguages: languages, on: .windows) }
+                      languages: [String] = Locale.preferredLanguages, on system: HostSystem = .windows) -> VoiceTrouble? {
+        func say(_ problem: VoiceProblem) -> String { problem.message(preferredLanguages: languages, on: system) }
         guard hasVoice else {
             guard let online, online.enabled else { return VoiceTrouble(say(.noVoiceChosen)) }
             return VoiceTrouble(say(hasItsKey ? .preparationFailed : .providerKeyMissing(online.displayName ?? online.type.defaultDisplayName)))

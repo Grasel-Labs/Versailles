@@ -1,6 +1,6 @@
-/// What a request asks for, where the key that does it is not the same on the two systems.
+/// What a request asks for, where the key that does it is not the same on every system.
 ///
-/// The rules say what to do, and this table says with which key: "refaz" is ⇧⌘Z on a Mac and Ctrl+Y on Windows, renaming a file is Return or F2,
+/// The rules say what to do, and this table says with which key: "refaz" is ⇧⌘Z on a Mac and Ctrl+Y on a PC, renaming a file is Return or F2,
 /// and hiding an application is ⌘H or no key at all (`WindowsCommand`). What is the same key with Ctrl for ⌘ (copy, save, a new tab) is not here:
 /// `KeyCombo.typedOnWindows` is enough for it. Nor does that table know these: a Ctrl+H that somebody wrote has to stay Ctrl+H.
 ///
@@ -22,6 +22,30 @@ public enum CommonCommand: String, CaseIterable, Sendable {
         switch system {
         case .mac: [onAMac]
         case .windows: onWindows
+        case .linux: onLinux
+        }
+    }
+
+    /// GNOME's, and the ones of Windows where the applications of Linux follow them. None for what no key there does.
+    private var onLinux: [KeyCombo] {
+        switch self {
+        // By the Mac's names, which the keyboard turns into Super and a letter or an arrow (`KeyCombo.typedOnLinux`).
+        case .hideApp, .minimizeWindow, .windowLeft, .windowRight: [onAMac]
+        // No key of GNOME does these: they go by their names, and no key goes out (`WindowsCommand.isDoneWithoutKeys`).
+        case .windowTop, .windowBottom, .windowTopLeft, .windowTopRight, .windowBottomLeft, .windowBottomRight: onWindows
+        // Ctrl+Shift+Z does it in GTK, in the browsers and in LibreOffice; Ctrl+Y is not in all of them.
+        case .redo: [onAMac]
+        // Not full screen, as it is on the Mac: the window fills the screen and keeps its bar. The Mac's keys for "Fill".
+        case .maximizeWindow: [KeyCombo(.f, [.control, .function])]
+        // The overview shows every window and searches.
+        case .allWindows, .search: [KeyCombo(.startMenu)]
+        case .desktopLeft: [KeyCombo(.left, [.control, .option])]
+        case .desktopRight: [KeyCombo(.right, [.control, .option])]
+        case .previewFile: [KeyCombo(.space)]
+        case .emoji: typed(.period, [.control])
+        case .forceQuit, .captureArea, .lockScreen: []
+        case .lineStart, .lineEnd, .previousWord, .nextWord, .deleteWord, .renameFile, .openItem, .folderAround, .duplicateFile, .properties,
+             .deleteItem, .eraseItem, .switchApp, .captureScreen, .sendMail: onWindows
         }
     }
 
@@ -122,11 +146,11 @@ public enum CommonCommand: String, CaseIterable, Sendable {
     /// A key of a PC, by the name a step gives it.
     private func typed(_ key: KeyName, _ modifiers: Set<Modifier> = []) -> [KeyCombo] { [KeyCombo(key, modifiers).fromWindows] }
 
-    /// The command that `keys` are on a Mac, for a line written on Windows by a model that still thinks of one. Only what no keyboard of a PC has, ⌘
+    /// The command that `keys` are on a Mac, for a line written on a PC by a model that still thinks of one. Only what no keyboard of a PC has, ⌘
     /// or fn, says so: Ctrl+← there goes back a word. `app`: the one in front, for the keys that do something else in the Finder.
-    package init?(macKeys keys: KeyCombo, in app: AppRef?) {
+    package init?(macKeys keys: KeyCombo, in app: AppRef?, on system: HostSystem = .windows) {
         guard !keys.modifiers.isDisjoint(with: [.command, .function]) else { return nil }
-        let isInFiles = KnownApplications.isFileManager(app?.bundleID), isMail = KnownApplications.isMailOfWindows(app?.bundleID)
+        let isInFiles = KnownApplications.isFileManager(app?.bundleID), isMail = KnownApplications.isMail(app?.bundleID, on: system)
         let found = Self.allCases.first { command in
             switch command {
             // F11 is the full screen there too, and Del is what ⌘Delete is typed as.

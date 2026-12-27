@@ -165,7 +165,7 @@ public struct KeyCombo: Hashable, Codable, Sendable {
 
     static func isValidKeyName(_ key: String, on system: HostSystem) -> Bool {
         KeyName(rawValue: key.lowercased()) != nil || SystemSetting(key: key) != nil
-            || WindowsCommand(rawValue: key.lowercased()).map { system == .windows || $0.isOnAMac } == true
+            || WindowsCommand(rawValue: key.lowercased())?.isKnown(on: system) == true
     }
 
     /// A key named in the code.

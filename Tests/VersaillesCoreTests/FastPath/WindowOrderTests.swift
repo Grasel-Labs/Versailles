@@ -31,13 +31,13 @@ struct WindowOrderTests {
 
     private func lines(_ decision: FastPathDecision, on system: HostSystem) -> [String] { decision.actions.compactMap { try? $0.line(on: system) } }
 
-    /// The same request on the two systems: on Windows no key does it, and the step has the name of what is done to the window.
+    /// The same request on every system: on Windows no key does it, and the step has the name of what is done to the window. Linux keeps the names of the Mac.
     private func expect(_ text: String, _ expected: [String], screen: AccessibilitySnapshot? = nil) {
         let onWindows = ["press cmd+m": "press minimize-window", "press ctrl+cmd+f": "press maximize-window"]
         for system in HostSystem.allCases {
             let decision = decide(text, screen: screen, on: system)
             #expect(decision.route == .local && decision.remainder == nil, "\(text) \(system)")
-            #expect(lines(decision, on: system) == (system == .mac ? expected : expected.map { onWindows[$0] ?? $0 }), "\(text) \(system)")
+            #expect(lines(decision, on: system) == (system == .windows ? expected.map { onWindows[$0] ?? $0 } : expected), "\(text) \(system)")
         }
     }
 

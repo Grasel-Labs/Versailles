@@ -31,6 +31,8 @@ final class UnusedInvocation: @unchecked Sendable {
     /// The keys are down, or it listens until it is told otherwise: a speech takes as long as the person wants.
     private var hasNoLimit = false
     private var speechBegan: ContinuousClock.Instant?
+    /// What was said with the shortcut ended with no words, and that it listens is still to be told: the two come by different ways.
+    private var endedBefore = false
     private let clock: any InvocationClock
     private let sleep: @Sendable (Duration) async throws -> Void
     private let close: @Sendable (Ending) -> Void
@@ -49,13 +51,23 @@ final class UnusedInvocation: @unchecked Sendable {
 
     /// The microphone opened. `limit`: how long it waits for somebody to speak. `isDown`: the shortcut still is. `goesOn`: "Ativar escuta".
     func listens(held: Bool, isDown: Bool? = nil, goesOn: Bool = false, limit: Duration = InvocationConfiguration.defaultIdleTimeout) {
-        change {
+        let isOver = change { () -> Bool in
+            defer { endedBefore = false }
             (isHeld, gaveWords, hasNoLimit, speechBegan) = (held, false, (isDown ?? held) || goesOn, nil)
+            if held, !hasNoLimit, endedBefore {
+                session = nil
+                return true
+            }
             session = opened(InvocationConfiguration(idleTimeout: limit))
             // The keys down mean talking.
             if held { _ = session?.handle(.userSpeechStarted) }
+            return false
         }
+        if isOver { close(.notUnderstood) }
     }
+
+    /// The shortcut goes down to talk: what ended before it is not of it.
+    func pressed() { change { endedBefore = false } }
 
     /// The shortcut came up: the end of what was said with it is due.
     func released() { change { if isHeld { hasNoLimit = false } } }
@@ -93,7 +105,10 @@ final class UnusedInvocation: @unchecked Sendable {
             case .endpointReached:
                 defer { gaveWords = false }
                 if gaveWords { _ = session?.handle(.endpointReached); return false }
-                guard session?.state == .voice else { return false }
+                guard session?.state == .voice else {
+                    endedBefore = session?.state != .ready
+                    return false
+                }
                 if isHeld { session = nil; return true }
                 // A noise, or talk with somebody else: the time goes on from where it was.
                 _ = session?.handle(.speechSetAside)

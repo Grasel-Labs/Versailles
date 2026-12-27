@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="120" height="120" viewBox="-60 -60 120 120">
+  <defs>
+    <path id="arrow" d="M0 0Q1 -2 4 0L26 17C30 20 29 23 24 23L17 23Q15 23 14 25L10 32C8 36 5 36 4 31L-0.6 4Q-1 1 0 0Z"/>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.25" stop-color="#63f2ff"/>
+      <stop offset="0.5" stop-color="#0f52f7"/>
+      <stop offset="0.75" stop-color="#1a26c4"/>
+      <stop offset="1" stop-color="#29abff"/>
+    </linearGradient>
+    <filter id="glow" x="-1" y="-1" width="3" height="3"><feGaussianBlur stdDeviation="5"/></filter>
+  </defs>
+  <use xlink:href="#arrow" fill="#29abff" fill-opacity="0.75" filter="url(#glow)"/>
+  <use xlink:href="#arrow" fill="url(#glass)" stroke="#ffffff" stroke-width="2.5" stroke-linejoin="round"/>
+</svg>

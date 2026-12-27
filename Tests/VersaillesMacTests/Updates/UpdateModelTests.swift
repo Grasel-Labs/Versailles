@@ -14,6 +14,8 @@ import VersaillesRuntime
 import VersaillesTestSupport
 #if canImport(VersaillesMac)
 @testable import VersaillesMac
+#elseif canImport(VersaillesLinux)
+@testable import VersaillesLinux
 #else
 @testable import VersaillesWindows
 #endif
@@ -430,6 +432,10 @@ final class UpdateModelTests {
             == "Versailles 0.3.0 is ready. Update from the menu")
         #expect(UpdateText(preferredLanguages: ["en-US"]).notice(.available(version), on: .mac)
             == "Versailles 0.3.0 is available. See the menu")
+        #expect(windowsPt.notice(.available(version), on: .linux)
+            == "Versailles 0.3.0 disponível. Veja em Configurações › Geral")
+        #expect(UpdateText(preferredLanguages: ["en-US"]).notice(.available(version), on: .linux)
+            == "Versailles 0.3.0 is available. See Settings › General")
     }
 
     // MARK: Pictures

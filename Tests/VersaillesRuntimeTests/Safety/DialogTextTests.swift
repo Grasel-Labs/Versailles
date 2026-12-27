@@ -34,10 +34,11 @@ struct DialogTextTests {
         ]
     }
 
-    private func asks(_ snapshot: AccessibilitySnapshot, _ line: String, said: String, origin: ActionOrigin = .planner) async throws -> Bool {
-        let decision = await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
+    private func asks(_ snapshot: AccessibilitySnapshot, _ line: String, said: String, origin: ActionOrigin = .planner,
+                      flows: Set<SensitiveFlow> = [], system: HostSystem = .current) async throws -> Bool {
+        let decision = await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(), system: system).evaluate(
             step: ActionStep(id: UUID(), action: try #require(Action(line: line)), origin: origin),
-            context: StepGateContext(snapshot: snapshot, focusedApp: snapshot.app, screenTextInPrompt: origin == .planner, now: Date(),
+            context: StepGateContext(snapshot: snapshot, focusedApp: snapshot.app, screenTextInPrompt: origin == .planner, now: Date(), sensitiveFlows: flows,
                                      userRequestText: said, turnID: UUID(), isWebPage: snapshot.app == Self.browser))
         if case .confirm = decision { return true }
         return false
@@ -69,20 +70,27 @@ struct DialogTextTests {
     }
 
     /// Return is the equal sign there and Delete takes a digit away. With a dialog open they are for the dialog, wherever the focus is said to be.
-    @Test("a key and a click on the calculator, with and without something open over it", arguments: [true, false])
-    func onTheCalculator(focusIsMarked: Bool) async throws {
+    @Test("a key and a click on the calculator, with and without something open over it", arguments: [true, false], [
+        // On Linux a dialog is a box in the window, and the file that runs was checked (`documentEditing`).
+        ("com.apple.calculator", HostSystem.mac, "AXSheet", nil, []), ("org.gnome.Calculator", .linux, "AXGroup", "AXApplicationDialog", [.documentEditing]),
+        ("gnome-calculator_gnome-calculator", .linux, "AXGroup", "AXApplicationDialog", [.documentEditing]),
+    ] as [(String, HostSystem, String, String?, Set<SensitiveFlow>)])
+    func onTheCalculator(focusIsMarked: Bool, _ place: (calculator: String, system: HostSystem, dialog: String, subrole: String?, flows: Set<SensitiveFlow>)) async throws {
+        func asks(_ snapshot: AccessibilitySnapshot, _ line: String, said: String) async throws -> Bool {
+            try await self.asks(snapshot, line, said: said, flows: place.flows, system: place.system)
+        }
         func screen(_ identifier: String, sheet: Bool = false, words: Bool = false, truncated: Bool = false) -> AccessibilitySnapshot {
             let app = AppRef(bundleID: identifier, name: "Calculadora", pid: 12)
             var elements = [Self.element("w", .window, "AXWindow", "Calculadora", app: app), Self.element("v", .group, "AXGroup", "Visor", in: "w", app: app),
                             Self.element("k", .button, "AXButton", "Apagar", in: "w", app: app)]
             elements[1].isFocused = focusIsMarked
-            if sheet { elements.append(Self.element("s", .group, "AXSheet", nil, in: "w", app: app)) }
+            if sheet { elements.append(Self.element("s", .group, place.dialog, nil, in: "w", subrole: place.subrole, app: app)) }
             if words { elements.append(Self.element("t", .staticText, "AXStaticText", nil, in: "s", value: "Trocar de modo?", app: app)) }
             if sheet { elements.append(Self.element("b", .button, "AXButton", "Trocar", in: "s", app: app)) }
             return AccessibilitySnapshot(app: app, windowTitle: "Calculadora", elements: elements, capturedAt: Date(), truncated: truncated,
                                          focusedElement: ElementID(rawValue: "v"))
         }
-        let calculator = "com.apple.calculator", said = "faz 12 vezes 8"
+        let calculator = place.calculator, said = "faz 12 vezes 8"
         for line in ["press return", "press delete", "click @k"] {
             #expect(try await !asks(screen(calculator), line, said: said), "\(line)")
             #expect(try await asks(screen(calculator, truncated: true), line, said: said), "\(line): part of the window is missing")

@@ -1,6 +1,6 @@
 // swift-tools-version: 6.0
 import PackageDescription
-#if os(Windows)
+#if os(Windows) || os(Linux)
 import Foundation
 #endif
 
@@ -49,6 +49,22 @@ var targets: [Target] = [
         path: "Tests/VersaillesRuntimeTests"
     ),
 ]
+
+#if os(Windows) || os(Linux)
+// Everything else under Sources or Tests, folder by folder, so that SwiftPM does not warn about each file.
+func allBut(_ own: String, _ files: [String], in root: String) -> [String] {
+    func inside(_ folder: String) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: Context.packageDirectory + "/" + root + "/" + folder)) ?? [])
+            .map { folder.isEmpty ? $0 : folder + "/" + $0 }
+    }
+    // The folder of each shared file, and the ones above it.
+    let folders = Set(files.flatMap { file in
+        let parts = file.split(separator: "/").dropLast()
+        return parts.indices.map { parts[...$0].joined(separator: "/") }
+    })
+    return (inside("") + folders.sorted().flatMap(inside)).filter { $0 != own && !folders.contains($0) && !files.contains($0) }
+}
+#endif
 
 #if os(Windows)
 // The parts of the Mac layer that touch no Apple framework, or guard the ones that do: one copy of each rule.
@@ -165,19 +181,6 @@ let sharedTests: [String] = [
     "VersaillesMacTests/Wake/WakeFakes.swift",
     "VersaillesMacTests/Wake/WhichOneInTheWindowTests.swift",
 ]
-// Everything else under Sources or Tests, folder by folder, so that SwiftPM does not warn about each file.
-func allBut(_ own: String, _ files: [String], in root: String) -> [String] {
-    func inside(_ folder: String) -> [String] {
-        ((try? FileManager.default.contentsOfDirectory(atPath: Context.packageDirectory + "/" + root + "/" + folder)) ?? [])
-            .map { folder.isEmpty ? $0 : folder + "/" + $0 }
-    }
-    // The folder of each shared file, and the ones above it.
-    let folders = Set(files.flatMap { file in
-        let parts = file.split(separator: "/").dropLast()
-        return parts.indices.map { parts[...$0].joined(separator: "/") }
-    })
-    return (inside("") + folders.sorted().flatMap(inside)).filter { $0 != own && !folders.contains($0) && !files.contains($0) }
-}
 let foundationICUFlags = ProcessInfo.processInfo.environment["SDKROOT"].map { sdk in
     (
         include: ["-I", sdk + "/usr/include"],
@@ -196,6 +199,7 @@ targets += [
         name: "CWinNative",
         dependencies: [],
         path: "Sources/CWinNative",
+        exclude: ["linux"],
         cxxSettings: foundationICUFlags.map { [.unsafeFlags($0.include)] } ?? [],
         linkerSettings: (foundationICUFlags.map { [.unsafeFlags($0.library)] } ?? [])
             + [.linkedLibrary("_FoundationICU"),
@@ -249,6 +253,80 @@ targets += [
 ]
 #endif
 
+#if os(Linux)
+// The desktop part needs the libraries of the desktop (`docs/arquitetura/linux.md`). A computer without them, such as the
+// container of the CI, still builds and tests everything portable.
+let hasDesktopLibraries = ["glib-2.0/gio/gio.h", "libsecret-1/libsecret/secret.h", "gcrypt.h", "png.h", "turbojpeg.h", "pulse/simple.h", "sqlite3.h"].allSatisfy {
+    FileManager.default.fileExists(atPath: "/usr/include/" + $0)
+}
+// The parts of the Mac layer that touch no Apple framework, or guard the ones that do: one copy of each rule.
+// One file a line, in alphabetical order. Not whole paths: `PortSurvey` reads those here as the files Windows compiles.
+let sharedWithMac: [String] = [
+    "Accessibility/SettledHitTest",
+    "AppShell/HeardVoice",
+    "AppShell/HumanOverlay",
+    "AppShell/SessionGateEnrichment",
+    "AppShell/WebPageContext",
+    "Audio/CleanSpeech",
+    "Audio/EchoCanceller",
+    "Audio/ListeningVolume",
+    "Audio/NearbyVoice",
+    "Audio/PlayedSilence",
+    "Audio/SystemAudioReference",
+    "Audio/VoiceEvidence",
+    "Speech/Parakeet/ParakeetSpeechLevels",
+    "Speech/Parakeet/ParakeetSpeechProvider",
+    "Speech/Parakeet/VoiceModelResidency",
+    "Speech/PersonalWords",
+    "Speech/UtteranceClock",
+    "System/BrowserHistorySites",
+].map { "VersaillesMac/\($0).swift" }
+// The Mac's tests of those files, which run here too: one copy of each test.
+let sharedTests: [String] = [
+    "VersaillesMacTests/Accessibility/SettledHitTestTests.swift",
+    "VersaillesMacTests/AppShell/ChatGPTSignInTests.swift",
+    "VersaillesMacTests/AppShell/HumanOverlayTests.swift",
+    "VersaillesMacTests/AppShell/InvocationLiveSpeechTests.swift",
+    "VersaillesMacTests/Audio/CleanSpeechTests.swift",
+    "VersaillesMacTests/Audio/EchoCancellerTests.swift",
+    "VersaillesMacTests/Audio/NearbyVoiceTests.swift",
+    "VersaillesMacTests/Audio/VoiceEvidenceTests.swift",
+    "VersaillesMacTests/Support/SignalPolling.swift",
+    "VersaillesMacTests/Support/Locked.swift",
+    "VersaillesMacTests/Support/TestEnvironment.swift",
+    "VersaillesMacTests/Updates/UpdateModelTests.swift",
+    "VersaillesMacTests/Updates/UpdateTransferTests.swift",
+    "VersaillesWindowsTests/RequestUnderWayTests.swift",
+    "VersaillesWindowsTests/UnusedInvocationTests.swift",
+    "VersaillesWindowsTests/WindowsChatGPTSettingsTests.swift",
+    "VersaillesWindowsTests/WindowsConfirmationsPageTests.swift",
+    "VersaillesWindowsTests/WindowsSettingsTests.swift",
+    "VersaillesWindowsTests/WindowsVoicePageTests.swift",
+]
+if hasDesktopLibraries {
+    targets += [
+        .systemLibrary(name: "CLinux", path: "Sources/CLinux", pkgConfig: "libsecret-1"),
+        // Some of the calls of the target with this name on Windows, with what they do here behind them.
+        .target(
+            name: "CWinNative",
+            dependencies: ["CLinux"],
+            path: "Sources/CWinNative/linux",
+            linkerSettings: [.linkedLibrary("pulse"), .linkedLibrary("pulse-simple"), .linkedLibrary("sqlite3")]
+        ),
+        .target(name: "VersaillesLinux", dependencies: ["VersaillesCore", "VersaillesPlatform", "VersaillesProviders", "VersaillesRuntime", "PortableAccelerate", "CLinux", "CWinNative"], path: "Sources", exclude: allBut("VersaillesLinux", sharedWithMac, in: "Sources"), sources: ["VersaillesLinux"] + sharedWithMac),
+        .executableTarget(name: "versailles-linux", dependencies: ["VersaillesCore", "VersaillesPlatform", "VersaillesProviders", "VersaillesRuntime", "VersaillesLinux"], path: "Sources/versailles-linux"),
+        .executableTarget(name: "VersaillesLinuxApp", dependencies: ["VersaillesCore", "VersaillesPlatform", "VersaillesRuntime", "VersaillesLinux"], path: "Sources/VersaillesLinuxApp"),
+        .testTarget(
+            name: "VersaillesLinuxTests",
+            dependencies: ["VersaillesLinux", "VersaillesCore", "VersaillesPlatform", "VersaillesProviders", "VersaillesRuntime", "VersaillesTestSupport", "VersaillesTestServer"],
+            path: "Tests",
+            exclude: allBut("VersaillesLinuxTests", sharedTests, in: "Tests"),
+            sources: ["VersaillesLinuxTests"] + sharedTests
+        ),
+    ]
+}
+#endif
+
 #if os(macOS)
 targets += [
     .target(name: "VersaillesMac", dependencies: ["VersaillesPlatform", "VersaillesCore", "VersaillesProviders", "VersaillesRuntime"], path: "Sources/VersaillesMac", exclude: ["AppShell/Shaders/Mare.metal"]),
@@ -263,7 +341,7 @@ targets += [
 
 // CI only. A kept build must look at the content of the files, not at their dates: a checkout gives every file a new date.
 if Context.environment["VERSAILLES_KEPT_BUILD"] == "1" {
-    for target in targets {
+    for target in targets where target.type != .system {
         target.swiftSettings = (target.swiftSettings ?? []) + [.unsafeFlags(["-enable-incremental-file-hashing"])]
     }
 }
@@ -302,4 +380,14 @@ package.products += [
     .executable(name: "versailles-win", targets: ["versailles-win"]),
     .executable(name: "VersaillesWinApp", targets: ["VersaillesWinApp"]),
 ]
+#endif
+
+#if os(Linux)
+if hasDesktopLibraries {
+    package.cxxLanguageStandard = .cxx17
+    package.products += [
+        .executable(name: "versailles-linux", targets: ["versailles-linux"]),
+        .executable(name: "VersaillesLinuxApp", targets: ["VersaillesLinuxApp"]),
+    ]
+}
 #endif

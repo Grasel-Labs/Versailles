@@ -5,6 +5,8 @@ import VersaillesPlatform
 import VersaillesRuntime
 #if canImport(VersaillesMac)
 @testable import VersaillesMac
+#elseif os(Linux)
+@testable import VersaillesLinux
 #else
 @testable import VersaillesWindows
 #endif

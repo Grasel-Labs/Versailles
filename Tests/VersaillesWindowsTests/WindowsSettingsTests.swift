@@ -204,7 +204,8 @@ extension SettingsLine {
             }
             if case let .toggle(_, on, _, _, _) = line { await bench.settings.take("\(id)\t\(on ? "1" : "0")") }
         }
-        #expect(changed == Set(Self.read.keys), "the table has what the window has")
+        let offered = Self.read.keys.filter { $0 != "sound.reduceNoise" || !WindowsSettings.missing.contains(.noiseReduction) }
+        #expect(changed == Set(offered), "the table has what the window has")
     }
 
     /// Foundation keeps a change in memory here until it is told to write it: the app opened again as if nothing had been chosen.
@@ -428,7 +429,7 @@ extension SettingsLine {
             text.contains("Recomendamos a Parakeet v3") && text.contains("menos de meio segundo")
                 && text.contains("1,8–3,9") && text.contains("demora mais")
         } else { false } })
-        #expect(!lines.contains { if case let .row(_, detail, _, _) = $0 { detail.contains("Só valem na voz pela internet") } else { false } })
+        #expect(lines.contains { if case let .row(_, detail, _, _) = $0 { detail.contains(Here.says("Valem na voz deste computador e na pela internet.")) } else { false } })
         await bench.take("voice.alwaysReady\t1")
         #expect(VoiceModelResidency.keepVoiceModelLoaded(in: bench.defaults))
         #expect(notified.take() == ["residency"])

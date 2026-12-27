@@ -72,6 +72,8 @@ enum UpdatePower {
         return isEnough(sources.compactMap { IOPSGetPowerSourceDescription(snapshot, $0)?.takeUnretainedValue() as? [String: Any] })
         #elseif os(Windows)
         versailles_win_power_enough() == 1
+        #elseif os(Linux)
+        LinuxSpending.hasPower()
         #else
         true
         #endif

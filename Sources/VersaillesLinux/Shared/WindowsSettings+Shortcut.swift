@@ -1,0 +1,1 @@
+../../VersaillesWindows/WindowsSettings+Shortcut.swift

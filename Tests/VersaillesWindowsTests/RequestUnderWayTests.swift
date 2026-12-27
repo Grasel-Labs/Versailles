@@ -2,7 +2,11 @@ import Foundation
 import Testing
 import VersaillesCore
 import VersaillesTestSupport
+#if os(Linux)
+@testable import VersaillesLinux
+#else
 @testable import VersaillesWindows
+#endif
 
 @Suite("Where a request starts and ends, for who waits for the next one", .timeLimit(.minutes(1)))
 struct RequestUnderWayTests {

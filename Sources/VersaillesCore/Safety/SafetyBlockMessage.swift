@@ -66,9 +66,9 @@ public enum SafetyBlockMessage {
             languages)
     }
 
-    /// The step as the analysis names it, but on Windows with its keys as they are written on the keyboard there.
+    /// The step as the analysis names it, but off the Mac with its keys as they are written on the keyboard there.
     private static func described(_ action: Action, _ applicationDisplayName: String?, _ languages: [String], _ system: HostSystem) -> String {
-        if system == .windows {
+        if system != .mac {
             switch action {
             case let .press(combo):
                 let keys = combo.written(on: system, english: localizedText("pt", "en", languages) == "en")

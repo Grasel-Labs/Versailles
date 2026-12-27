@@ -16,9 +16,11 @@ public enum WakeSettingsText {
     public static func explanation(preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current) -> String {
         let names = SystemNames.on(system)
         // How each system shows that the microphone is open.
-        let sign = system == .mac
-            ? (pt: "o macOS mostra o ponto laranja", en: "macOS shows the orange dot")
-            : (pt: "o Windows mostra um microfone na barra de tarefas", en: "Windows shows a microphone on the taskbar")
+        let sign = switch system {
+        case .mac: (pt: "o macOS mostra o ponto laranja", en: "macOS shows the orange dot")
+        case .windows: (pt: "o Windows mostra um microfone na barra de tarefas", en: "Windows shows a microphone on the taskbar")
+        case .linux: (pt: "o GNOME mostra um microfone no alto da tela", en: "GNOME shows a microphone at the top of the screen")
+        }
         return pick(
             "Diga uma das frases abaixo, como “Versailles, abre o YouTube”, e o Versailles abre no modo de fala. "
                 + "Com isto ligado, o microfone fica ligado enquanto o app está aberto (\(sign.pt)). "
@@ -54,8 +56,18 @@ public enum WakeSettingsText {
         pick("Continuar ouvindo depois do pedido", "Keep listening after a request", preferredLanguages)
     }
 
-    public static func followUpExplanation(seconds: Int, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        pick(
+    public static func followUpExplanation(seconds: Int, preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current) -> String {
+        // On Linux no model is asked whether the words were for Versailles: what sounds like a request is one.
+        if system == .linux {
+            return pick(
+                "Por \(seconds) segundos depois de cada pedido, fale de novo sem dizer o nome. Clique no microfone para encerrar antes. "
+                    + "Uma frase que pareça um pedido, mesmo a outra pessoa, pode ir com a tela ao modelo de texto. O resto é ignorado.",
+                "For \(seconds) seconds after each request, speak again without the name. Click the microphone to end it early. "
+                    + "A phrase that sounds like a request, even to somebody else, may go with the screen to the text model. The rest is ignored.",
+                preferredLanguages
+            )
+        }
+        return pick(
             "Por \(seconds) segundos depois de cada pedido, fale de novo sem dizer o nome. Clique no microfone para encerrar antes. "
                 + "Uma frase curta dita logo depois, ou uma maior que peça algo ou liste itens, mesmo a outra pessoa, pode ir com a tela ao modelo de texto, que diz se era para o Versailles.",
             "For \(seconds) seconds after each request, speak again without the name. Click the microphone to end it early. "
@@ -115,6 +127,11 @@ public enum WakeSettingsText {
         let hearsPortuguese = locale.hasPrefix("pt")
         switch reason {
         case .microphonePermission:
+            // GNOME asks no program outside a sandbox for the microphone, and has no page of it in Privacy: without it, there is none.
+            if system == .linux {
+                return pick("Ainda não posso ouvir: ligue um microfone e escolha-o em Configurações, Som, Dispositivo de entrada.",
+                            "I can’t listen yet: connect a microphone and choose it in Settings, Sound, Input Device.", preferredLanguages)
+            }
             return system == .mac
                 ? pick("Ainda não posso ouvir: libere o microfone para o Versailles em Ajustes do Sistema, Privacidade e Segurança.",
                        "I can’t listen yet: allow the microphone for Versailles in System Settings, Privacy & Security.", preferredLanguages)

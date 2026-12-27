@@ -1171,8 +1171,10 @@ public struct ActionExecutor: Sendable {
                     try await confirmWritten(asked, into: written, before: field.value, typed: true))
             }
 
-        // A place for the window, on a Mac: by the menu, and never by keys (`WindowPlace.place`).
-        case let .press(combo) where system == .mac && menuCommand != nil && deletedItem == nil && WindowPlace(combo) != nil:
+        // A place for the window, on a Mac: by the menu, and never by keys (`WindowPlace.place`). On Linux the shell does the two
+        // halves that have keys, also in a terminal.
+        case let .press(combo) where (system == .mac || system == .linux && combo.windowsCommand == nil)
+            && menuCommand != nil && deletedItem == nil && WindowPlace(combo) != nil:
             guard let menuCommand, let place = WindowPlace(combo), let app = approvedApplication ?? approvedTarget?.app else {
                 throw TargetResolutionError.noApprovedApplication
             }
@@ -2713,7 +2715,7 @@ public struct ActionExecutor: Sendable {
         _ text: String, into field: ScreenElement, before: String?, typed: Bool
     ) async throws -> ScreenElement? {
         guard accessibility.readsWrittenFields,
-              WrittenTextCheck.shouldRead(text: text, field: field, typed: typed) else { return nil }
+              WrittenTextCheck.shouldRead(text: text, field: field, typed: typed, on: system) else { return nil }
         let attempts = typed ? 2 : 1
         for attempt in 1...attempts {
             try await clock.sleep(for: Self.writtenTextPause)

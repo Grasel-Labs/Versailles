@@ -529,10 +529,11 @@ struct SurroundingsAreNotKeptTests {
 
 @Suite("What is pressed on the calculator of the system does not ask")
 struct CalculatorKeysTests {
-    /// The two of Windows are known by where they live and by who signed them, which reaches the gate as `editsDocuments`.
+    /// The two of Windows are known by where they live and by who signed them, which reaches the gate as `editsDocuments`; those of Linux, by
+    /// their desktop file and by the file that runs.
     static let calculators = [
         "com.apple.calculator", #"C:\Program Files\WindowsApps\Microsoft.WindowsCalculator_11.2502.2.0_x64__8wekyb3d8bbwe\CalculatorApp.exe"#,
-        #"C:\Windows\System32\win32calc.exe"#,
+        #"C:\Windows\System32\win32calc.exe"#, "org.gnome.Calculator", "gnome-calculator_gnome-calculator",
     ].map { AppRef(bundleID: $0, name: "Calculadora", pid: 7) }
     static let said = "faz 12 vezes 8"
     static let keysThatClear = ["Apagar", "Limpar", "Limpar tudo", "AC", "C", "Delete", "All Clear", "Clear entry", "Backspace"]
@@ -560,7 +561,7 @@ struct CalculatorKeysTests {
     private static func asTheAppKnows(_ calculator: AppRef, _ target: inout TargetContext) {
         target.mayShowADialog = false
         guard calculator.bundleID?.hasPrefix("com.apple.") != true else { return }
-        (target.system, target.editsDocuments) = (.windows, true)
+        (target.system, target.editsDocuments) = (calculator.bundleID?.contains("gnome") == true ? .linux : .windows, true)
     }
 
     @Test("a key of a sum, wherever the focus is on the display", arguments: calculators)
@@ -623,6 +624,23 @@ struct CalculatorKeysTests {
                     $0.mayShowADialog = false
                     // Return in a field of the system's own programs only ends the line.
                 } != .allow || app.bundleID?.hasPrefix("com.apple.") == true && app != Near.safari, "\(app.bundleID ?? ""), \(speaker): a field")
+            }
+        }
+    }
+
+    @Test("on Linux only the calculator of GNOME, and nowhere else one that says so", arguments: [
+        ("com.example.calculator", HostSystem.linux), ("org.gnome.Calculator.Devel", .linux), ("gnome-calculator", .linux), ("org.kde.kcalc", .linux),
+        ("/home/ana/bin/gnome-calculator", .linux), ("gnome-calculator_other", .linux), ("com.apple.calculator", .linux),
+        ("org.gnome.Calculator", .mac), ("org.gnome.Calculator", .windows),
+    ])
+    func otherCalculatorsOfLinux(identifier: String, system: HostSystem) throws {
+        let app = AppRef(bundleID: identifier, name: "Calculadora", pid: 8)
+        // Return in a program of Apple's only ends the line, whatever the system: the click is what tells.
+        for step in try Self.steps(in: app) where identifier != "com.apple.calculator" || step.action == Near.click {
+            for speaker in Near.speakers {
+                #expect(Near.verdict(step.action, on: step.element, in: app, by: speaker, said: Self.said) {
+                    ($0.system, $0.editsDocuments, $0.mayShowADialog) = (system, true, false)
+                } != .allow, "\(speaker): \(step.name)")
             }
         }
     }

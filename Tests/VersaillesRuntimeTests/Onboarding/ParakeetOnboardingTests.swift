@@ -252,6 +252,24 @@ struct ParakeetOnboardingTests {
         #expect(pcLowEn.reason.contains("6 GB"))
     }
 
+    @Test(arguments: [(5.5, SpeechEngineOption.parakeetLocal), (16, .parakeetLocal), (5, .cloudBYOK)])
+    func aLinuxComputerCountsOnlyItsMemory(gib: Double, expected: SpeechEngineOption) {
+        #expect(SpeechRecommendation.parakeetMinimumMemoryGiB(on: .linux) == SpeechRecommendation.parakeetMinimumMemoryGiB(on: .windows))
+        let computer = HardwareInfo(
+            chip: "Intel Core i5", architecture: "x86_64", physicalMemoryBytes: UInt64(gib * 1_073_741_824),
+            hasNeuralEngine: false, osName: "Ubuntu", osVersion: OSVersion(major: 26, minor: 4, patch: 0)
+        )
+        for locale in OnboardingLocale.allCases {
+            let advice = SpeechRecommendation.recommend(for: computer, locale: locale)
+            #expect(advice.recommended == expected)
+            #expect(!advice.options.contains { $0.option == .appleSpeech })
+            #expect(advice.options.first { $0.option == .parakeetLocal }?.isAvailableNow == (expected == .parakeetLocal))
+            #expect(advice.hardwareSummary.hasSuffix(" GB · Ubuntu 26.04"))
+            let shown = [advice.reason] + advice.options.flatMap { [$0.title, $0.summary, $0.badge ?? "", $0.note ?? ""] }
+            for words in ["Apple", "Mac", "Neural Engine", "Windows"] { #expect(!shown.contains { $0.contains(words) }, "\(words)") }
+        }
+    }
+
     @Test func windowsHardwareSummaryShowsMarketingVersionAndLeavesMacAlone() {
         let bytes = UInt64(16 * 1_073_741_824)
         for (build, expected) in [(26_100, "Windows 11"), (22_000, "Windows 11"), (21_999, "Windows 10"), (19_045, "Windows 10")] {

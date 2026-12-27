@@ -83,6 +83,9 @@ public struct StreamingPlanParserConfiguration: Hashable, Sendable {
     public var maxOutputBytes: Int
     /// The model writes Windows shortcuts (`KeyCombo.fromWindows`). By default, as on the system this runs on.
     public var isWindows: Bool
+    /// The same on Linux (`KeyCombo.fromLinux`).
+    public var isLinux: Bool
+    var system: HostSystem { isWindows ? .windows : isLinux ? .linux : .mac }
     /// After a step that may bring another screen, a target told by name is one of that screen (`StepByName`).
     public var namesAhead: Bool
 
@@ -92,6 +95,7 @@ public struct StreamingPlanParserConfiguration: Hashable, Sendable {
         maxOutputLines: Int = 256,
         maxOutputBytes: Int = 262_144,
         isWindows: Bool = HostSystem.current == .windows,
+        isLinux: Bool = HostSystem.current == .linux,
         namesAhead: Bool = NamesAheadSettings.isEnabled()
     ) {
         self.namesAhead = namesAhead
@@ -100,6 +104,7 @@ public struct StreamingPlanParserConfiguration: Hashable, Sendable {
         self.maxOutputLines = maxOutputLines
         self.maxOutputBytes = maxOutputBytes
         self.isWindows = isWindows
+        self.isLinux = isLinux
     }
 }
 
@@ -809,9 +814,9 @@ struct PlannerStreamCore {
         }
 
         guard !CopiedMarker.stands(in: line),
-              let written = ((TurnRouterEngine.isCalculator(snapshot.app) ? KeyByAnotherName.signOfASum(in: line) : nil)
-                ?? Action(line: line, on: configuration.isWindows ? .windows : .mac) ?? Self.scrollWithoutPoint(line) ?? Self.openWithActivateFields(line)
-                ?? Self.typeWithTargetFirst(line) ?? actionOnNamedElement(line) ?? KeyByAnotherName.press(in: line, on: configuration.isWindows ? .windows : .mac))?
+              var written = ((TurnRouterEngine.isCalculator(snapshot.app) ? KeyByAnotherName.signOfASum(in: line) : nil)
+                ?? Action(line: line, on: configuration.system) ?? Self.scrollWithoutPoint(line) ?? Self.openWithActivateFields(line)
+                ?? Self.typeWithTargetFirst(line) ?? actionOnNamedElement(line) ?? KeyByAnotherName.press(in: line, on: configuration.system))?
                 .renamingElement(realReferences) else {
             recordInvalidLine(line, reason: Self.whatIsWrong(with: line), into: &batch)
             return
@@ -824,9 +829,18 @@ struct PlannerStreamCore {
             }
             return
         }
+        if configuration.isLinux, case let .press(combo) = written {
+            let keys = CommonCommand(macKeys: combo, in: snapshot.app, on: .linux)?.keys(on: .linux) ?? [combo.fromLinux]
+            guard keys.count < 2 else {
+                for key in keys { append(.press(key), citing: [], into: &batch) }
+                return
+            }
+            guard let key = keys.first else { recordInvalidLine(line, reason: "no key for this shortcut on Linux", into: &batch); return }
+            written = .press(key)
+        }
 
         do {
-            try written.validate(on: configuration.isWindows ? .windows : .mac)
+            try written.validate(on: configuration.system)
         } catch {
             recordInvalidLine(line, reason: "action validation failed", into: &batch)
             return

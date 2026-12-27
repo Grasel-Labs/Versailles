@@ -646,7 +646,8 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
             return .steps([], metrics: metrics, route: .local)
         }
         guard var steps = windowSteps(transcript, on: snapshot, generation: generation) else { return nil }
-        if fastPath.system == .mac, let menuCommand, let app = snapshot?.app, case let .press(keys)? = steps.first?.action, let place = WindowPlace(keys) {
+        if let menuCommand, let app = snapshot?.app, case let .press(keys)? = steps.first?.action,
+           fastPath.system == .mac || fastPath.system == .linux && keys.windowsCommand == nil, let place = WindowPlace(keys) {
             let isThere = await place.place(app, by: menuCommand)
             metrics.pressedMenuItem = isThere == true
             if isThere != false {
@@ -1241,7 +1242,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
             metrics.usedPlannerFallback = false
             metrics.totalDuration = started.duration(to: clock.now)
             return .unableToDecide(
-                message: SpokenMessages.decisionUnavailable(reason, on: plannerPromptBuilder.configuration.isWindows ? .windows : .mac),
+                message: SpokenMessages.decisionUnavailable(reason, on: plannerPromptBuilder.configuration.system),
                 metrics: metrics
             )
         }
@@ -1336,7 +1337,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         guard let generator else {
             metrics.totalDuration = started.duration(to: clock.now)
             return .unableToDecide(
-                message: decisionProvider == nil ? SpokenMessages.decisionUnavailable(missingDecision, on: plannerPromptBuilder.configuration.isWindows ? .windows : .mac)
+                message: decisionProvider == nil ? SpokenMessages.decisionUnavailable(missingDecision, on: plannerPromptBuilder.configuration.system)
                     : SmallTalk.asksToTalk(transcript.text) ? SpokenMessages.talkNeedsTextModel() : SpokenMessages.needsTextModel(),
                 metrics: metrics
             )
@@ -1986,7 +1987,7 @@ extension TurnRouterEngine {
             return searched
         }
 
-        let system: HostSystem = plannerPromptBuilder.configuration.isWindows ? .windows : .mac
+        let system: HostSystem = plannerPromptBuilder.configuration.system
         switch ScreenIntentResolver(on: system).resolve(intent, on: snapshot, audioPlaying: context.audioPlaying,
                                               namesWhatIsHeard: FastPathEngine().namesWhatIsHeard(transcript),
                                               namesWhatIsSeen: FastPathEngine().namesWhatIsSeen(transcript),

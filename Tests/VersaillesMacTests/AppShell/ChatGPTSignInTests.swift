@@ -19,14 +19,16 @@ import VersaillesRuntime
 import VersaillesTestSupport
 #if canImport(VersaillesMac)
 @testable import VersaillesMac
+#elseif canImport(VersaillesLinux)
+@testable import VersaillesLinux
 #else
 @testable import VersaillesWindows
 #endif
 
 private typealias UUID = Foundation.UUID
 
-/// The sign-in of the app, on either system. What talks to the system for the tests is in `SignInTestSupport.swift` and in
-/// `WindowsSignInTestSupport.swift`.
+/// The sign-in of the app, on either system. What talks to the system for the tests is in `SignInTestSupport.swift`,
+/// `WindowsSignInTestSupport.swift` and `LinuxSignInTestSupport.swift`.
 @Suite("Sign in with ChatGPT in the app", .timeLimit(.minutes(5)))
 @MainActor
 struct ChatGPTSignInFlowTests {
@@ -342,6 +344,8 @@ struct ChatGPTSignInFlowTests {
     @Test func theReturnPageUsesTheFontOfTheSystem() {
         #if canImport(Network)
         let font = "-apple-system,sans-serif"
+        #elseif os(Linux)
+        let font = "system-ui,sans-serif"
         #else
         let font = "'Segoe UI',sans-serif"
         #endif
@@ -727,11 +731,16 @@ private func answersCallback(_ url: URL) -> Bool {
     guard descriptor >= 0 else { return false }
     defer { closeSocket(descriptor) }
     let request = Data("GET \(url.path) HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".utf8)
-    #if canImport(Darwin)
+    #if !canImport(WinSDK)
     let socket = Int32(descriptor)
+    #if canImport(Darwin)
     var on: Int32 = 1
     setsockopt(socket, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-    _ = request.withUnsafeBytes { send(socket, $0.baseAddress, $0.count, 0) }
+    let quietly: Int32 = 0
+    #else
+    let quietly = Int32(MSG_NOSIGNAL)
+    #endif
+    _ = request.withUnsafeBytes { send(socket, $0.baseAddress, $0.count, quietly) }
     var limit = timeval(tv_sec: 1, tv_usec: 0)
     setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
     var buffer = [UInt8](repeating: 0, count: 2048)

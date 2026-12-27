@@ -75,8 +75,8 @@ enum RepeatedStepGuard {
             return .onceIfItWorked
         case let .press(combo):
             let modifiers = Set(combo.modifiers)
-            // What deletes an item there is Del, and Ctrl+D in the Explorer and in the mail.
-            if system == .windows, !focusTakesText, combo.mayDelete(on: system) { return .once }
+            // What deletes an item off the Mac is Del, and Ctrl+D in the Explorer and in the mail.
+            if system != .mac, !focusTakesText, combo.mayDelete(on: system) { return .once }
             guard modifiers.contains(.command) else {
                 return combo.key == "delete" && modifiers.isEmpty && !focusTakesText ? .once : nil
             }

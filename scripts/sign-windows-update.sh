@@ -1,10 +1,12 @@
 #!/bin/sh
-# Signs a Windows version: writes <file>.sig, which the app asks for before it installs an update.
+# Signs a Windows or a Linux version: writes <file>.sig. On Windows the app asks for it before it installs an update; for Linux
+# it says to whoever downloads the package who published it.
 #
 # Usage:
 #   scripts/sign-windows-update.sh <folder>/Versailles-Setup-0.2.2.exe.sha256
+#   scripts/sign-windows-update.sh <folder>/versailles_0.2.2_amd64.deb.sha256
 #
-# The installer has to be beside its .sha256, which is what `shasum -a 256` writes. The private key is read from
+# The installer or the package has to be beside its .sha256, which is what `shasum -a 256` writes. The private key is read from
 # ~/.config/versailles/atualizacao-windows.pem and openssl asks for its password in the terminal: this script never sees it,
 # and takes it from no argument, variable or file. It publishes nothing.
 set -eu
@@ -23,8 +25,8 @@ LIST=$1
 [ -f "$LIST" ] || fail "the .sha256 file was not found"
 FOLDER=$(CDPATH= cd -- "$(dirname -- "$LIST")" && pwd)
 NAME=$(basename -- "$LIST" .sha256)
-printf '%s\n' "$NAME" | grep -Eqx 'Versailles-Setup-[0-9]+\.[0-9]+\.[0-9]+\.exe' && [ "$(basename -- "$LIST")" = "$NAME.sha256" ] ||
-    fail "the file has to be Versailles-Setup-<version>.exe.sha256"
+printf '%s\n' "$NAME" | grep -Eqx 'Versailles-Setup-[0-9]+\.[0-9]+\.[0-9]+\.exe|versailles_[0-9]+\.[0-9]+\.[0-9]+_amd64\.deb' && [ "$(basename -- "$LIST")" = "$NAME.sha256" ] ||
+    fail "the file has to be Versailles-Setup-<version>.exe.sha256 or versailles_<version>_amd64.deb.sha256"
 [ -f "$FOLDER/$NAME" ] || fail "$NAME has to be in the same folder"
 [ "$(cat "$LIST")" = "$(cd "$FOLDER" && shasum -a 256 "$NAME")" ] || fail "$NAME.sha256 is not the digest of $NAME"
 [ -f "$KEY" ] || fail "the private key is not in ~/.config/versailles/atualizacao-windows.pem"

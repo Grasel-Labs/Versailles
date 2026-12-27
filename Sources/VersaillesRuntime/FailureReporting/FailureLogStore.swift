@@ -53,7 +53,7 @@ public actor FailureLogStore {
     public static let defaultMaximumFileBytes = 512 * 1_024
 
     /// Default log directory: `%LOCALAPPDATA%\Versailles` on Windows (falling back to `%APPDATA%`),
-    /// `~/Library/Logs/Versailles` elsewhere.
+    /// `$XDG_STATE_HOME/versailles` or `~/.local/state/versailles` on Linux, `~/Library/Logs/Versailles` on macOS.
     public static func defaultDirectory(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> URL {
@@ -62,6 +62,12 @@ public actor FailureLogStore {
             return URL(fileURLWithPath: root, isDirectory: true).appendingPathComponent("Versailles", isDirectory: true)
         }
         return URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).appendingPathComponent("Versailles", isDirectory: true)
+        #elseif os(Linux)
+        // The specification says to ignore a place that is not a whole path.
+        if let state = environment["XDG_STATE_HOME"], state.hasPrefix("/") {
+            return URL(fileURLWithPath: state, isDirectory: true).appendingPathComponent("versailles", isDirectory: true)
+        }
+        return URL.homeDirectory.appending(path: ".local/state/versailles")
         #else
         return URL.homeDirectory.appending(path: "Library/Logs/Versailles")
         #endif

@@ -70,14 +70,21 @@ files() { VERSAILLES_REPORT_URL="https://reports.example.test/failures" sh "$REP
 
 DIST="$WORK/folder with space"
 SETUP="$DIST/Versailles-Setup-9.8.7.exe"
+PACKAGE="$DIST/versailles_9.8.7_amd64.deb"
 fill() {
     rm -f "$DIST"/*
     echo "the Mac" >"$DIST/Versailles-9.8.7.dmg"
     echo "Windows" >"$SETUP"
-    (cd "$DIST" && for file in Versailles-9.8.7.dmg Versailles-Setup-9.8.7.exe; do shasum -a 256 "$file" >"$file.sha256"; done)
+    echo "Linux" >"$PACKAGE"
+    (cd "$DIST" && for file in Versailles-9.8.7.dmg Versailles-Setup-9.8.7.exe versailles_9.8.7_amd64.deb; do shasum -a 256 "$file" >"$file.sha256"; done)
 }
-signed_by() { openssl dgst -sha256 -sign "$1" -out "$SETUP.sha256.sig" "$SETUP.sha256"; }
-unsigned() { [ ! -e "$SETUP.sha256.sig" ] && echo "no signature"; }
+# signed_by <key> [file]: that file, or both.
+signed_by() {
+    key=$1
+    if [ $# -eq 2 ]; then set -- "$2"; else set -- "$SETUP" "$PACKAGE"; fi
+    for signed; do openssl dgst -sha256 -sign "$key" -out "$signed.sha256.sig" "$signed.sha256"; done
+}
+unsigned() { [ ! -e "$SETUP.sha256.sig" ] && [ ! -e "$PACKAGE.sha256.sig" ] && echo "no signature"; }
 
 echo "The key that is in the code"
 check "is a point of the curve" 0 "" sh -c 'sh "$1/scripts/update-public-key.sh" | openssl ec -pubin -noout' _ "$ROOT"
@@ -90,9 +97,13 @@ for form in pkcs8 ec; do
         openssl ec -aes256 -in "$WORK/plain.pem" -out "$KEY" -passout env:PASSWORD 2>/dev/null
     fi
     fill
-    check "$form: another password" 1 "[asked]" sign "not this one" "$SETUP.sha256"
+    for file in "$SETUP" "$PACKAGE"; do
+        check "$form: another password" 1 "[asked]" sign "not this one" "$file.sha256"
+    done
     check "$form: another password writes nothing" 0 "no signature" unsigned
-    check "$form: asks for the password and signs" 0 "Signed and checked" sign "$PASSWORD" "$SETUP.sha256"
+    for file in "$SETUP" "$PACKAGE"; do
+        check "$form: asks for the password and signs $(basename "$file")" 0 "Signed and checked" sign "$PASSWORD" "$file.sha256"
+    done
     check "$form: what it wrote is accepted" 0 "can be published" files
 done
 fill
@@ -102,6 +113,13 @@ echo "changed" >>"$SETUP"
 check "a digest that is not of the installer" 1 "is not the digest" sign "$PASSWORD" "$SETUP.sha256"
 check "the installer in place of its digest" 1 "has to be" sign "$PASSWORD" "$SETUP"
 check "the digest of the Mac" 1 "has to be" sign "$PASSWORD" "$DIST/Versailles-9.8.7.dmg.sha256"
+for name in versailles_9.8.7~diagnostics_amd64.deb versailles_9.8.7_arm64.deb versailles_9.8_amd64.deb; do
+    cp "$PACKAGE" "$DIST/$name"
+    (cd "$DIST" && shasum -a 256 "$name" >"$name.sha256")
+    check "a package that is not published: $name" 1 "has to be" sign "$PASSWORD" "$DIST/$name.sha256"
+done
+echo "changed" >>"$PACKAGE"
+check "a digest that is not of the package" 1 "is not the digest" sign "$PASSWORD" "$PACKAGE.sha256"
 rm "$SETUP"
 check "without the installer" 1 "in the same folder" sign "$PASSWORD" "$SETUP.sha256"
 fill
@@ -111,30 +129,39 @@ check "writes nothing" 0 "no signature" unsigned
 rm "$KEY"
 check "without the key" 1 "the private key is not in" sign "$PASSWORD" "$SETUP.sha256"
 
-echo "The five files"
+echo "The eight files"
 for missing in Versailles-9.8.7.dmg Versailles-9.8.7.dmg.sha256 Versailles-Setup-9.8.7.exe Versailles-Setup-9.8.7.exe.sha256 \
-    Versailles-Setup-9.8.7.exe.sha256.sig; do
+    Versailles-Setup-9.8.7.exe.sha256.sig versailles_9.8.7_amd64.deb versailles_9.8.7_amd64.deb.sha256 \
+    versailles_9.8.7_amd64.deb.sha256.sig; do
     fill
     signed_by "$WORK/plain.pem"
     rm "$DIST/$missing"
     check "without $missing" 1 "FAILED  $missing is here" files
 done
-for changed in Versailles-9.8.7.dmg Versailles-Setup-9.8.7.exe; do
+for changed in Versailles-9.8.7.dmg Versailles-Setup-9.8.7.exe versailles_9.8.7_amd64.deb; do
     fill
     signed_by "$WORK/plain.pem"
     echo "changed" >>"$DIST/$changed"
     check "$changed changed" 1 "FAILED  $changed.sha256 is the digest" files
 done
+for file in "$SETUP" "$PACKAGE"; do
+    name=$(basename "$file")
+    fill
+    signed_by "$WORK/plain.pem"
+    echo "another one" >"$file"
+    (cd "$DIST" && shasum -a 256 "$name" >"$name.sha256")
+    check "$name and its digest changed together" 1 "FAILED  $name.sha256.sig was made" files
+    fill
+    signed_by "$WORK/plain.pem"
+    signed_by "$WORK/other.pem" "$file"
+    check "$name signed with another key" 1 "FAILED  $name.sha256.sig was made" files
+done
 fill
 signed_by "$WORK/plain.pem"
-echo "another installer" >"$SETUP"
-(cd "$DIST" && shasum -a 256 Versailles-Setup-9.8.7.exe >Versailles-Setup-9.8.7.exe.sha256)
-check "the installer and its digest changed together" 1 "FAILED  Versailles-Setup-9.8.7.exe.sha256.sig was made" files
-fill
-signed_by "$WORK/other.pem"
-check "signed with another key" 1 "FAILED  Versailles-Setup-9.8.7.exe.sha256.sig was made" files
+cp "$SETUP.sha256.sig" "$PACKAGE.sha256.sig"
+check "the signature of the installer beside the package" 1 "FAILED  versailles_9.8.7_amd64.deb.sha256.sig was made" files
 signed_by "$WORK/plain.pem"
-check "all five" 0 "can be published" files
+check "all eight" 0 "can be published" files
 check "without the report address in the environment" 1 "FAILED  VERSAILLES_REPORT_URL" \
     env -u VERSAILLES_REPORT_URL sh "$REPO/scripts/check-release-files.sh" "$DIST" 9.8.7
 check "with an empty report address in the environment" 1 "FAILED  VERSAILLES_REPORT_URL" \

@@ -54,7 +54,10 @@ public final class WindowsInvocation: @unchecked Sendable {
         }, act: { [weak self] in self?.act($0) }, defaults: hints)
         hold.withLock { $0 = followed }
         watching = [Task { [weak self, bus = assembly.eventBus] in
-            for await event in await bus.subscribe() {
+            let events = await bus.subscribe()
+            // The shortcut is followed already, and what it began before this was told to nobody.
+            if let state = await self?.assembly.currentSession()?.state, state != .idle { self?.changed(to: state) }
+            for await event in events {
                 if case let .stateChanged(state) = event { self?.changed(to: state) }
             }
         }, Task { @MainActor [weak self] in
@@ -66,6 +69,8 @@ public final class WindowsInvocation: @unchecked Sendable {
 
     private var keys: WindowsHoldToTalk? { hold.withLock { $0 } }
     private var limits: UnusedInvocation? { unused.withLock { $0 } }
+    /// Another key joined while the bar was opening: it is to close, and not to listen.
+    var isCalledOff: Bool { keys?.isCalledOff ?? false }
 
     // MARK: - The shortcut
 
@@ -87,12 +92,29 @@ public final class WindowsInvocation: @unchecked Sendable {
 
     private func isAsked(_ now: Now) -> Bool { now.state == .awaitingConfirmation && assembly.uiOverlay?.isAsking != false }
 
+    /// `closing`: what is still opening is told at once, and does not listen first.
+    private func onShortcut(closing: Bool = false, _ work: @escaping @Sendable () async -> Void) {
+        #if os(Linux)
+        if closing { assembly.voiceSession.closes() }
+        assembly.voiceSession.hold.enqueue { [self] in
+            await work()
+            // The event bus can still say "listening" after the tap has closed the microphone.
+            if await assembly.currentSession()?.state == .idle {
+                now.withLock { if $0.state == .listening { $0.state = .idle } }
+            }
+        }
+        #else
+        Task { await work() }
+        #endif
+    }
+
     /// On the thread of the keys.
     private func act(_ action: ShortcutHold.Action) {
         switch action {
         case .open:
+            limits?.pressed()
             host.showInvocation(focusVoice: true)
-            Task {
+            onShortcut { [self] in
                 if await assembly.listenForTheBar(held: true) { keys?.opened() } else { keys?.closed() }
             }
         case .end(.talk):
@@ -100,7 +122,7 @@ public final class WindowsInvocation: @unchecked Sendable {
             assembly.waitForWords()
             assembly.soundMayComeBack()
             limits?.released()
-            Task { await assembly.finishHeldUtterance() }
+            onShortcut { [assembly] in await assembly.finishHeldUtterance() }
         case .end(.tap):
             // The field stays, to type in.
             type()
@@ -151,7 +173,7 @@ public final class WindowsInvocation: @unchecked Sendable {
 
     private func type() {
         Task { @MainActor in assembly.wakeRequestIsTyped() }
-        Task { await assembly.endListening() }
+        onShortcut(closing: true) { [assembly] in await assembly.endListening() }
         host.showInvocation(focusVoice: false)
     }
 
@@ -159,7 +181,7 @@ public final class WindowsInvocation: @unchecked Sendable {
         keys?.closed()
         limits?.ends()
         host.hideInvocation()
-        Task { await assembly.closeTheRequest() }
+        onShortcut(closing: true) { [assembly] in await assembly.closeTheRequest() }
     }
 
     /// As on the Mac: what waits for a request goes at once, with what was typed. "Ativar escuta" stays, and so does a request under way.
