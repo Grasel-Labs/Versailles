@@ -387,12 +387,15 @@ final class AccessibilityBus: Sendable {
     }
 
     /// Asks about all of them at the same time, and gives the answers in the same order.
+    /// - Parameter ask: runs on the thread of the bus, so it must never wait there without `await`.
     func together<Item: Sendable, Answer: Sendable>(_ items: [Item], _ ask: @escaping @Sendable (Item) async -> Answer) async -> [Answer] {
         var answers: [(Int, Answer)] = []
         for start in stride(from: 0, to: items.count, by: Self.atOnce) {
-            await withTaskGroup(of: (Int, Answer).self) { group in
-                for index in start..<min(items.count, start + Self.atOnce) { group.addTask { (index, await ask(items[index])) } }
-                for await answer in group { answers.append(answer) }
+            answers += await withTaskExecutorPreference(BusExecutor.shared) {
+                await withTaskGroup(of: (Int, Answer).self) { group in
+                    for index in start..<min(items.count, start + Self.atOnce) { group.addTask { (index, await ask(items[index])) } }
+                    return await group.reduce(into: []) { $0.append($1) }
+                }
             }
         }
         return answers.sorted { $0.0 < $1.0 }.map(\.1)

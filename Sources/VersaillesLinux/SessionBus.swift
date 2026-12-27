@@ -101,6 +101,9 @@ final class SessionBus: @unchecked Sendable {
         thread.start()
     }()
 
+    /// For who needs that thread before there is any bus.
+    static func startLoop() { loop }
+
     init(connection: OpaquePointer?) {
         Self.loop
         self.connection = connection
