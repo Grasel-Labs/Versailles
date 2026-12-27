@@ -76,7 +76,7 @@ extension ApplicationDeclaration {
         guard let executable else { return false }
         if let box { return box.hasPrefix("app-flatpak-org.gnome.Calculator-") && executable == "/app/bin/gnome-calculator" }
         let parts = executable.split(separator: "/", omittingEmptySubsequences: false)
-        return executable == "/usr/bin/gnome-calculator"
+        return executable == "/usr/bin/gnome-calc"
             || parts.count == 7 && parts[0].isEmpty && parts[1] == "snap" && parts[2] == "gnome-calculator" && Int(parts[3]) != nil
                 && parts[4...] == ["usr", "bin", "gnome-calculator"]
     }

@@ -151,6 +151,7 @@ jobs:
       # In a job container GitHub sets HOME to another folder than the home of the user. Foundation writes the settings
       # under HOME, and the tests look for them in the home of the user, as they are the same on a computer of a person.
       - name: Test the Linux desktop
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           export HOME=/root
@@ -161,6 +162,7 @@ jobs:
           }
       # It skips what it cannot do and still passes, so a skip fails here.
       - name: Test the Linux package and the window of Settings
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           xvfb-run -a bash scripts/tests/package-linux-test.sh 2>&1 | tee "$RUNNER_TEMP/package-linux.log"

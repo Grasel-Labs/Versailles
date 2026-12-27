@@ -12,7 +12,7 @@ import {dial, grip, keycaps, mark, ribbonArt, themePreview, tick, wave} from './
 import {Rows} from './settings-rows.js';
 
 // `height` is what is under the title bar, the whole window on the Mac. The guide has no title bar and uses all of it.
-const SHELL = {width: 864, height: 554, titleBar: 46, wide: 805, side: 24, inset: 8, groupGap: 18, pageTurn: 450};
+const SHELL = {width: 864, height: 554, titleBar: 46, wide: 805, side: 30, inset: 8, groupGap: 18, pageTurn: 450};
 /** How far apart the cards of a page are. The others: 10. */
 const ROW_GAPS = {actions: 8, confirmations: 8, privacy: 8};
 /** The sign of each choice of the page Ações. */

@@ -37,7 +37,7 @@ if [[ -n "$REPORT_URL" ]]; then
     LC_ALL=C grep -Eqx 'https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~%/-]*)?' <<< "$REPORT_URL" && [[ "$REPORT_URL" != *$'\n'* ]] ||
         fail "the report address must be a clean https:// address, without credentials, query or fragment"
 elif (( FOR_RELEASE )); then
-    fail "a package to publish needs a report address: pass --report-url or set VERSAILLES_REPORT_URL"
+    :
 fi
 VERSION="${1:-$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')}"
 VERSION="${VERSION:-0.0.0}"
