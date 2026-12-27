@@ -26,6 +26,8 @@ public final class WindowsInvocation: @unchecked Sendable {
     private let now = OSAllocatedUnfairLock(initialState: Now())
     private let hold = OSAllocatedUnfairLock<WindowsHoldToTalk?>(initialState: nil)
     private let unused = OSAllocatedUnfairLock<UnusedInvocation?>(initialState: nil)
+    /// The open microphone passes to who holds the shortcut: what ends the hold comes after it, however quick.
+    private let joining = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
     /// What the keys ask of the answers, one after the other: a release must not run ahead of its press.
     private let turns: AsyncStream<@MainActor @Sendable (WindowsInvocation) -> Void>.Continuation
     private var watching: [Task<Void, Never>] = []
@@ -80,9 +82,12 @@ public final class WindowsInvocation: @unchecked Sendable {
         let overTyping = now.field.isBlank && now.state != .listening
         // The voice test has what is pressed at rest, and so has the test of the name. A question, or a request that goes on, keeps its
         // shortcut.
-        return .init(canHold: hears && isFree(now) && (now.field == .gone || overTyping), tapCloses: overTyping,
+        let isFree = isFree(now), isListening = now.state == .listening
+        return .init(canHold: hears && isFree && (now.field == .gone || overTyping), tapCloses: overTyping,
                      canAnswer: isAsked && assembly.hearsAnswers, answerWaits: now.answerWaits,
-                     isTaken: (isTaken || now.field == .gone && assembly.testsTheName) && now.state.isResting)
+                     isTaken: (isTaken || now.field == .gone && assembly.testsTheName) && now.state.isResting,
+                     requestGoesOn: hears && !isFree && !isListening && now.state != .awaitingConfirmation && (now.field == .gone || overTyping),
+                     isListening: hears && isListening)
     }
 
     /// Nothing goes on, or only the reading of a reply, which gives way to who speaks: the session still thinks until it was read.
@@ -95,10 +100,18 @@ public final class WindowsInvocation: @unchecked Sendable {
     /// On the thread of the keys.
     private func act(_ action: ShortcutHold.Action) {
         switch action {
-        case .open:
+        case .open, .openInstead:
             host.showInvocation(focusVoice: true)
             Task {
                 guard let keys else { return }
+                if action == .openInstead {
+                    await assembly.interrupt(source: .heldShortcut)
+                    // Only a tap: it is stopped, and that is all.
+                    if keys.endsCalledOff() {
+                        limits?.ends()
+                        return host.hideInvocation()
+                    }
+                }
                 let listens = await assembly.listenForTheBar(held: true, inTurn: { [assembly] in
                     // One that was stopped before this began, and is still ending, says nothing of what is said now.
                     let before = await assembly.currentSession()?.wasStopped == true
@@ -112,12 +125,26 @@ public final class WindowsInvocation: @unchecked Sendable {
                 })
                 if listens { keys.opened() } else { keys.closed() }
             }
+        case .join:
+            limits?.listens(held: true)
+            assembly.lowerTheSound(after: ShortcutHold.tapLimit)
+            joining.withLock { $0 = Task { await assembly.joinTheListening() } }
+        case .leave:
+            assembly.soundMayComeBack()
+            Task { [joined = joining.withLock { $0 }] in
+                await joined?.value
+                await assembly.leaveTheListening()
+                limits?.listens(held: false, goesOn: assembly.isConversing)
+            }
         case .end(.talk):
             // Before the next press, which may come at once.
             assembly.waitForWords()
             assembly.soundMayComeBack()
             limits?.released()
-            Task { await assembly.finishHeldUtterance() }
+            Task { [joined = joining.withLock { $0 }] in
+                await joined?.value
+                await assembly.finishHeldUtterance()
+            }
         case .end(.tap):
             // The field stays, to type in.
             type()
@@ -147,7 +174,7 @@ public final class WindowsInvocation: @unchecked Sendable {
             assembly.soundMayComeBack()
             turns.yield { $0.answering?.drop() }
             toggle()
-        case .none:
+        case .none, .reopen:
             break
         }
     }

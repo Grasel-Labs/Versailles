@@ -33,14 +33,17 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
         public var tapCloses: Bool
         /// A question on the screen that may be answered by voice.
         public var canAnswer: Bool
+        /// A request goes on, and gives its place to who speaks. Or the microphone listens for one already.
+        public var requestGoesOn: Bool, isListening: Bool
         /// What was said in the hold before is still becoming words: a request, or an answer.
         public var requestWaits: Bool, answerWaits: Bool
         /// The voice test took this press: neither it nor its release does anything.
         public var isTaken: Bool
 
         public init(canHold: Bool, tapCloses: Bool = false, canAnswer: Bool = false, requestWaits: Bool = false, answerWaits: Bool = false,
-                    isTaken: Bool = false) {
+                    isTaken: Bool = false, requestGoesOn: Bool = false, isListening: Bool = false) {
             (self.canHold, self.tapCloses, self.canAnswer) = (canHold, tapCloses, canAnswer)
+            (self.requestGoesOn, self.isListening) = (requestGoesOn, isListening)
             (self.requestWaits, self.answerWaits, self.isTaken) = (requestWaits, answerWaits, isTaken)
         }
     }
@@ -108,8 +111,9 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
                     return .none
                 }
                 let action = hold.press(at: now, canHold: there.canHold, tapCloses: there.tapCloses, canAnswer: there.canAnswer,
-                                        requestWaits: there.requestWaits, answerWaits: there.answerWaits)
-                if action == .open { listens(from: moment) }
+                                        requestWaits: there.requestWaits, answerWaits: there.answerWaits,
+                                        requestGoesOn: there.requestGoesOn, isListening: there.isListening)
+                if [.open, .openInstead, .reopen].contains(action) { listens(from: moment) }
                 return action
             }
             apply(action)
@@ -161,6 +165,17 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
             hold.closed()
         }
         _ = goesOnWaiting()
+    }
+
+    /// It was only a tap, or the keys were for something else, and nothing opened yet: that is over, and they are free. Together, so that
+    /// a press right after it is either still this one or a new one.
+    func endsCalledOff() -> Bool {
+        lock.withLock {
+            guard hold.isCalledOff else { return false }
+            letGoOfTheMicrophone()
+            hold.closed()
+            return true
+        }
     }
 
     /// Waits for `turn` while what is said with the shortcut still counts. False: it no longer does, or was too long to keep.
@@ -235,7 +250,7 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
         case .none: return
         // It will not become speech.
         case .end(.tap), .cancel: lock.withLock { letGoOfTheMicrophone() }
-        case .open, .end(.talk), .answer, .endAnswer, .dropAnswer, .passThrough: break
+        case .open, .openInstead, .reopen, .join, .leave, .end(.talk), .answer, .endAnswer, .dropAnswer, .passThrough: break
         }
         act(action)
     }
@@ -255,7 +270,8 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
 
 extension WindowsUIHost {
     /// Route the registered shortcut to this assembly's microphone. Menu actions still arrive through onAction.
-    /// On .open, listenForTheBar(held: true), then opened() once ready or closed() on failure.
+    /// On .open, listenForTheBar(held: true), then opened() once ready or closed() on failure. On .openInstead,
+    /// interrupt(source: .heldShortcut) first. On .join, joinTheListening(), and leaveTheListening() on .leave.
     /// On .end(.talk), finishHeldUtterance(). On a tap or cancellation, endListening() and keep or close the field.
     @discardableResult
     public func followShortcut(for assembly: WindowsSessionAssembly,
@@ -278,7 +294,7 @@ extension WindowsUIHost {
                 Task { @MainActor in assembly.wakeRequestMicrophoneNotNeeded() }
             }
             act(action)
-        }, pressedWhileWaiting: { assembly.uiOverlay?.showTranscribing() }, stopsTheRequest: { await assembly.interrupt() })
+        }, pressedWhileWaiting: { assembly.uiOverlay?.showTranscribing() }, stopsTheRequest: { await assembly.interrupt(source: .heldShortcut) })
         onShortcut = { hold.shortcut($0, at: $1) }
         return hold
     }

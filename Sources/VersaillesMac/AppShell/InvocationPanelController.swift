@@ -73,6 +73,11 @@ public final class InvocationPanelController {
     private var lastLoggedState: InvocationState?
     /// Held to talk: the shortcut's keys are still down. Typing is ignored and a pause does not end the speech.
     private var holding = false
+    /// The shortcut went down over the listening of this opening: what is said is the person's, whoever it was open for. With what the
+    /// listening was before.
+    private var joined: (conversing: Bool, waited: Bool, listening: InvocationPanelModel.Listening?)?
+    /// Stopped by the shortcut held: another opening comes in the place of this one.
+    private var givesItsPlace = false
     /// The hold ended as talk; the speech is being finished and sent.
     private var holdReleased = false
     private var awaitsWords = false {
@@ -308,6 +313,7 @@ public final class InvocationPanelController {
         isOpen = true
         holding = hold && !voiceSkippedInOnboarding && mode != .textOnly
         holdReleased = false
+        (joined, givesItsPlace) = (nil, false)
         awaitsWords = false
         finishWhenListening = false
         microphoneListening = false
@@ -363,14 +369,14 @@ public final class InvocationPanelController {
     /// beside the words, so the request finds it ready, as with the shortcut held. A pill with the keyboard gives it
     /// back first: words are being said, and what is in front is what they are about.
     private func readScreenForSpeech() {
-        guard conversing, isOpen, failureTask == nil, live.queueTask == nil else { return }
+        guard conversing || joined != nil, isOpen, failureTask == nil, live.queueTask == nil else { return }
         let returnsKeyboard = pillHasKeyboard
         giveUpSpeech()
         guard returnsKeyboard else { return beginSpeech(handsOverPartials: true) }
         beginSpeech(handsOverPartials: true) { [weak self] in
-            guard let self, isOpen, conversing else { return }
+            guard let self, isOpen, conversing || joined != nil else { return }
             await releaseFocus()
-            guard isOpen, conversing else { return }
+            guard isOpen, conversing || joined != nil else { return }
             pillHasKeyboard = false
             presentForVoice?()
             screenReadApp = frontmostApplication()
@@ -433,6 +439,55 @@ public final class InvocationPanelController {
         logListeningEnd("shortcut")
         handle(.shortcutPressed)
     }
+
+    // MARK: The shortcut held over what goes on
+
+    /// The microphone is open for a request, and nothing runs: a hold goes on with it (``joinHold()``).
+    public var isListeningForARequest: Bool {
+        guard isOpen, failureTask == nil, !holding, !holdReleased, !answering, microphoneTask != nil, !live.hasRequestRunning else { return false }
+        return session?.state == .ready || session?.state == .voice
+    }
+
+    /// A request is thought about, done or answered: whoever holds the shortcut stops it (``stopForTheShortcut()``).
+    public var requestGoesOn: Bool {
+        guard isOpen, failureTask == nil, !holding else { return false }
+        if case .submitting = session?.state { return true }
+        return live.hasRequestRunning
+    }
+
+    /// From now on this listening is a held one: only the release ends it, and what it hears is a request made with the shortcut. As with
+    /// any held one, no conversation goes on after it.
+    public func joinHold() {
+        guard isListeningForARequest else { return }
+        ShortcutTrace.log("hold pressed: the open listening goes on conversing=\(conversing)")
+        let before = (conversing: conversing, waited: session?.state == .ready, listening: model.listening)
+        (joined, conversing, holding) = (before, false, true)
+        model.listening = .held
+        if before.conversing { readScreenForSpeech() }
+        Task { [voice] in await voice.setManualEndpointing(true) }
+        handle(.userSpeechStarted)
+    }
+
+    /// Another key joined the shortcut, or it was only a tap: the listening is what it was.
+    public func leaveHold() {
+        guard let before = joined, isOpen, holding else { return }
+        (joined, conversing, holding) = (nil, before.conversing, false)
+        model.listening = before.listening
+        Task { [voice] in await voice.setManualEndpointing(false) }
+        if before.waited { handle(.speechSetAside) } else { synchronize() }
+        if conversing { armConversationWindow() }
+    }
+
+    /// The request stops now, and this pill goes: another one listens in its place, to the person who holds the shortcut.
+    public func stopForTheShortcut() {
+        guard requestGoesOn else { return }
+        // Nor is the conversation ended by the person.
+        (givesItsPlace, conversing) = (true, false)
+        logListeningEnd("held")
+        handle(.shortcutPressed)
+    }
+
+    private var closingSource: InterruptSource { givesItsPlace ? .heldShortcut : Self.interruptSource(closing: session?.state) }
 
     /// The app stopped the session while the pill shows an error (it keeps the error on screen until it closes):
     /// nothing typed could be sent, so the shortcut closes the error instead of opening the typing field.
@@ -577,7 +632,7 @@ public final class InvocationPanelController {
                 }
             case .cancelSubmission:
                 submissionTask?.cancel()
-                let source = Self.interruptSource(closing: session?.state)
+                let source = closingSource
                 Task { [coordinator] in await coordinator.interrupt(source: source) }
             case let .announce(text):
                 model.update(phase: model.phase, mode: model.mode, announcement: text, audioLevel: 0)
@@ -776,7 +831,7 @@ public final class InvocationPanelController {
         switch event {
         case let .transcript(heard):
             if heard.isFinal { awaitsWords = false }
-            let transcript = conversing ? markedAsConversation(heard) : heard
+            let transcript = conversing ? markedAsConversation(heard) : joined != nil ? saidWithTheShortcut(heard) : heard
             // An empty final (released without speaking) is no request: "Não entendi" instead of an empty turn.
             if transcript.isFinal, !transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 finalVoiceTranscript = transcript
@@ -908,6 +963,14 @@ public final class InvocationPanelController {
         var transcript = heard
         transcript.origin = .openMicrophone
         transcript.conversation = utteranceHeardSound ? .playing : .silence
+        return transcript
+    }
+
+    /// The hand on the shortcut says whose words they are, whatever else could be heard.
+    private func saidWithTheShortcut(_ heard: Transcript) -> Transcript {
+        var transcript = heard
+        (transcript.origin, transcript.conversation, transcript.isJudgedRequest) = (.shortcut, nil, false)
+        (transcript.soundWhileSaid, transcript.measured, transcript.goesOn) = (nil, nil, nil)
         return transcript
     }
 
@@ -1392,7 +1455,7 @@ public final class InvocationPanelController {
         guard isOpen else { return }
         logListeningEnd("closed")
         // Escape (or the shortcut) while a clause said while holding runs: the panel goes, and so does the turn.
-        live.interruptRunning(source: Self.interruptSource(closing: session?.state), reason: "closed")
+        live.interruptRunning(source: closingSource, reason: "closed")
         giveUpSpeech()
         isOpen = false
         holding = false

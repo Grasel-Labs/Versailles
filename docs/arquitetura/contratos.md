@@ -121,7 +121,7 @@ Entrada e ações:
 Conversa e estado:
 - `Transcript`: `id: UUID` (do enunciado), `text`, `isFinal`, `locale: String`, `confidence: Double?`, `startedAt: Date`, `updatedAt: Date`, `providerID: String`.
 - `AgentState`: `idle`, `listening`, `thinking`, `acting`, `awaitingConfirmation`, `interrupted`, `error`. São os mesmos estados da pílula da interface.
-- `InterruptSource`: `voice`, `text`, `escapeKey`, `userMouse`, `userKeyboard`, `ui`, `safety`.
+- `InterruptSource`: `voice`, `text`, `escapeKey`, `shortcut`, `heldShortcut` (o atalho desceu para falar: o pedido parado fica na conversa, dito como parado pela pessoa), `userMouse`, `userKeyboard`, `ui`, `safety`.
 - `ConfirmationRequest`: `id`, `summary: String`, `shown: String?`, `risk`, `step: ActionStep`, `expiresAt: Date`. `shown` (24/12/2026) é a pergunta com o que foi lido da tela, só para desenhar (`onScreen`); nunca é codificado, falado nem registrado.
 - `Permission`: `screenRecording`, `accessibility`, `microphone`, `speechRecognition`, `inputMonitoring`.
 - `PermissionStatus`: `granted`, `denied`, `notDetermined`, `restricted`, `unknown`.

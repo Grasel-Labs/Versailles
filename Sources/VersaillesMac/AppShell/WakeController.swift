@@ -635,7 +635,8 @@ public final class WakeController {
 
     /// A request is starting, however it was asked for. Called on the shortcut's way: it only hands a command over.
     /// `isStillBeingSaid`: it is the order ``open`` was given of a sentence that goes on, and so does the listening.
-    public func requestStarted(opensMicrophone: Bool, isStillBeingSaid: Bool = false) {
+    /// `wasPressed`: the shortcut went down a while ago, over the request before, and may be up again: its moments are noted already.
+    public func requestStarted(opensMicrophone: Bool, isStillBeingSaid: Bool = false, wasPressed: Bool = false) {
         if isStillBeingSaid, whileSaid?.running != nil {
             whileSaid?.running?.hasBegun = true
             (requestRunning, showsCall) = (true, false)
@@ -651,7 +652,7 @@ public final class WakeController {
         // A call by voice: the listener said where its words end, and its microphone waits already.
         let call = handovers.takeCall()
         // Sent from the typing field there is no press to speak with, and what the room said before it is nobody's.
-        if wasTyped, !opensMicrophone { environment.tail?.begin() } else if call == nil { environment.tail?.beginAtThePress() }
+        if wasTyped, !opensMicrophone { environment.tail?.begin() } else if call == nil, !wasPressed { environment.tail?.beginAtThePress() }
         // Only the name, and the person types: no microphone comes.
         if let call, call.request == nil, !opensMicrophone { handovers.release() }
         guard let listener else { return }

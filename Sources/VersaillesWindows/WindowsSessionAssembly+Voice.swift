@@ -651,6 +651,11 @@ extension WindowsSessionAssembly {
     }
     func soundMayComeBack() { voice.volume.listeningEnded() }
 
+    /// The shortcut went down with the microphone open: what it hears is a request made with the shortcut, and only the release ends it.
+    func joinTheListening() async { await stateLock.withLock { voiceState.called }?.joins() }
+    /// The keys were for something else.
+    func leaveTheListening() async { await stateLock.withLock { voiceState.called }?.leaves() }
+
     /// The release ends a held request through the same recognizer as the press.
     public func finishHeldUtterance() async {
         waitForWords()

@@ -509,9 +509,12 @@ struct WindowsSessionWakeTests {
         await waitWhile { !assembly.input.hub.hookState.includesMouse }
         #expect(assembly.input.hub.hookState.hasHook)
         #expect(assembly.input.secondsSinceLastKey != nil)
+        // A modifier alone may be the shortcut going down, and stops nothing.
         assembly.input.hub.deliver(kind: 4, x: 0, y: 0, timestampMs: 1_000)
-        await waitWhile { events.value.isEmpty }
-        #expect(events.value.first == .keyPressed)
+        assembly.input.hub.deliver(kind: 0, x: 0, y: 0, timestampMs: 1_000)
+        assembly.input.hub.deliver(kind: 3, x: 0, y: 0, timestampMs: 1_000)
+        await waitWhile { events.value.count < 2 }
+        #expect(events.value == [.escapePressed(Date(timeIntervalSince1970: 1)), .keyPressed])
         watcher.cancel()
         await waitWhile { assembly.input.hub.hookState.includesMouse }
         #expect(assembly.input.hub.hookState.hasHook)

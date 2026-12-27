@@ -1274,6 +1274,7 @@ public actor SessionCoordinator {
         warmUpTask?.cancel()
         warmUpTask = nil
 
+        let generation = activeTurnGeneration
         activeTurnGeneration &+= 1
         endVerification()
         lastInterruptedGeneration = activeTurnGeneration
@@ -1286,7 +1287,13 @@ public actor SessionCoordinator {
         activeTurnClock?.isStopped = true
         let taskToCancel = activeTurnTask
         activeTurnTask = nil
-        if let taskToCancel { stoppedTurnTask = taskToCancel }
+        let stopping = source != .heldShortcut ? taskToCancel : taskToCancel.map { task in
+            Task {
+                await task.value
+                await rememberTurn(ending: nil, stopped: generation)
+            }
+        }
+        if let stopping { stoppedTurnTask = stopping }
 
         resolvePendingConfirmation(.cancelled)
         taskToCancel?.cancel()
@@ -1317,9 +1324,9 @@ public actor SessionCoordinator {
         if !keepsMicrophone, state == .listening || wasActive {
             await dependencies.voice.stopListening()
         }
-        if let taskToCancel {
-            await taskToCancel.value
-            if stoppedTurnTask == taskToCancel { stoppedTurnTask = nil }
+        if let stopping {
+            await stopping.value
+            if stoppedTurnTask == stopping { stoppedTurnTask = nil }
             // Over the words of the stop, unless another request took the pill since.
             if turnStoppedHalfway, activeTurnGeneration == lastInterruptedGeneration { await showStoppedHalfway() }
             turnStoppedHalfway = false
@@ -3708,9 +3715,10 @@ public actor SessionCoordinator {
         return true
     }
 
-    /// Keeps what this turn was for the next one to lean on, as it ends (`RecentConversation`).
-    private func rememberTurn(ending detail: String?) async {
-        guard !turnIsSmallTalk, let said = turnRequest?.transcript, turnRequest?.generation == activeTurnGeneration else { return }
+    /// Keeps what this turn was for the next one to lean on, as it ends (`RecentConversation`). `stopped`: the one the person stopped to
+    /// say something else.
+    private func rememberTurn(ending detail: String?, stopped: UInt64? = nil) async {
+        guard !turnIsSmallTalk, let said = turnRequest?.transcript, turnRequest?.generation == stopped ?? activeTurnGeneration else { return }
         let conversation = dependencies.recentRequest.conversation, now = timeSource.now()
         // With a local last step the screen after it is still to come: the place is the one it acted on, or the app it opened.
         let screen = currentObservation ?? turnActedOn, app = screen?.snapshot.app ?? turnOpenedApplication
@@ -3759,7 +3767,9 @@ public actor SessionCoordinator {
             turnText = typed
         }
         if turnText?.isAPieceOfAnother == true { turnText = nil }
-        let exchange = RecentConversation.Exchange(said: said.text, outcome: outcome, thread: thread, text: turnText)
+        // An answer cut while it was read was given all the same.
+        let exchange = RecentConversation.Exchange(said: said.text, outcome: outcome, thread: thread, text: turnText,
+                                                   wasStopped: stopped != nil && turnReply == nil)
         if outcome == .notDone, turnPageLookedAt == nil, let snapshot = currentObservation?.snapshot, let provider = dependencies.gateContextEnrichmentProvider {
             // No step made the gate look at the page, and what was asked there may be about money. It is kept once that is known.
             lateLook = Task.detached(priority: .utility) { [begun = turnTimesForgotten, cleared = conversation.timesCleared] in
@@ -11767,7 +11777,7 @@ public actor SessionCoordinator {
     private static func interruptDetail(for source: InterruptSource) -> String {
         switch source {
         case .escapeKey: return appText("Interrompido (Esc×2)", "Interrupted (Esc×2)")
-        case .shortcut: return appText("Interrompido (atalho)", "Interrupted (shortcut)")
+        case .shortcut, .heldShortcut: return appText("Interrompido (atalho)", "Interrupted (shortcut)")
         case .userMouse: return appText("Interrompido (mouse)", "Interrupted (mouse)")
         case .userKeyboard: return appText("Interrompido (teclado)", "Interrupted (keyboard)")
         case .voice: return appText("Interrompido (voz)", "Interrupted (voice)")

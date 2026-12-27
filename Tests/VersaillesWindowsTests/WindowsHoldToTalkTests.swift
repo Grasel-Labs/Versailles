@@ -1,3 +1,4 @@
+import CWinNative
 import Foundation
 import Testing
 import VersaillesCore
@@ -301,7 +302,60 @@ import WinSDK
         #expect(pill.recordedStates().map(\.state) == [.listening])
     }
 
-    /// With a request under way, or no voice, the press keeps its old meaning, once the shortcut comes up.
+    /// The request before still ends when the microphone opens: what is said is kept from the press on.
+    @Test func aRequestInCourseIsStoppedAndWhatIsSaidIsHeardFromThePress() async throws {
+        let bench = Bench(.init(canHold: false, requestGoesOn: true)), said = (1...40).map(Int16.init)
+        bench.shortcut(.pressed, at: 0)
+        #expect(bench.acted() == [.openInstead])
+        await bench.device.isListenedTo()
+        bench.say(said)
+        bench.shortcut(.released, at: 400)
+        bench.microphone.theHoldIsNext()
+        #expect(try await bench.heard() == said)
+        bench.hold.opened()
+        #expect(bench.acted() == [.end(.talk)])
+    }
+
+    @Test func aTapOverARequestLeavesNothingOpen() async throws {
+        let bench = Bench(.init(canHold: false, requestGoesOn: true))
+        bench.shortcut(.pressed, at: 0)
+        bench.shortcut(.released, at: 120)
+        #expect(bench.hold.isCalledOff && !bench.hold.isSpeaking)
+        bench.hold.opened()
+        #expect(bench.acted() == [.openInstead, .cancel], "no typing field")
+    }
+
+    /// The request is stopped, and only then is anything opened: a hold that comes meanwhile is heard, and the tap alone frees the keys.
+    @Test func afterATapOverARequestTheNextHoldIsHeard() {
+        let bench = Bench(.init(canHold: false, requestGoesOn: true))
+        bench.shortcut(.pressed, at: 0)
+        bench.shortcut(.released, at: 120)
+        bench.shortcut(.pressed, at: 200)
+        #expect(!bench.hold.endsCalledOff(), "it still opens, for this one")
+        bench.hold.opened()
+        bench.shortcut(.released, at: 1_200)
+        #expect(bench.acted() == [.openInstead, .reopen, .end(.talk)])
+
+        bench.shortcut(.pressed, at: 2_000)
+        bench.shortcut(.released, at: 2_120)
+        #expect(bench.hold.endsCalledOff() && !bench.hold.isHolding)
+        bench.shortcut(.pressed, at: 3_000)
+        #expect(bench.acted() == [.openInstead, .openInstead])
+    }
+
+    /// The microphone is somebody's already: this opens none, and closes none.
+    @Test func aHoldOverAListeningOnlyTakesIt() {
+        let bench = Bench(.init(canHold: false, isListening: true))
+        bench.shortcut(.pressed, at: 0)
+        bench.shortcut(.released, at: 900)
+        #expect(bench.acted() == [.join, .end(.talk)])
+        bench.shortcut(.pressed, at: 2_000)
+        bench.shortcut(.released, at: 2_100)
+        #expect(bench.acted() == [.join, .passThrough], "a tap closes it")
+        #expect(bench.device.asked.buffers == [])
+    }
+
+    /// With no voice, the press keeps its old meaning, once the shortcut comes up.
     @Test func whereNothingCanBeSaidNoMicrophoneOpens() async throws {
         let bench = Bench(.init(canHold: false))
         bench.shortcut(.pressed, at: 0)
@@ -329,6 +383,18 @@ import WinSDK
         _ = await bar.value
         await assembly.stop()
         await device.isClosed()
+    }
+
+    /// The keys of the shortcut call the app, and are not somebody typing over what it does.
+    @Test func theShortcutIsNoTyping() {
+        // MOD_CONTROL | MOD_ALT and Space; bits 2 and 4 are the left Ctrl and the left Alt, 3 and 5 the right ones.
+        let shortcut: UInt32 = 0x3 << 16 | 0x20
+        #expect(versailles_win_hooks_is_shortcut(shortcut, 0x20, 1 << 2 | 1 << 4) == 1)
+        #expect(versailles_win_hooks_is_shortcut(shortcut, 0x20, 1 << 3 | 1 << 5) == 1)
+        #expect(versailles_win_hooks_is_shortcut(shortcut, 0x20, 0) == 0, "a space typed")
+        #expect(versailles_win_hooks_is_shortcut(shortcut, 0x20, 1 << 2 | 1 << 4 | 1) == 0, "another shortcut")
+        #expect(versailles_win_hooks_is_shortcut(shortcut, 0x41, 1 << 2 | 1 << 4) == 0)
+        #expect(versailles_win_hooks_is_shortcut(0, 0, 0) == 0, "none registered")
     }
 
     @Test func aPressTheVoiceTestTookDoesNothing() async throws {

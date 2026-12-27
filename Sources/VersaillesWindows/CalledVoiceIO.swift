@@ -62,6 +62,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     /// How many conversations ended: words said in one of them are no request in the next.
     private var ended = 0
     private var reason = Reason.answer
+    /// Whose the open microphone was before the shortcut went down over it.
+    private var beforeTheHold: (next: Next, origin: RequestOrigin, isJudged: Bool, call: UnwrittenCall?, conversing: Bool, reason: Reason)?
     private var question: Question?
     /// The question on the screen as each final came, by the final: judging the words takes a moment, and it may be gone after it.
     private var saidTo: [UUID: UUID] = [:]
@@ -127,6 +129,28 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
             if isOver { conversing = false }
         }
         return isOver
+    }
+    /// The shortcut went down over the microphone that is open. As with any held request, no conversation goes on after it.
+    func joins() async {
+        lock.withLock {
+            beforeTheHold = (next, origin, isJudged, unfinishedCall, conversing, reason)
+            (next, origin, isJudged, unfinishedCall) = (.request, .shortcut, false, nil)
+            (conversing, talksOver, reason) = (false, false, .request(held: true))
+        }
+        await live?.isHeldNow(true)
+        await base.setManualEndpointing(true)
+    }
+    /// Another key joined: it is whose it was.
+    func leaves() async {
+        let isBack = lock.withLock { () -> Bool in
+            guard let before = beforeTheHold, open else { return false }
+            (next, origin, isJudged, unfinishedCall, conversing, reason) = before
+            beforeTheHold = nil
+            return true
+        }
+        guard isBack else { return }
+        await live?.isHeldNow(false)
+        await base.setManualEndpointing(false)
     }
     func finishUtterance() async {
         await live?.released()

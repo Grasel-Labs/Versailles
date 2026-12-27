@@ -85,6 +85,9 @@ final class WindowsLiveSpeech {
         await session.beginPanelSpeech(handsOverPartials: true)
     }
 
+    /// The shortcut went down over the microphone that is open, or its keys were for something else.
+    func isHeldNow(_ held: Bool) { (isHeld, isReleased) = (held, false) }
+
     /// The key came up: what is still being said waits for the final.
     func released() {
         isReleased = true
