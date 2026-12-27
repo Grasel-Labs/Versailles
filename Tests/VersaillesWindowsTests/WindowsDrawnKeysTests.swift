@@ -1,3 +1,4 @@
+import CWinNative
 import Foundation
 import Testing
 import WinSDK
@@ -202,5 +203,183 @@ extension WindowsPillTests {
         settings.key(VK_SPACE, scan: 0x39, down: true)
         try await Task.sleep(for: .milliseconds(200))
         #expect(try settings.lit().isEmpty)
+    }
+}
+
+// ---- Só da sessão de tela (não vai para o PR) ----
+
+private let ofTheSession = (ProcessInfo.processInfo.environment["VERSAILLES_PICTURES"] ?? "") + "/"
+
+/// What the keys draw at this moment. No frame of the screen is waited for, so the moment is the one asked.
+private struct DrawnNow {
+    var pixels: [UInt8], width: Int32, height: Int32
+
+    init(_ window: HWND) {
+        var r = RECT()
+        GetClientRect(window, &r)
+        (width, height) = (r.right, r.bottom)
+        let screen = GetDC(nil), dc = CreateCompatibleDC(screen), bitmap = CreateCompatibleBitmap(screen, width, height)
+        defer { DeleteDC(dc); DeleteObject(bitmap); ReleaseDC(nil, screen) }
+        let old = SelectObject(dc, bitmap)
+        SendMessageW(window, UINT(WM_PRINTCLIENT), WPARAM(UInt(bitPattern: dc)), LPARAM(PRF_CLIENT))
+        SelectObject(dc, old)
+        var info = BITMAPINFO()
+        info.bmiHeader = BITMAPINFOHEADER(biSize: DWORD(MemoryLayout<BITMAPINFOHEADER>.size), biWidth: width, biHeight: -height, biPlanes: 1, biBitCount: 32,
+                                          biCompression: DWORD(BI_RGB), biSizeImage: 0, biXPelsPerMeter: 0, biYPelsPerMeter: 0, biClrUsed: 0, biClrImportant: 0)
+        pixels = [UInt8](repeating: 0, count: Int(width * height) * 4)
+        GetDIBits(dc, bitmap, 0, UINT(height), &pixels, &info, UINT(DIB_RGB_COLORS))
+        for at in stride(from: 0, to: pixels.count, by: 4) { (pixels[at], pixels[at + 2], pixels[at + 3]) = (pixels[at + 2], pixels[at], 255) }
+    }
+
+    /// The middle of each blue key.
+    var lit: [Int32] {
+        var middles: [Int32] = [], start: Int32?
+        for x in 0..<width {
+            let at = (Int(height * 104 / 156) * Int(width) + Int(x)) * 4
+            if Int(pixels[at + 2]) - Int(pixels[at]) > 90 { start = start ?? x } else if let from = start { middles.append((from + x) / 2); start = nil }
+        }
+        return middles
+    }
+
+    func save(_ name: String) throws {
+        var bytes: UnsafeMutablePointer<UInt8>?, count = 0
+        #expect(versailles_win_encode_image(pixels, width, height, 0, 0, &bytes, &count) == 0)
+        defer { versailles_win_free(bytes) }
+        let folder = URL(fileURLWithPath: ofTheSession)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(bytes: try #require(bytes), count: count).write(to: folder.appendingPathComponent(name + ".png"))
+    }
+}
+
+private func keysPage(_ names: [String]) -> [SettingsLine] {
+    [.page(.shortcut, title: "Atalho"), .keys(names), .row("Segure para falar"), .recorder("shortcut.record", "Gravar", recording: "Pressione")]
+}
+
+private extension HiddenSettings {
+    func row(_ names: [String]) throws -> HWND { try #require(controls("STATIC").first { text($0) == names.joined(separator: " + ") }) }
+}
+
+private func untilThen(_ milliseconds: Int, since: ContinuousClock.Instant) { while ContinuousClock.now - since < .milliseconds(milliseconds) {} }
+
+private func strike(_ key: Int32, down: Bool, extended: Bool = false) {
+    var input = INPUT()
+    input.type = DWORD(INPUT_KEYBOARD)
+    input.ki.wVk = WORD(key)
+    input.ki.wScan = WORD(MapVirtualKeyW(UINT(key), UINT(MAPVK_VK_TO_VSC)))
+    input.ki.dwFlags = (down ? 0 : DWORD(KEYEVENTF_KEYUP)) | (extended ? DWORD(KEYEVENTF_EXTENDEDKEY) : 0)
+    _ = SendInput(1, &input, Int32(MemoryLayout<INPUT>.size))
+}
+
+extension WindowsPillTests {
+    /// The moments of the strip of the Mac. Each one is a press of its own, so one drawing never delays the next.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VERSAILLES_PICTURES"] != nil)) func sessaoTeclas() throws {
+        var animated: WindowsBool = true
+        SystemParametersInfoW(UINT(SPI_GETCLIENTAREAANIMATION), 0, &animated, 0)
+        defer { SystemParametersInfoW(UINT(SPI_SETCLIENTAREAANIMATION), 0, UnsafeMutableRawPointer(bitPattern: animated.boolValue ? 1 : 0), 0) }
+        for light in [true, false] {
+            try withWindows(light: light) {
+                for (tag, names) in [("espaco", ["Espaço"]), ("atalho", ["Ctrl", "Alt", "Espaço"])] {
+                    let settings = HiddenSettings(keysPage(names), .shortcut)
+                    defer { settings.host.stop() }
+                    settings.size(864, 554, scale: 192)
+                    let row = try settings.row(names), page = try #require(GetParent(row))
+                    var r = RECT()
+                    GetClientRect(row, &r)
+                    // On the row of three, the first one.
+                    var at = POINT(x: names.count == 1 ? r.right / 2 : 0, y: r.bottom / 2)
+                    if names.count > 1 {
+                        settings.key(VK_CONTROL, scan: 0x1D, down: true)
+                        Thread.sleep(forTimeInterval: 0.2)
+                        at.x = try #require(DrawnNow(row).lit.first)
+                        settings.key(VK_CONTROL, scan: 0x1D, down: false)
+                        Thread.sleep(forTimeInterval: 0.6)
+                    }
+                    MapWindowPoints(row, page, &at, 1)
+                    let place = LPARAM(Int(at.y) << 16 | Int(at.x) & 0xFFFF)
+                    func hold(_ down: Bool) { SendMessageW(page, UINT(down ? WM_LBUTTONDOWN : WM_LBUTTONUP), WPARAM(down ? MK_LBUTTON : 0), place) }
+                    for moves in [true, false] {
+                        SystemParametersInfoW(UINT(SPI_SETCLIENTAREAANIMATION), 0, UnsafeMutableRawPointer(bitPattern: moves ? 1 : 0), 0)
+                        for ms in moves ? [0, 12, 35, 90, 130, 180, 270, 390] : [0, 90] {
+                            if ms > 0 { hold(true) }
+                            let since = ContinuousClock.now
+                            if ms > 90 { untilThen(90, since: since); hold(false) }
+                            untilThen(ms, since: since)
+                            let frame = DrawnNow(row)
+                            if ms > 0, ms <= 90 { hold(false) }
+                            try frame.save("teclas-\(light ? "claro" : "escuro")-\(tag)-\(moves ? "" : "parada-")\(String(repeating: "0", count: 3 - String(ms).count))\(ms)")
+                            Thread.sleep(forTimeInterval: 0.65)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The keys as the keyboard sends them, with the window in front. Says what it saw in `teclas-de-verdade.txt`.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VERSAILLES_PICTURES"] != nil)) func sessaoTeclasDeVerdade() throws {
+        let settings = HiddenSettings(keysPage(["Windows", "Alt", "K"]), .shortcut)
+        var said: [String] = []
+        defer {
+            for key in [VK_SPACE, VK_LMENU, VK_LCONTROL] { strike(key, down: false) }
+            for key in [VK_RMENU, VK_LWIN] { strike(key, down: false, extended: true) }
+            settings.host.stop()
+            try? said.joined(separator: "\n").write(toFile: ofTheSession + "teclas-de-verdade.txt", atomically: true, encoding: .utf8)
+        }
+        func show(_ names: [String]) throws -> HWND {
+            // The one these tests open stays out of the screen for as long as it lives: this is another.
+            settings.close()
+            settings.host.openSettings(SettingsLine.encode(keysPage(names)), section: .shortcut, hidden: false)
+            settings.settle()
+            let window = try #require(settings.window)
+            SetWindowPos(window, HWND(bitPattern: -1), 0, 0, 0, 0, UINT(SWP_NOMOVE | SWP_NOSIZE))
+            // A click on an empty place brings it to the front, as a person would.
+            var r = RECT()
+            GetWindowRect(window, &r)
+            SetCursorPos((r.left + r.right) / 2, r.bottom - 24)
+            for flag in [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP] {
+                var click = INPUT()
+                click.type = DWORD(INPUT_MOUSE)
+                click.mi.dwFlags = DWORD(flag)
+                _ = SendInput(1, &click, Int32(MemoryLayout<INPUT>.size))
+            }
+            Thread.sleep(forTimeInterval: 0.4)
+            said.append("a janela está na frente: \(GetForegroundWindow() == window)")
+            return try settings.row(names)
+        }
+        func see(_ what: String, _ row: HWND, _ wanted: Int, after seconds: Double = 0.25) {
+            Thread.sleep(forTimeInterval: seconds)
+            let count = DrawnNow(row).lit.count
+            said.append("\(count == wanted ? "certo" : "ERRADO"): \(what): \(count) embaixo, esperado \(wanted)")
+            #expect(count == wanted, "\(what)")
+        }
+
+        var row = try show(["Windows", "Alt", "K"])
+        strike(VK_LWIN, down: true, extended: true)
+        see("tecla Windows apertada", row, 1)
+        strike(VK_LWIN, down: false, extended: true)
+        see("tecla Windows solta, com o menu Iniciar aberto", row, 0, after: 1.2)
+        strike(VK_ESCAPE, down: true)
+        strike(VK_ESCAPE, down: false)
+        Thread.sleep(forTimeInterval: 0.6)
+
+        row = try show(["Ctrl", "Alt", "Espaço"])
+        if let brazilian = LoadKeyboardLayoutW(wideString("00010416"), 0) {
+            PostMessageW(settings.window, UINT(WM_INPUTLANGCHANGEREQUEST), 0, LPARAM(Int(bitPattern: brazilian)))
+            settings.settle()
+        }
+        strike(VK_RMENU, down: true, extended: true)
+        see("AltGr move só o Alt", row, 1)
+        strike(VK_RMENU, down: false, extended: true)
+        see("AltGr solto", row, 0, after: 0.7)
+
+        try #require(settings.host.setShortcut(WindowsShortcut(modifiers: UInt32(MOD_CONTROL | MOD_ALT), key: UInt32(VK_SPACE)), name: "Ctrl + Alt + Espaço"))
+        strike(VK_LCONTROL, down: true)
+        see("Ctrl do atalho em vigor", row, 1)
+        strike(VK_LMENU, down: true)
+        see("Ctrl e Alt", row, 2)
+        strike(VK_SPACE, down: true)
+        see("o atalho em vigor inteiro", row, 3)
+        for key in [VK_SPACE, VK_LMENU, VK_LCONTROL] { strike(key, down: false) }
+        see("tudo solto", row, 0, after: 0.8)
     }
 }
