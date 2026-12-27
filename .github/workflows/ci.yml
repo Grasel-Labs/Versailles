@@ -242,8 +242,9 @@ jobs:
         timeout-minutes: 10
         if: runner.os == 'Windows'
         run: scripts\build-windows.cmd test --build-system native --skip-build --event-stream-output-path events-providers.jsonl --filter VersaillesProvidersTests
-      # 8 at once, twice the cores: with the 64 of the job this step took up to 571 of its 600 seconds, and single
-      # tests stayed open for more than 5 minutes, long enough to hit their own time limits.
+      # 8 at once, twice the cores. With the 64 of the job single tests ran for more than 3 minutes, long enough to
+      # hit their own time limits, and with 8 they stay under half a minute. The step is not faster for it: the 15
+      # minutes are what keeps a slow machine from failing a good run, which has taken 599 of the 600 s it had.
       - name: Test VersaillesRuntimeTests
         timeout-minutes: 15
         if: runner.os == 'Windows'
