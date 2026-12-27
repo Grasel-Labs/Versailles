@@ -112,8 +112,9 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
                 }
                 let action = hold.press(at: now, canHold: there.canHold, tapCloses: there.tapCloses, canAnswer: there.canAnswer,
                                         requestWaits: there.requestWaits, answerWaits: there.answerWaits,
-                                        requestGoesOn: there.requestGoesOn, isListening: there.isListening)
-                if [.open, .openInstead, .reopen].contains(action) { listens(from: moment) }
+                                        requestGoesOn: there.requestGoesOn, isListening: there.isListening,
+                                        speechIsKept: microphone.keepsTheHold)
+                if [.open, .openInstead, .reopen, .follow].contains(action) { listens(from: moment, follows: action == .follow) }
                 return action
             }
             apply(action)
@@ -250,7 +251,7 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
         case .none: return
         // It will not become speech.
         case .end(.tap), .cancel: lock.withLock { letGoOfTheMicrophone() }
-        case .open, .openInstead, .reopen, .join, .leave, .end(.talk), .answer, .endAnswer, .dropAnswer, .passThrough: break
+        case .open, .openInstead, .reopen, .follow, .join, .leave, .end(.talk), .answer, .endAnswer, .dropAnswer, .passThrough: break
         }
         act(action)
     }

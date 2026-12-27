@@ -116,6 +116,23 @@ struct HoldToTalkTests {
         #expect(hold.release(at: t0 + .seconds(2)) == .end(.talk))
     }
 
+    /// Said with one press and then with another, before anybody listens: both are one request.
+    @Test("a second press goes on with what was said before", arguments: ["talk", "tap", "another key"])
+    func aSecondPressGoesOnWithTheFirst(how: String) {
+        var hold = ShortcutHold()
+        _ = hold.press(at: t0, canHold: false, requestGoesOn: true)
+        _ = hold.release(at: t0 + .seconds(1))
+        #expect(hold.press(at: t0 + .seconds(2), canHold: true, speechIsKept: true) == .follow)
+        #expect(hold.heldFor(at: t0 + .seconds(3)) == .seconds(1), "it is held, and its release counts")
+        switch how {
+        case "talk": #expect(hold.release(at: t0 + .seconds(3)) == .none)
+        case "tap": #expect(hold.release(at: t0 + .milliseconds(2_100)) == .none)
+        default: #expect(hold.cancel() == .none)
+        }
+        #expect(hold.isSpeech, "what was said with the first is never lost")
+        #expect(hold.opened() == .end(.talk))
+    }
+
     @Test func aHoldOverAListeningGoesOnWithIt() {
         var hold = ShortcutHold()
         #expect(hold.press(at: t0, canHold: false, isListening: true) == .join)

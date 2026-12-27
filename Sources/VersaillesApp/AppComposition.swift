@@ -265,7 +265,7 @@ final class AppComposition {
             let hears = configured && voice && !practises && !practice && !overlay.isAsking
             switch hold.press(at: now, canHold: canHold, tapCloses: overTyping, canAnswer: canAnswer, requestWaits: invocation?.isWaitingForWords == true,
                               answerWaits: answering?.isBecomingWords == true, requestGoesOn: hears && invocation?.requestGoesOn == true,
-                              isListening: hears && invocation?.isListeningForARequest == true) {
+                              isListening: hears && invocation?.isListeningForARequest == true, speechIsKept: assembly.listening.keepsTheHold) {
             case .open:
                 ShortcutTrace.log("hold pressed: opening the pill listening overTyping=\(overTyping)")
                 if overTyping {
@@ -277,6 +277,9 @@ final class AppComposition {
                 ShortcutTrace.log("hold pressed: stopping the request and listening in its place")
                 listenInsteadOfTheRequest()
             case .reopen where opening.replacesARequest: keepWhatIsSaid()
+            case .follow:
+                ShortcutTrace.log("hold pressed again: going on with what was said before")
+                keepWhatIsSaid(follows: true)
             case .join:
                 invocation?.joinHold()
                 lowerTheSound(after: ShortcutHold.tapLimit)
@@ -309,11 +312,17 @@ final class AppComposition {
             case .dropAnswer: answering?.drop()
             // A tap over the typing field: it closes.
             case .cancel: invocation?.cancel()
-            case .none, .open, .openInstead, .reopen, .join, .leave, .answer: break
+            case .none, .open, .openInstead, .reopen, .follow, .join, .leave, .answer: break
             }
         case .cancelled:
             listeningVolume.listeningEnded()
-            switch hold.cancel() {
+            let wasHeld = hold.heldFor(at: now) != nil, action = hold.cancel()
+            // Of two presses, only what was said with the first is still for somebody.
+            if wasHeld, hold.isSpeech {
+                assembly.tail.endAtTheRelease()
+                assembly.listening.holdGoesBack()
+            }
+            switch action {
             case .cancel:
                 ShortcutTrace.log("hold cancelled: another key joined the shortcut")
                 invocation?.cancel()
@@ -823,7 +832,7 @@ final class AppComposition {
                     switch hold.opened() {
                     case let .end(release): endHold(of: controller, release)
                     case .cancel: controller.cancel()
-                    case .none, .open, .openInstead, .reopen, .join, .leave, .passThrough, .answer, .endAnswer, .dropAnswer: break
+                    case .none, .open, .openInstead, .reopen, .follow, .join, .leave, .passThrough, .answer, .endAnswer, .dropAnswer: break
                     }
                 }
             } catch {
@@ -964,9 +973,9 @@ final class AppComposition {
         })
     }
 
-    private func keepWhatIsSaid() {
+    private func keepWhatIsSaid(follows: Bool = false) {
         assembly.tail.beginAtThePress()
-        assembly.listening.holdBegins()
+        assembly.listening.holdBegins(follows: follows)
         guard !recordedMicrophone || voiceTest?.room != nil else { return }
         microphoneAhead = Task { [assembly] in await assembly.openMicrophoneAhead() }
     }

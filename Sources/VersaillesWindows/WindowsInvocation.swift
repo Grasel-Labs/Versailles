@@ -174,7 +174,7 @@ public final class WindowsInvocation: @unchecked Sendable {
             assembly.soundMayComeBack()
             turns.yield { $0.answering?.drop() }
             toggle()
-        case .none, .reopen:
+        case .none, .reopen, .follow:
             break
         }
     }

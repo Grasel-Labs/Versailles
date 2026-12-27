@@ -58,6 +58,8 @@ struct HoldOverARequestTests {
     @MainActor private final class App {
         let model = InvocationPanelModel(), turns: any InvocationTurnCoordinating
         private(set) var voices: [Voice] = [], calledOff = 0, closed = 0
+        /// What was said since the press over the request is kept, until the next listening takes it.
+        private var keepsSpeech = false
         private(set) var invocation: InvocationPanelController?
         private var session: Session?, time = ContinuousClock.now
         private(set) lazy var opening = NextOpening(invocation: { [weak self] in self?.invocation }, session: { [weak self] in self?.session })
@@ -93,10 +95,19 @@ struct HoldOverARequestTests {
         @discardableResult func press() -> ShortcutHold.Action {
             let action = opening.hold.press(
                 at: time, canHold: invocation?.isActive != true, requestWaits: invocation?.isWaitingForWords == true,
-                requestGoesOn: invocation?.requestGoesOn == true, isListening: invocation?.isListeningForARequest == true)
+                requestGoesOn: invocation?.requestGoesOn == true, isListening: invocation?.isListeningForARequest == true,
+                speechIsKept: keepsSpeech)
             switch action {
             case .open: open(hold: true)
-            case .openInstead: opening.replaceRequest(calledOff: { self.calledOff += 1 }, listen: { self.open(hold: true) })
+            case .openInstead:
+                keepsSpeech = true
+                opening.replaceRequest(calledOff: {
+                    self.calledOff += 1
+                    self.keepsSpeech = false
+                }, listen: {
+                    self.keepsSpeech = false
+                    self.open(hold: true)
+                })
             case .join: invocation?.joinHold()
             default: break
             }
@@ -169,6 +180,21 @@ struct HoldOverARequestTests {
         await app.listens(2)
         await waitWhile { await app.voices[1].finishes == 0 }
         #expect(app.calledOff == 0)
+    }
+
+    /// The first request still ends, and the person speaks twice.
+    @Test func pressedTwiceMeanwhileBothAreHeard() async {
+        let app = await busy(Turns())
+        app.press()
+        app.release(after: 900)
+        #expect(app.press() == .follow)
+        app.sessionEnds()
+        await app.listens(2)
+        #expect(app.invocation?.isHolding == true, "the second is still being said")
+        #expect(await app.voices[1].finishes == 0)
+        app.release(after: 900)
+        await waitWhile { await app.voices[1].finishes == 0 }
+        #expect(app.calledOff == 0 && app.voices.count == 2, "both are one request")
     }
 
     @Test func aTapStopsTheRequestAndOpensNothing() async {

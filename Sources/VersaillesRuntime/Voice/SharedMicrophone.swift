@@ -302,6 +302,8 @@ public actor SharedMicrophone {
     public nonisolated var theHoldIsOver: Bool { held.isOver }
     /// It waited for too long, and can no longer be handed over.
     public nonisolated var lostTheHold: Bool { held.wasLost }
+    /// What was said with it is still kept, and nobody listens to it yet.
+    public nonisolated var keepsTheHold: Bool { held.until != nil }
     nonisolated var heldUntil: UInt64? { held.until }
 
     // MARK: - Open, with nobody listening yet

@@ -22,7 +22,7 @@ public enum ShortcutPhase: Equatable, Sendable {
 /// - Over a listening that is open already, a hold goes on with it and is a request like any other; a tap closes it as it always did.
 /// - Pressed again while what was said before still becomes text, it cancels nothing: a request leaves the press without
 ///   effect, an answer lets the next one wait for it.
-/// - Pressed again while what was said before waits for a request to end, it listens too: both are one request.
+/// - Pressed again while what was said before is kept, for a request to end or for the pill to open, it listens too: both are one request.
 ///
 /// Opening takes a moment (permissions, recognizer, session), and the keys can come up before the pill is open:
 /// the release is kept and applied when it opens. A press that began a hold also owns its release when the pill
@@ -40,6 +40,8 @@ public struct ShortcutHold: Sendable {
         case openInstead
         /// Called off before it was open, and pressed again: what still opens is for this press.
         case reopen
+        /// What was said before is still kept: what is said from now on goes after it, and both are one request.
+        case follow
         /// What the microphone already open hears is said with the shortcut from now on.
         case join
         /// Another key joined: the listening there was goes on as before the press.
@@ -104,9 +106,11 @@ public struct ShortcutHold: Sendable {
     /// `canAnswer`: a question waits on the screen and can be answered by voice.
     /// `requestWaits`, `answerWaits`: the request, or the answer, said before still becomes text. Asked at the press: the
     /// text may come with the keys down.
+    /// `speechIsKept`: what was said with the press before is, and nobody listens to it yet.
     public mutating func press(at now: ContinuousClock.Instant, canHold: Bool, tapCloses: Bool = false, canAnswer: Bool = false,
                                requestWaits: Bool = false, answerWaits: Bool = false, requestGoesOn: Bool = false,
-                               isListening: Bool = false) -> Action {
+                               isListening: Bool = false, speechIsKept: Bool = false) -> Action {
+        if speechIsKept, pressInLine(at: now) { return .follow }
         if case let .opening(pressedAt, .end(.talk), _) = phase {
             phase = .opening(pressedAt: pressedAt, pending: .end(.talk), again: true)
         }
@@ -138,7 +142,7 @@ public struct ShortcutHold: Sendable {
         return requestGoesOn ? .openInstead : .open
     }
 
-    /// Pressed while what was said before still waits for a request to end. False: nothing waits, and it is a press like any other.
+    /// Pressed while what was said before is still kept. False: nothing waits, and it is a press like any other.
     public mutating func pressInLine(at now: ContinuousClock.Instant) -> Bool {
         guard case .opening(_, .end(.talk), _) = phase else { return false }
         phase = .opening(pressedAt: now, pending: .none)

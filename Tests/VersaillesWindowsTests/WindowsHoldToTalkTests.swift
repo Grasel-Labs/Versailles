@@ -248,6 +248,24 @@ import WinSDK
         #expect(try await bench.heard() == said, "the second press reaches back over the end of the first, and nothing is said twice")
     }
 
+    /// Before the turn of the first is even waited for, as the request before it only begins to stop.
+    @Test("pressed twice while the request before ends, both are heard", arguments: ["talk", "another key"])
+    func pressedTwiceAtOnceBothAreHeard(_ how: String) async throws {
+        let bench = Bench(.init(canHold: false, requestGoesOn: true)), said = (1...90).map(Int16.init)
+        bench.shortcut(.pressed, at: 0)
+        try await bench.isListenedTo()
+        bench.say(said)
+        try await bench.isKept(until: 900)
+        bench.shortcut(.released, at: 400)
+        bench.shortcut(.pressed, at: 900)
+        bench.shortcut(how == "talk" ? .released : .cancelled, at: 1_000)
+        bench.microphone.theHoldIsNext()
+        // Up to 250 ms after the first release, and from 150 ms before the second press.
+        #expect(try await bench.heard() == (how == "talk" ? said.filter { !(66...75).contains($0) } : Array(said.prefix(65))))
+        bench.hold.opened()
+        #expect(bench.acted() == [.openInstead, .follow, .end(.talk)])
+    }
+
     @Test("a tap over what waits stops the request, and what waits is still heard", arguments: ["tap", "another key"])
     func onlyTheRequestBeforeStops(_ how: String) async throws {
         let bench = Bench(), said = (1...20).map(Int16.init)
