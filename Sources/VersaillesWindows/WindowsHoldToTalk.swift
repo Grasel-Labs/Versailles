@@ -156,8 +156,16 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
         }
     }
 
-    /// The bar listens: what the keys did meanwhile is done now.
-    public func opened() { apply(lock.withLock { hold.opened() }) }
+    /// The bar listens: what the keys did meanwhile is done now. False: pressed again just as the microphone was handed over, and what
+    /// listens is for the press before. It is to listen once more, and nothing is done yet.
+    @discardableResult
+    public func opened() -> Bool {
+        // Together: a press finds the bar still opening, or open.
+        let action = lock.withLock { microphone.missedTheHold ? nil : hold.opened() }
+        guard let action else { return false }
+        apply(action)
+        return true
+    }
 
     /// The bar closed, or could not open. May be told more than once.
     public func closed() {

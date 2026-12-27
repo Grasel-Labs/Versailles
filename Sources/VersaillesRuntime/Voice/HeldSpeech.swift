@@ -23,6 +23,8 @@ final class HeldSpeech: @unchecked Sendable {
         var ends: UInt64?
         /// The next who listens to the requests does it for this.
         var isNext = false
+        /// Of a press after one that said nothing.
+        var isAgain = false
         /// Between the last two presses the shortcut was up. The sound of the first may still arrive after the second began.
         var gap: Range<UInt64>?
         /// How long it was up between all of them.
@@ -55,7 +57,7 @@ final class HeldSpeech: @unchecked Sendable {
             if follows, isLost { return }
             let (from, pieces) = before()
             var now = State(from: from)
-            now.isNext = again && state?.isNext == true
+            (now.isNext, now.isAgain) = (again && state?.isNext == true, again)
             if follows, let first = state, let ends = first.ends {
                 now = first
                 // A quick second press reaches back over the end of the first.
@@ -93,6 +95,8 @@ final class HeldSpeech: @unchecked Sendable {
     var until: UInt64? { lock.withLock { state?.until } }
     /// The same, for somebody else who listens to the requests first: up to here it is not for them.
     var isKeptUntil: UInt64? { lock.withLock { state.flatMap { $0.isNext ? nil : $0.until } } }
+    /// Whoever was told to listen came for the press before, and nobody was told of this one.
+    var isMissed: Bool { lock.withLock { state.map { $0.isAgain && !$0.isNext } ?? false } }
     var wasLetGo: Bool { lock.withLock { state?.ends != nil } }
     /// The person is still talking, and nobody listens yet.
     var needsTheMicrophone: Bool { lock.withLock { state.map { state in state.ends.map { state.until < $0 } ?? true } ?? false } }

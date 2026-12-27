@@ -134,18 +134,21 @@ public final class WindowsInvocation: @unchecked Sendable {
                         return host.hideInvocation()
                     }
                 }
-                let listens = await assembly.listenForTheBar(held: true, inTurn: { [assembly] in
+                let inTurn = { @Sendable [self, assembly] (turn: @escaping @Sendable () async -> Void) async -> Bool in
                     // One that was stopped before this began, and is still ending, says nothing of what is said now.
                     let before = await assembly.currentSession()?.wasStopped == true
-                    if await keys.waits(for: $0) {
+                    if await keys.waits(for: turn) {
                         let isStopped = await assembly.currentSession()?.wasStopped == true
                         return keys.isStillWanted(wasStopped: isStopped && !before)
                     }
                     // Still said, and there is no waiting for its turn: the request asks something, or it was too long.
-                    if keys.isSpeaking { self.missedWords() }
+                    if keys.isSpeaking { missedWords() }
                     return false
-                })
-                if listens { keys.opened() } else { keys.closed() }
+                }
+                // Pressed again as the microphone was handed over: it listens once more, for that press.
+                repeat {
+                    guard await assembly.listenForTheBar(held: true, inTurn: inTurn) else { return keys.closed() }
+                } while !keys.opened()
             }
         case .join:
             limits?.listens(held: true)

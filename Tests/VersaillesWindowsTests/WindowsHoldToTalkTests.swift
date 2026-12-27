@@ -62,10 +62,10 @@ import WinSDK
 
         func acted() -> [ShortcutHold.Action] { lock.withLock { defer { acts = [] }; return acts } }
 
-        /// 10 ms each, one after the other from the start of the test.
-        func say(_ values: [Int16]) {
+        /// 10 ms each, one after the other from `ms` after the start of the test.
+        func say(_ values: [Int16], from ms: UInt64 = 0) {
             device.hear(values.enumerated().map { index, value in
-                .init(samples: Array(repeating: value, count: 160), began: start + UInt64(index) * 10 * WindowsHoldToTalkTests.ms)
+                .init(samples: Array(repeating: value, count: 160), began: start + (ms + UInt64(index) * 10) * WindowsHoldToTalkTests.ms)
             })
         }
 
@@ -184,6 +184,31 @@ import WinSDK
         #expect(try await bench.heard() == Array(said.dropFirst(5)), "from 150 ms before the second press")
         bench.hold.opened()
         #expect(bench.acted() == [.open, .reopen, .end(.talk)])
+    }
+
+    /// The hold comes after somebody began to listen to the tap, and before the bar is told. `isOver`: the tap was over by then.
+    @Test("a hold as the microphone is handed over is heard too", arguments: [false, true])
+    func aHoldAsTheMicrophoneIsHandedOver(isOver: Bool) async throws {
+        let bench = Bench(), said = (1...90).map(Int16.init)
+        bench.shortcut(.pressed, at: 0)
+        try await bench.isListenedTo()
+        bench.say(Array(said[..<10]))
+        try await bench.isKept(until: 100)
+        if isOver { bench.shortcut(.released, at: 100) }
+        bench.microphone.theHoldIsNext()
+        let tap = try await bench.microphone.requests.start(Self.configuration)
+        if !isOver { bench.shortcut(.released, at: 100) }
+        bench.shortcut(.pressed, at: 200)
+        #expect(!bench.hold.opened(), "what listens is for the tap")
+        bench.say(Array(said[10...]), from: 100)
+        try await bench.isKept(until: 900)
+        await bench.microphone.requests.stop()
+        bench.shortcut(.released, at: 900)
+        bench.microphone.theHoldIsNext()
+        #expect(try await bench.heard() == Array(said.dropFirst(5)), "from 150 ms before the second press")
+        #expect(bench.hold.opened())
+        #expect(bench.acted() == [.open, .reopen, .end(.talk)])
+        withExtendedLifetime(tap) {}
     }
 
     @Test func anotherKeyClosesItAndTheReleaseSaysNothing() async throws {
@@ -368,6 +393,7 @@ import WinSDK
         bench.shortcut(.released, at: 120)
         bench.shortcut(.pressed, at: 200)
         #expect(!bench.hold.endsCalledOff(), "it still opens, for this one")
+        bench.microphone.theHoldIsNext()
         bench.hold.opened()
         bench.shortcut(.released, at: 1_200)
         #expect(bench.acted() == [.openInstead, .reopen, .end(.talk)])

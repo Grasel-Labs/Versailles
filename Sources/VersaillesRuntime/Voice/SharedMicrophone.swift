@@ -307,6 +307,8 @@ public actor SharedMicrophone {
     public nonisolated var lostTheHold: Bool { held.wasLost }
     /// What was said with it is still kept, and nobody listens to it yet.
     public nonisolated var keepsTheHold: Bool { held.until != nil }
+    /// Pressed again, and whoever came to listen did it for the press before.
+    public nonisolated var missedTheHold: Bool { held.isMissed }
     nonisolated var heldUntil: UInt64? { held.until }
 
     // MARK: - Open, with nobody listening yet
