@@ -25,7 +25,7 @@ export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="${SWT_EXPERIMENTAL_MAXIMU
 # when the filter is unusual or more than one target may match: then everything is built, as before.
 only_target() {
     # On Linux the product comes without the runner that `swift test` starts, so there everything is still built.
-    [ "$(uname)" = Darwin ] || return 0
+    [ "$(uname)" = Linux ] || return 0
     patterns=
     while [ $# -gt 0 ]; do
         case "$1" in

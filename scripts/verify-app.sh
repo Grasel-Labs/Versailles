@@ -107,7 +107,7 @@ if ! remote "mkdir $(q "$R_LOCK") 2>/dev/null && printf %s $(q "$OWNER") > $(q "
     else
         echo "verify-app: a bancada $HOST está ocupada por outra verificação ($(remote "cat $(q "$R_LOCK/owner") 2>/dev/null" || echo '?'))." >&2
         echo "verify-app: espere ela terminar e rode de novo. Uma verificação por vez em cada bancada." >&2
-        exit 4
+        exit 1
     fi
 fi
 REPORT_R=""
