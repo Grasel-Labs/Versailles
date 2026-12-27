@@ -33,6 +33,18 @@ import VersaillesTestSupport
             })
         #expect(chosen is BackedSpeechToText)
     }
+
+    /// A session made before a model was removed goes on asking for it: opened again, it would be told as damaged.
+    @Test func aModelThatIsNotHereHasNoEngine() throws {
+        let root = folderWithNoVoices(), model = WindowsVoiceModel.parakeet
+        defer { try? FileManager.default.removeItem(at: root) }
+        let assembly = WindowsSessionAssembly(secrets: InMemorySecretStore(), voicesFolder: root)
+        #expect(assembly.localEngine(for: model) == nil)
+        let folder = root.appendingPathComponent(model.folderName, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for name in model.files.map(\.name) + WindowsVoiceModel.engineParts.keys { try Data().write(to: folder.appendingPathComponent(name)) }
+        #expect(assembly.localEngine(for: model) != nil)
+    }
 }
 
 private struct StubProvider: SpeechToTextProvider {

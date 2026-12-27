@@ -47,6 +47,7 @@ struct PressedAgainTests {
         init() {
             panel = InvocationPanelController(
                 model: model, voice: voice, coordinator: turns, idleTimeout: UnexercisedClocks.idleTimeout,
+                failureHold: UnexercisedClocks.failureHold,
                 watchdogSleep: UnexercisedClocks.watchdogSleep, present: {},
                 dismiss: { [weak self] in
                     self?.closed += 1

@@ -582,6 +582,9 @@ public struct ActionStep: Hashable, Codable, Sendable {
     /// The press only opens where a comment is written: the person asked to comment, and the local grammar found the button. Set by
     /// the router, never decoded, as above; the gate takes it back when the screen shows something the press could send.
     public var opensAReply: Bool = false
+    /// The request asks for nothing besides this step: no other step, and no words left for a model. Set by the router, never decoded, as
+    /// above. Without it, opening a place of the app's own tables asks like any other address (`KnownPlace`).
+    public var isAllThatWasAsked: Bool = false
     /// The person has just said yes to this same act, and this step finishes it: "Repostar" in the menu that the approved press
     /// opened. Set by the loop, never decoded, as above.
     public var finishesWhatWasApproved: Bool = false

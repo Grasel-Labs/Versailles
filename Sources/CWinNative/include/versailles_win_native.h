@@ -178,7 +178,9 @@ void versailles_win_audio_output_close(void* handle);
 
 // --- Parakeet: speech to text on this computer ------------------------------
 // folder_utf8 holds the model and the sherpa-onnx engine. NULL when it cannot be loaded. Takes 2-3 s.
-void* versailles_win_parakeet_load(const char* folder_utf8, int threads);
+// Above 0, blank_penalty makes it write a word more readily where it would write nothing.
+// encoder: the name in that folder of the file that opens as the encoder.
+void* versailles_win_parakeet_load(const char* folder_utf8, int threads, float blank_penalty, const char* encoder);
 // Exception code from the last failed load (e.g. 0xC000001D when an instruction like AVX is missing), or 0.
 uint32_t versailles_win_parakeet_last_fault(void);
 // The words in mono samples from -1 to 1, or NULL when it failed. One call at a time. Release with versailles_win_free.
@@ -213,6 +215,9 @@ void versailles_win_tool_end(void* handle);
 int versailles_win_sha256(const char* path_utf8, char hex[65]);
 // SHA-256 of a byte buffer, in lowercase hex. 0 on failure.
 int versailles_win_sha256_bytes(const uint8_t* data, size_t size, char hex[65]);
+// Volume, file id, size, time of last write and of last change (100 ns units) of a file. 0 when it cannot be opened as
+// versailles_win_sha256 opens it, or its volume does not keep the time of the last change.
+int versailles_win_file_stamp(const char* path_utf8, uint64_t stamp[5]);
 
 // --- Shell and system sound -------------------------------------------------
 // Strings are malloc'd UTF-8 (release with versailles_win_free) or NULL.
@@ -246,7 +251,7 @@ int versailles_win_default_microphone_info(
 float versailles_win_output_volume(const char* device_id_utf8);
 int versailles_win_set_output_volume(const char* device_id_utf8, float level);
 int versailles_win_output_muted(const char* device_id_utf8);
-int versailles_win_unmute_output(const char* device_id_utf8);
+int versailles_win_set_output_muted(const char* device_id_utf8, int muted);
 
 // --- Native Win32 Overlay, PointerGuide & Desktop Shell --------------------
 // What the agent's own keys and clicks carry (`WindowsInputDriver.agentTag`): an Esc of its own closes no answer.
@@ -316,6 +321,9 @@ void versailles_win_ui_overlay_microphone(void* handle, int remaining_s, int tot
 // Shows "Ainda transcrevendo / Esc cancela" (A30): thinking ring, stop button, and Esc cancels.
 void versailles_win_ui_overlay_transcribing(void* handle);
 void versailles_win_ui_overlay_hide(void* handle);
+// For tests: the width in points of these words in the line under the title of a pill that stopped, which does not wrap,
+// and in room the widest that line gets. -1 when nothing could be measured.
+int versailles_win_ui_pill_line_width(const char* detail_utf8, int* room);
 // The agent's own mouse and lookups by point must reach the app under the pill, never the pill's buttons: call it
 // right before each. The pill takes the mouse again 400 ms after the last call. Without a UI it does nothing.
 void versailles_win_ui_let_input_through(void);
@@ -348,6 +356,21 @@ void versailles_win_ui_open_settings(void* handle, const char* description_utf8,
 void versailles_win_ui_update_settings(void* handle, const char* description_utf8);
 // Closes the Settings / setup window if open.
 void versailles_win_ui_close_settings(void* handle);
+
+// Settings of the computer (controls.cpp).
+// Brightness of the main screen from 0 to 1; -1 when no screen says it.
+float versailles_win_brightness(void);
+int versailles_win_set_brightness(float level);
+// The levels the screen says it has, from 0 to 1 and in order. 0 when no screen says them.
+int versailles_win_brightness_levels(float *levels, int capacity);
+// Light or dark: 1 dark, 0 light, 2 when the apps and the system differ.
+int versailles_win_dark_mode(void);
+int versailles_win_set_dark_mode(int dark);
+// 1 on, 0 off, -1 with no Wi-Fi adapter.
+int versailles_win_wifi_on(void);
+int versailles_win_set_wifi(int on);
+// The Wi-Fi page of Settings, for what needs the person.
+int versailles_win_show_wifi_settings(void);
 
 #ifdef __cplusplus
 }

@@ -37,10 +37,10 @@ struct WindowsOverlayConfirmationTests {
         )
     }
 
-    /// Waits until the request has registered its continuation (or ~1s
-    /// elapses), so resolve/cancel never race the registration.
+    /// Waits until the request has registered its continuation, so resolve/cancel never race the registration.
+    /// With the whole suite running, the main actor may take seconds to get to it; the request itself lasts 30.
     private func waitForPending(_ overlay: WindowsOverlay) async {
-        for _ in 0..<100 where overlay.pendingConfirmationCount == 0 {
+        for _ in 0..<2_000 where overlay.pendingConfirmationCount == 0 {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
     }

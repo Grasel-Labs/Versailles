@@ -126,6 +126,7 @@ let shared = sharedVoice + sharedScreen + sharedShell + sharedUpdates
 let sharedTests: [String] = [
     "VersaillesMacTests/AppShell/ChatGPTSignInTests.swift",
     "VersaillesMacTests/AppShell/ConfirmationSettingsTests.swift",
+    "VersaillesMacTests/AppShell/FourLinesSettingsTests.swift",
     "VersaillesMacTests/AppShell/HoldToTalkTests.swift",
     "VersaillesMacTests/AppShell/InvocationLiveSpeechTests.swift",
     "VersaillesMacTests/AppShell/UnwrittenCallCuttingTests.swift",
@@ -215,6 +216,9 @@ targets += [
             .linkedLibrary("winsqlite3"),
             .linkedLibrary("winhttp"),
             .linkedLibrary("wtsapi32"),
+            .linkedLibrary("wbemuuid"),
+            .linkedLibrary("dxva2"),
+            .linkedLibrary("wlanapi"),
             .linkedLibrary("elscore"),
             .linkedLibrary("d3d11"),
             .linkedLibrary("dxgi"),

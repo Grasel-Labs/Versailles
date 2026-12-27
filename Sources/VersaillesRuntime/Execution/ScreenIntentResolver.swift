@@ -48,11 +48,13 @@ public protocol MenuCommandPressing: Sendable {
     /// Presses nothing.
     func offersMenuItem(beginningWithAnyOf beginnings: [String], in app: AppRef, timeout: Duration) async -> Bool
 
-    /// Moves the window in front of `app` to `place`, where no item of a menu does. Whether it is there at the end.
-    func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool
+    /// Moves the window in front of `app` to `place` by itself, with no menu. Whether it is there at the end; when it is not, it is as it was before.
+    /// Nil when it was left alone on its way, because the person took it or said to stop. No key and no button is pressed, so a question of the system
+    /// elsewhere on the screen is no reason not to; its own window never moves, and none does while a password is asked for.
+    func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool?
 
-    /// Asked before the window in front of `app` is placed, in whatever way. False with a question of the system about a password or a permission in
-    /// front: it is for the person alone, and nothing moves behind it. What an earlier placement of that window still had to look at ends here.
+    /// Asked before the window in front of `app` is placed. False with a question of the system about a password or a permission in front: it is for
+    /// the person alone, and no menu is pressed behind it. What an earlier placement of that window still had to look at ends here.
     func mayPlaceWindow(of app: AppRef) async -> Bool
 
     /// The item for `place` was pressed in `app`. Comes back at once: where the window stops is looked at behind (`WindowPlace.check`), and
@@ -61,6 +63,17 @@ public protocol MenuCommandPressing: Sendable {
 
     /// Whether the window in front of `app` stopped at `place`, once it rests. Nil when nobody can tell, or somebody else moved it meanwhile.
     func windowRests(at place: WindowPlace, of app: AppRef) async -> Bool?
+
+    /// An application that has just opened may still show its window, or put it back where it was the last time. Its window is looked at for some
+    /// seconds behind the request, and put in `place` again, once, unless the person touched anything. `isThere`: whether it was placed already.
+    /// False, with nothing done, for one that was open before.
+    func keepWindow(of app: AppRef, at place: WindowPlace, isThere: Bool) async -> Bool
+
+    /// The person said to stop, or asked for something else of a window: no window is looked at any more (`watchWindow`), and none is moved behind that.
+    func forgetWindows() async
+
+    /// Whether that ends as the item of the menu does for `app`, so that it comes first: it is the faster of the two.
+    func movesWindowsFirst(of app: AppRef) async -> Bool
 }
 
 extension MenuCommandPressing {
@@ -70,13 +83,19 @@ extension MenuCommandPressing {
 
     public func offersMenuItem(beginningWithAnyOf beginnings: [String], in app: AppRef, timeout: Duration) async -> Bool { false }
 
-    public func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool { false }
+    public func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool? { false }
 
     public func mayPlaceWindow(of app: AppRef) async -> Bool { true }
 
     public func watchWindow(of app: AppRef, goingTo place: WindowPlace) async {}
 
     public func windowRests(at place: WindowPlace, of app: AppRef) async -> Bool? { nil }
+
+    public func keepWindow(of app: AppRef, at place: WindowPlace, isThere: Bool) async -> Bool { false }
+
+    public func forgetWindows() async {}
+
+    public func movesWindowsFirst(of app: AppRef) async -> Bool { false }
 }
 
 /// Resolves a screen command ("tela cheia", "pausa o vídeo", "pula pra metade") on an accessibility snapshot.

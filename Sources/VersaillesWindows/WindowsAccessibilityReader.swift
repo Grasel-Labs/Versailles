@@ -206,7 +206,9 @@ public final class WindowsAccessibilityReader: AccessibilityReader, @unchecked S
               let decoded = try? JSONDecoder().decode(SnapshotJSON.self, from: data) else {
             // Observation failed: report it instead of an empty snapshot,
             // which would look like a genuinely empty screen to the gate.
-            throw VersaillesError.system(operation: "uia.snapshot", code: 0)
+            // Asked before anything else can suspend: the reason is kept by thread.
+            let why = String(cString: versailles_uia_why_no_snapshot())
+            throw VersaillesError.system(operation: why.isEmpty ? "uia.snapshot" : "uia.snapshot, \(why)", code: 0)
         }
 
         var apps: [Int: AppRef] = [:]

@@ -161,7 +161,7 @@ struct ShortcutRecoveryTests {
         var focused = 0
         let controller = InvocationPanelController(
             model: model, voice: RecoveryFailingVoice(), coordinator: RecoveryCoordinatorFake(),
-            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: .seconds(30),
+            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: UnexercisedClocks.failureHold,
             watchdogSleep: UnexercisedClocks.watchdogSleep,
             present: {}, dismiss: { dismissed += 1 }, announce: { _ in },
             focusForTyping: { focused += 1 })
@@ -186,7 +186,7 @@ struct ShortcutRecoveryTests {
         let coordinator = RecoveryCoordinatorFake()
         let controller = InvocationPanelController(
             model: model, voice: voice, coordinator: coordinator,
-            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: .seconds(30),
+            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: UnexercisedClocks.failureHold,
             watchdogSleep: UnexercisedClocks.watchdogSleep, present: {}, dismiss: {}, announce: { _ in })
         controller.open()
         voice.emit(.userSpeechStarted)
@@ -242,7 +242,7 @@ struct ShortcutRecoveryTests {
         let voice = RecoveryVoiceFake()
         let controller = InvocationPanelController(
             model: model, voice: voice, coordinator: RecoveryCoordinatorFake(),
-            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: .seconds(30), voiceLimit: .milliseconds(30),
+            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: UnexercisedClocks.failureHold, voiceLimit: .milliseconds(30),
             watchdogSleep: UnexercisedClocks.watchdogSleep, present: {}, dismiss: {}, announce: { _ in })
         controller.open()
         voice.emit(.userSpeechStarted)
@@ -262,7 +262,7 @@ struct ShortcutRecoveryTests {
         let clock = WatchdogClock()
         let controller = InvocationPanelController(
             model: model, voice: RecoveryMicrophoneFake(behavior: .hang), coordinator: RecoveryCoordinatorFake(),
-            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: .seconds(30), microphoneLimit: .milliseconds(30),
+            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: UnexercisedClocks.failureHold, microphoneLimit: .milliseconds(30),
             watchdogSleep: { _ in try await clock.wait() },
             present: {}, dismiss: {}, announce: { _ in })
         controller.open()
@@ -280,7 +280,7 @@ struct ShortcutRecoveryTests {
         let model = InvocationPanelModel()
         let controller = InvocationPanelController(
             model: model, voice: RecoveryMicrophoneFake(behavior: .silentNoop), coordinator: RecoveryCoordinatorFake(),
-            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: .seconds(30),
+            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: UnexercisedClocks.failureHold,
             watchdogSleep: UnexercisedClocks.watchdogSleep, present: {}, dismiss: {}, announce: { _ in })
         controller.open()
         await waitUntil { model.phase == .failed }
@@ -294,7 +294,7 @@ struct ShortcutRecoveryTests {
         let clock = WatchdogClock()
         let controller = InvocationPanelController(
             model: model, voice: RecoveryMicrophoneFake(behavior: .noAudio), coordinator: RecoveryCoordinatorFake(),
-            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: .seconds(30), audioLimit: .milliseconds(30),
+            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: UnexercisedClocks.failureHold, audioLimit: .milliseconds(30),
             watchdogSleep: { _ in try await clock.wait() },
             present: {}, dismiss: {}, announce: { _ in })
         controller.open()

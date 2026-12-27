@@ -40,6 +40,7 @@ public final class FakeApplicationController: ApplicationController, @unchecked 
         var quitApplications: [AppRef] = []
         var performed: [(command: WindowsCommand, application: AppRef)] = []
         var refusesCommands = false
+        var outOfReach: ScreenOutOfReach?
     }
 
     private let state: LockedState<State>
@@ -114,10 +115,11 @@ public final class FakeApplicationController: ApplicationController, @unchecked 
     }
 
     /// No command is done from now on.
-    public func refuseCommands() { state.withValue { $0.refusesCommands = true } }
+    public func refuseCommands(_ reason: ScreenOutOfReach? = nil) { state.withValue { ($0.refusesCommands, $0.outOfReach) = (true, reason) } }
 
     public func perform(_ command: WindowsCommand, in application: AppRef) async throws {
         try state.withValue { value in
+            if let reason = value.outOfReach { throw reason }
             if value.refusesCommands { throw VersaillesError.providerUnavailable("No window of \(application.name)") }
             value.performed.append((command, application))
         }

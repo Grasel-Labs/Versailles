@@ -19,13 +19,21 @@ private struct Told: Decodable {
 
 private func read(_ windows: HWND?..., depth: Int32 = 8, options: Int32 = 0) throws -> [Told.Element] {
     let handles = windows.map { UInt(bitPattern: $0) }
-    let text = try #require(versailles_uia_snapshot_for_windows(handles, Int32(handles.count), 200, 0, depth, 0, 1, options))
+    let told = versailles_uia_snapshot_for_windows(handles, Int32(handles.count), 200, 0, depth, 0, 1, options)
+    let text = try #require(told, "\(String(cString: versailles_uia_why_no_snapshot()))")
     defer { versailles_uia_free(text) }
     return try JSONDecoder().decode(Told.self, from: Data(String(cString: text).utf8)).elements
 }
 
 @Suite("What is read of windows that are open")
 struct WindowsReadingOnScreenTests {
+    /// Empty, it said nothing of why: neither here nor in the app.
+    @Test func aReadingThatGivesNothingSaysWhereItStopped() {
+        let none: [UInt] = [0]
+        #expect(versailles_uia_snapshot_for_windows(none, 1, 200, 0, 8, 0, 0, 0) == nil)
+        #expect(String(cString: versailles_uia_why_no_snapshot()).hasPrefix("window element: 0x80070057 after "))
+    }
+
     /// An open menu hangs from the desktop, and only the window was read.
     @Test func whatOpensInAWindowApartIsReadWithTheOneItIsOverAndOnlyOnce() throws {
         let stage = Stage {

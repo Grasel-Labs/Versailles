@@ -682,6 +682,7 @@ extension WindowsSettings {
         case .permissions: 238
         case .providers: 254
         case .voice: 268
+        case .shortcutAndDemo where welcomeState.showingDemo: 322 // the test by voice in one line
         default: 316
         }
 
@@ -734,7 +735,6 @@ extension WindowsSettings {
                 ""
             )
         case .shortcutAndDemo:
-            let demoCommand = OnboardingStrings.demoCommand(locale: locale)
             if welcomeState.spokenPhase == .opened {
                 return (
                     text("Teste final", "Final test"),
@@ -749,14 +749,6 @@ extension WindowsSettings {
                     text("Tudo funcionando.", "Everything is working."),
                     text("A Calculadora foi aberta pelo Versailles. Você já pode concluir a configuração.",
                          "Versailles opened Calculator. You are ready to finish setup.")
-                )
-            }
-            if canTestBySpeaking {
-                let shortcutName = shortcut.inForce?.names(languages).joined(separator: " + ") ?? "Ctrl + Alt + " + text("Espaço", "Space")
-                return (
-                    text("Teste final", "Final test"),
-                    text("Segure \(shortcutName) e diga: “\(demoCommand)”", "Hold \(shortcutName) and say: “\(demoCommand)”"),
-                    text("Solte quando terminar de falar.", "Release it when you finish speaking.")
                 )
             }
             return (
@@ -829,83 +821,58 @@ extension WindowsSettings {
 
     private func welcomeDemoLines(locale: OnboardingLocale) -> [SettingsLine] {
         let demoCommand = OnboardingStrings.demoCommand(locale: locale)
-        let speaks = canTestBySpeaking && !welcomeState.state.demoCompleted && welcomeState.spokenPhase != .opened
         var lines: [SettingsLine] = [.column(.left)]
-        if speaks {
-            lines += [
-                .row("", text("Sem microfone agora?", "No microphone right now?"), on: .bare),
-                .button("welcome.demo", text("Testar sem falar", "Test without speaking"), .link, enabled: !welcomeState.demoRunning),
-            ]
-        } else if !welcomeState.state.demoCompleted {
+        if !welcomeState.state.demoCompleted, welcomeState.spokenPhase != .opened {
             lines += [
                 .row("", on: .bare),
                 .button("welcome.demo", text("Testar", "Test") + " “\(demoCommand)”", enabled: !welcomeState.demoRunning),
             ]
-            if welcomeState.demoRunning { lines.append(.status(.plain, text("Abrindo a Calculadora…", "Opening Calculator…"))) }
+            if welcomeState.demoRunning {
+                lines.append(.status(.plain, text("Abrindo a Calculadora…", "Opening Calculator…")))
+            } else if canTestBySpeaking {
+                lines += [.row("", on: .bare)] + spokenTestLines(demoCommand: demoCommand)
+            }
         }
         // A83: browser history + error log opt-in (off by default).
         lines += [
             .row(text("Usar o histórico do navegador", "Use browser history"), on: .bare),
             .toggle("welcome.history", PrivacySettings.isUsingBrowserHistory(in: defaults), side: .left),
             .note(text("Para abrir sites pelo nome. A leitura é só neste computador e nada sai dele.",
-                       "To open sites by name. It is read only on this computer, and nothing leaves it.")),
+                       "To open sites by name. It is read only on this computer, and nothing leaves it."), explains: true),
             .row(FailureReportStrings.consentTitle(preferredLanguages: languages, on: .current), on: .bare),
             .toggle("welcome.failureLog", defaults.bool(forKey: FailureLogStore.defaultsKey), side: .left),
-            .note(FailureReportStrings.consentBody(preferredLanguages: languages, on: .current)),
+            .note(FailureReportStrings.consentBody(preferredLanguages: languages, on: .current), explains: true),
             .column(.right),
         ]
-        guard speaks else {
-            return lines + [.scene(.calculator, label: welcomeState.state.demoCompleted
-                ? text("Calculadora aberta. Seis vezes sete é quarenta e dois.", "Calculator open. Six times seven is forty-two.")
-                : text("Calculadora", "Calculator"), extra: welcomeState.state.demoCompleted ? "1" : "0")]
-        }
-        if let keys = shortcut.inForce?.names(languages) { lines.append(.keys(keys)) }
-        let (headline, detail, tone, showSound) = spokenTestStatusText(demoCommand: demoCommand)
-        lines += [.row(headline, detail ?? ""), .status(tone, welcomeTestBadgeText(tone: tone))]
-        if showSound { lines.append(.button("permission.sound", text("Abrir Som no Windows", "Open Sound in Windows"))) }
-        return lines
+        return lines + [.scene(.calculator, label: welcomeState.state.demoCompleted
+            ? text("Calculadora aberta. Seis vezes sete é quarenta e dois.", "Calculator open. Six times seven is forty-two.")
+            : text("Calculadora", "Calculator"), extra: welcomeState.state.demoCompleted ? "1" : "0")]
     }
 
-    private func welcomeTestBadgeText(tone: SettingsLine.Tone) -> String {
-        switch welcomeState.spokenPhase {
-        case .preparing: text("Preparando", "Preparing")
-        case .waiting, .idle: text("Aguardando", "Waiting")
-        case .listening: text("Ouvindo", "Listening")
-        case .understanding: text("Entendendo", "Working it out")
-        case .opened: text("Concluído", "Done")
-        case .tapped, .heardNothing, .heardOther, .problem:
-            tone == .bad ? text("Tente de novo", "Try again") : text("Aguardando", "Waiting")
-        }
-    }
-
-    private func spokenTestStatusText(demoCommand: String) -> (String, String?, SettingsLine.Tone, Bool) {
+    /// The same test by voice, in a line under the button. What was heard goes apart: a screen reader says each change of a status,
+    /// and would talk over the person.
+    private func spokenTestLines(demoCommand: String) -> [SettingsLine] {
+        let hold = text("Continue segurando até terminar.", "Keep holding until you finish.")
         switch welcomeState.spokenPhase {
         case .preparing:
-            return (text("Preparando sua voz…", "Getting your voice ready…"),
-                    text("Na primeira vez leva alguns segundos.", "The first time takes a few seconds."), .plain, false)
-        case .waiting, .idle:
-            return (text("Segure o atalho para começar.", "Hold the shortcut to start."),
-                    text("Solte quando terminar de falar.", "Release it when you finish speaking."), .plain, false)
+            return [.status(.small, text("Preparando sua voz… Na primeira vez leva alguns segundos.", "Getting your voice ready… The first time takes a few seconds."))]
+        case .waiting, .idle, .opened:
+            let keys = (shortcut.inForce?.names(languages) ?? ["Ctrl", "Alt", text("Espaço", "Space")]).joined(separator: " + ")
+            return [.status(.small, text("Ou segure \(keys) e diga “\(demoCommand)”", "Or hold \(keys) and say “\(demoCommand)”"))]
         case let .listening(words):
-            return (words.isEmpty ? text("Ouvindo…", "Listening…") : "“\(words)”",
-                    text("Continue segurando até terminar.", "Keep holding until you finish."), .plain, false)
+            return [.status(.small, text("Ouvindo…", "Listening…") + " " + hold)] + (words.isEmpty ? [] : [.note("“\(words)”")])
         case let .understanding(words):
-            return (words.isEmpty ? text("Entendendo…", "Working it out…") : "“\(words)”",
-                    words.isEmpty ? nil : text("Entendendo…", "Working it out…"), .plain, false)
+            return [.status(.small, text("Entendendo…", "Working it out…"))] + (words.isEmpty ? [] : [.note("“\(words)”")])
         case .tapped:
-            return (text("Você tocou e soltou. Segure enquanto fala.", "You tapped and let go. Hold while you speak."),
-                    nil, .bad, false)
+            return [.status(.bad, text("Você tocou e soltou. Segure enquanto fala.", "You tapped and let go. Hold while you speak."))]
         case let .heardNothing(microphone):
-            return (text("Não ouvi nada.", "I didn't hear anything."),
-                    microphone.map { text("Microfone em uso: \($0)", "Microphone in use: \($0)") }, .bad, true)
+            let used = microphone.map { " " + text("Microfone em uso: \($0)", "Microphone in use: \($0)") } ?? ""
+            return [.status(.bad, text("Não ouvi nada.", "I didn't hear anything.") + used),
+                    .row("", on: .bare), .button("permission.sound", text("Abrir Som no Windows", "Open Sound in Windows"))]
         case let .heardOther(heard):
-            return (text("Entendi “\(heard)”.", "I heard “\(heard)”."),
-                    text("Segure de novo e diga: \(demoCommand).", "Hold again and say: \(demoCommand)."), .bad, false)
+            return [.status(.bad, text("Entendi “\(heard)”. Segure de novo e diga: \(demoCommand).", "I heard “\(heard)”. Hold again and say: \(demoCommand)."))]
         case let .problem(message):
-            return (message, nil, .bad, false)
-        case .opened:
-            return (text("Foi você quem pediu.", "That was you asking."),
-                    text("A Calculadora abriu com a sua voz.", "Calculator opened with your voice."), .ok, false)
+            return [.status(.bad, message)]
         }
     }
 

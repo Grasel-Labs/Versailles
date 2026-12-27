@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <vector>
 
 namespace settings_setup {
 
@@ -100,8 +101,30 @@ inline void drawHeader(Graphics& g, const Color& textColor, UINT dpi, bool wide)
                px(17, dpi), true, textColor, StringAlignmentNear, StringAlignmentCenter);
 }
 
-// Static last frame of the Mac's CalendarDemo (Friday 19, clock at 10:00, dark pill with ribbon, pointer).
-inline void drawCalendarScene(Graphics& g, const RECT& r, const std::wstring& extra, bool light, UINT dpi) {
+// Letters as a shape, with the middle of the capitals and digits in the middle of `area`, so that they can be turned with what is under them.
+inline void addLetters(GraphicsPath& path, const std::wstring& text, const RectF& area, REAL size, REAL tracking) {
+    const FontFamily semibold(L"Segoe UI Semibold"), plain(L"Segoe UI");
+    const FontFamily& family = semibold.IsAvailable() ? semibold : plain;
+    const REAL ascent = size * family.GetCellAscent(FontStyleRegular) / family.GetEmHeight(FontStyleRegular);
+    std::vector<REAL> wide;
+    REAL total = -tracking;
+    for (const wchar_t letter : text) {
+        GraphicsPath one;
+        one.AddString(&letter, 1, &family, FontStyleRegular, size, PointF(0, 0), StringFormat::GenericTypographic());
+        RectF bounds;
+        one.GetBounds(&bounds);
+        wide.push_back(bounds.GetRight() + bounds.X); // as much room after the letter as before it
+        total += wide.back() + tracking;
+    }
+    PointF at(area.X + (area.Width - total) / 2, area.Y + area.Height / 2 + size * 0.35f - ascent);
+    for (size_t i = 0; i < text.size(); ++i) {
+        path.AddString(&text[i], 1, &family, FontStyleRegular, size, at, StringFormat::GenericTypographic());
+        at.X += wide[i] + tracking;
+    }
+}
+
+// The calendar, the clock and the request of the Mac (CalendarDemo), still, in their last frame: Friday 19 at ten.
+inline void drawCalendarScene(Graphics& g, const RECT& r, const std::wstring& extra) {
     std::wstring day = L"SEX", prompt = L"Mude para sexta, \x00E0s 10h";
     if (const size_t sep = extra.find(L'\x1F'); sep != std::wstring::npos) {
         day = extra.substr(0, sep);
@@ -109,174 +132,187 @@ inline void drawCalendarScene(Graphics& g, const RECT& r, const std::wstring& ex
     } else if (!extra.empty()) {
         prompt = extra;
     }
-
-    const REAL rw = static_cast<REAL>(r.right - r.left);
-    const REAL rh = static_cast<REAL>(r.bottom - r.top);
-    const REAL scale = (std::min)(rw / 360.0f, rh / 316.0f);
-    const REAL cx = r.left + rw / 2.0f;
-    const REAL cy = r.top + rh / 2.0f;
-
+    const REAL rw = static_cast<REAL>(r.right - r.left), rh = static_cast<REAL>(r.bottom - r.top);
+    const REAL scale = (std::min)(rw / 424.0f, rh / 348.0f);
     const GraphicsState saved = g.Save();
     g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
-    g.TranslateTransform(cx, cy);
+    g.TranslateTransform(r.left + rw / 2.0f, r.top + rh / 2.0f);
     g.ScaleTransform(scale, scale);
 
-    // Calendar card slightly tilted.
     {
-        const GraphicsState calState = g.Save();
-        g.TranslateTransform(-10.0f, -24.0f);
-        g.RotateTransform(5.5f);
-
-        const RectF sheet(-96.0f, -104.0f, 192.0f, 208.0f);
-        dobra::shadow(g, sheet, 26.0f, 12.0f, 10.0f, 0x000000, light ? 0.16 : 0.34);
-        // Stacked back pages.
-        for (int i = 2; i >= 1; --i) {
-            RectF back = sheet;
-            back.Offset(static_cast<REAL>(i * 3), static_cast<REAL>(i * 4));
-            drawRoundBox(g, back, 26.0f, dobra::rgb(0xffffff), dobra::rgb(0x8899aa, 0.35), 1.0f);
+        const GraphicsState turned = g.Save();
+        g.TranslateTransform(-4.0f, -18.0f);
+        const RectF sheet(-109.0f, -118.5f, 218.0f, 237.0f);
+        // The turn makes straight lines of the curves, as if each unit were a pixel: it is done on a larger sheet, so that they stay round.
+        constexpr REAL kFine = 16;
+        // Where the Mac's three turns take the corners of the sheet: 7 degrees in the page, 10 back and 14 to the side.
+        const PointF corners[4] = {{-85.7f * kFine, -121.5f * kFine}, {120.9f * kFine, -104.4f * kFine},
+                                   {-117.2f * kFine, 101.2f * kFine}, {96.9f * kFine, 137.3f * kFine}};
+        const RectF large(sheet.X * kFine, sheet.Y * kFine, sheet.Width * kFine, sheet.Height * kFine);
+        const Gdiplus::Matrix grow(kFine, 0, 0, kFine, 0, 0), shrink(1 / kFine, 0, 0, 1 / kFine, 0, 0);
+        const auto turn = [&](GraphicsPath& path) {
+            path.Transform(&grow);
+            path.Warp(corners, 4, large, nullptr, Gdiplus::WarpModePerspective);
+            path.Transform(&shrink);
+        };
+        {
+            const GraphicsState below = g.Save();
+            g.RotateTransform(7.5f);
+            dobra::shadow(g, RectF(-97.0f, -113.0f, 210.0f, 226.0f), 31.0f, 15.0f, 18.0f, 0x000000, 0.19);
+            g.Restore(below);
         }
-        // Main sheet clipped to rounded rectangle.
-        GraphicsPath clipPath;
-        dobra::roundRect(clipPath, sheet, 26.0f);
-        g.SetClip(&clipPath);
-        SolidBrush pageFill(dobra::rgb(0xf7fafc));
-        g.FillRectangle(&pageFill, sheet);
-        RectF header(sheet.X, sheet.Y, sheet.Width, 54.0f);
-        LinearGradientBrush headBrush(header, dobra::rgb(0x1b3469), dobra::rgb(0x142449), LinearGradientModeVertical);
-        g.FillRectangle(&headBrush, header);
-        g.ResetClip();
-        Pen cardBorder(dobra::rgb(0x142449, 0.18), 1.0f);
-        g.DrawPath(&cardBorder, &clipPath);
-
-        drawString(g, day, header, 19.0f, true, dobra::rgb(0xffffff));
-        drawString(g, L"19", RectF(sheet.X, sheet.Y + 46.0f, sheet.Width, sheet.Height - 46.0f),
-                   112.0f, true, dobra::rgb(0x141b23));
-
-        // Two binder rings at top.
-        for (REAL rx : {-48.0f, 36.0f}) {
-            RectF ring(rx, sheet.Y - 14.0f, 12.0f, 30.0f);
-            LinearGradientBrush metal(ring, dobra::rgb(0xffffff), dobra::rgb(0x9fb0ba), LinearGradientModeVertical);
-            GraphicsPath rp;
-            dobra::roundRect(rp, ring, 6.0f);
-            g.FillPath(&metal, &rp);
-            Pen rpen(dobra::rgb(0x556470, 0.6), 1.0f);
-            g.DrawPath(&rpen, &rp);
+        for (int i = 3; i >= 1; --i) {
+            GraphicsPath page;
+            dobra::roundRect(page, RectF(sheet.X + i, sheet.Y + i * 3.5f, sheet.Width, sheet.Height), 31.0f);
+            turn(page);
+            SolidBrush white(dobra::rgb(0xffffff));
+            Pen edge(dobra::rgb(0x8e8e93, 0.35), 1.0f);
+            g.FillPath(&white, &page);
+            g.DrawPath(&edge, &page);
         }
-        g.Restore(calState);
+        GraphicsPath whole, head, words, number;
+        dobra::roundRect(whole, sheet, 31.0f);
+        turn(whole);
+        SolidBrush paper(dobra::rgb(0xf7fafc)), ink(dobra::rgb(0x141b23)), white(dobra::rgb(0xffffff));
+        g.FillPath(&paper, &whole);
+        head.AddArc(sheet.X, sheet.Y, 62.0f, 62.0f, 180, 90);
+        head.AddArc(sheet.GetRight() - 62.0f, sheet.Y, 62.0f, 62.0f, 270, 90);
+        head.AddLine(sheet.GetRight(), sheet.Y + 62.0f, sheet.X, sheet.Y + 62.0f);
+        head.CloseFigure();
+        turn(head);
+        LinearGradientBrush navy(PointF(18.0f, -114.0f), PointF(10.0f, -50.0f), dobra::rgb(0x3f4d6d), dobra::rgb(0x142449));
+        navy.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
+        g.FillPath(&navy, &head);
+        addLetters(words, day, RectF(sheet.X, sheet.Y, sheet.Width, 62.0f), 21.0f, 1.6f);
+        turn(words);
+        g.FillPath(&white, &words);
+        addLetters(number, L"19", RectF(sheet.X, sheet.Y + 62.0f, sheet.Width, 175.0f), 144.0f, -9.0f);
+        turn(number);
+        g.FillPath(&ink, &number);
+
+        for (const REAL x : {-61.0f, 47.0f}) {
+            const RectF ring(x, -131.0f, 14.0f, 36.0f);
+            GraphicsPath shape, dark;
+            dobra::roundRect(dark, RectF(ring.X, ring.Y + 3.0f, ring.Width, ring.Height), 7.0f);
+            turn(dark);
+            SolidBrush under(dobra::rgb(0x000000, 0.3));
+            g.FillPath(&under, &dark);
+            dobra::roundRect(shape, ring, 7.0f);
+            turn(shape);
+            RectF bounds;
+            shape.GetBounds(&bounds);
+            LinearGradientBrush metal(bounds, dobra::rgb(0x8e8e93), dobra::rgb(0x8e8e93), Gdiplus::LinearGradientModeHorizontal);
+            dobra::setStops(metal, dobra::evenly({dobra::rgb(0x8e8e93), dobra::rgb(0xffffff), dobra::rgb(0xc6d6dc), dobra::rgb(0x8e8e93)}));
+            g.FillPath(&metal, &shape);
+        }
+        g.Restore(turned);
     }
 
-    // Analog clock at bottom-right, showing 10:00.
     {
-        const GraphicsState clkState = g.Save();
-        g.TranslateTransform(86.0f, 44.0f);
-        g.RotateTransform(8.0f);
-        const REAL radius = 56.0f;
-        const RectF face(-radius, -radius, radius * 2, radius * 2);
-        dobra::shadow(g, face, radius, 8.0f, 8.0f, 0x000000, light ? 0.16 : 0.34);
-        LinearGradientBrush dial(face, dobra::rgb(0xffffff), dobra::rgb(0xd6e8ea), LinearGradientModeVertical);
+        const GraphicsState turned = g.Save();
+        g.TranslateTransform(98.0f, 58.0f);
+        const RectF face(-66.5f, -66.5f, 133.0f, 133.0f);
+        dobra::shadow(g, face, 66.5f, 9.0f, 13.0f, 0x000000, 0.19);
+        dobra::shadow(g, face, 66.5f, 1.0f, 4.0f, 0x000000, 0.2);
+        g.RotateTransform(9.0f);
+        LinearGradientBrush dial(PointF(face.X, face.Y), PointF(face.GetRight(), face.GetBottom()), dobra::rgb(0xffffff), dobra::rgb(0xd6e8ea));
         g.FillEllipse(&dial, face);
         Pen rim(dobra::rgb(0xffffff), 2.0f);
-        g.DrawEllipse(&rim, face);
-
-        for (int i = 0; i < 12; ++i) {
-            const double angle = i * 3.14159265358979 / 6.0;
-            const REAL s1 = std::sin(static_cast<REAL>(angle)), c1 = std::cos(static_cast<REAL>(angle));
-            Pen tick(dobra::rgb(0x151d26, i % 3 == 0 ? 0.9 : 0.45), i % 3 == 0 ? 2.0f : 1.2f);
-            g.DrawLine(&tick, s1 * 42.0f, -c1 * 42.0f, s1 * 49.0f, -c1 * 49.0f);
+        g.DrawEllipse(&rim, -65.5f, -65.5f, 131.0f, 131.0f);
+        const auto stroke = [&](REAL wide, REAL from, REAL to, REAL degrees, double strength) {
+            Pen pen(dobra::rgb(0x151d26, strength), wide);
+            pen.SetStartCap(Gdiplus::LineCapRound);
+            pen.SetEndCap(Gdiplus::LineCapRound);
+            const GraphicsState here = g.Save();
+            g.RotateTransform(degrees);
+            g.DrawLine(&pen, 0.0f, from, 0.0f, to);
+            g.Restore(here);
+        };
+        for (int i = 0; i < 60; ++i) {
+            if (i % 5 == 0) stroke(2.0f, -59.5f, -52.5f, i * 6.0f, 1);
+            else stroke(1.0f, -58.0f, -54.0f, i * 6.0f, 0.52);
         }
-        // Hour hand at 10 (-60 deg), minute hand at 12 (0 deg).
-        Pen hourHand(dobra::rgb(0x151d26), 4.0f);
-        hourHand.SetStartCap(Gdiplus::LineCapRound);
-        hourHand.SetEndCap(Gdiplus::LineCapRound);
-        g.DrawLine(&hourHand, 0.0f, 0.0f, -24.0f, -14.0f);
-        Pen minHand(dobra::rgb(0x151d26), 3.0f);
-        minHand.SetStartCap(Gdiplus::LineCapRound);
-        minHand.SetEndCap(Gdiplus::LineCapRound);
-        g.DrawLine(&minHand, 0.0f, 0.0f, 0.0f, -38.0f);
-        SolidBrush hub(dobra::rgb(0xdc2626));
-        g.FillEllipse(&hub, -4.5f, -4.5f, 9.0f, 9.0f);
-        g.Restore(clkState);
+        stroke(5.0f, -30.0f, -2.0f, -60.0f, 1);
+        stroke(4.0f, -44.0f, -2.0f, 0.0f, 1);
+        SolidBrush white(dobra::rgb(0xffffff)), red(dobra::rgb(0xff383c));
+        g.FillEllipse(&white, -5.5f, -5.5f, 11.0f, 11.0f);
+        g.FillEllipse(&red, -3.5f, -3.5f, 7.0f, 7.0f);
+        g.Restore(turned);
     }
 
-    // Floating dark prompt pill at bottom-left.
     {
-        const RectF pill(-156.0f, 96.0f, 246.0f, 40.0f);
-        dobra::shadow(g, pill, 20.0f, 7.0f, 6.0f, 0x000000, 0.24);
-        GraphicsPath pp;
-        dobra::roundRect(pp, pill, 20.0f);
-        LinearGradientBrush pbg(pill, dobra::rgb(0x303640), dobra::rgb(0x111720), LinearGradientModeVertical);
-        g.FillPath(&pbg, &pp);
-        Pen pborder(dobra::rgb(0xffffff, 0.22), 1.0f);
-        g.DrawPath(&pborder, &pp);
-        dobra::ribbon(g, pill.X + 10.0f, pill.Y + 9.0f, 22.0f);
-        drawString(g, prompt, RectF(pill.X + 36.0f, pill.Y, pill.Width - 46.0f, pill.Height),
-                   13.5f, false, dobra::rgb(0xffffff), StringAlignmentNear, StringAlignmentCenter);
+        const FontFamily semibold(L"Segoe UI Semibold"), plain(L"Segoe UI");
+        const Font font(semibold.IsAvailable() ? &semibold : &plain, 16.0f, FontStyleRegular, UnitPixel);
+        RectF words;
+        g.MeasureString(prompt.c_str(), static_cast<INT>(prompt.size()), &font, PointF(0, 0), StringFormat::GenericTypographic(), &words);
+        const REAL wide = 12 + 32 + 8 + words.Width + 19;
+        const RectF pill(-82.0f - wide / 2, 109.0f, wide, 50.0f);
+        dobra::shadow(g, pill, 25.0f, 8.0f, 7.0f, 0x000000, 0.2);
+        GraphicsPath shape;
+        dobra::roundRect(shape, pill, 25.0f);
+        LinearGradientBrush fill(pill, dobra::rgb(0x303640), dobra::rgb(0x111720), LinearGradientModeVertical);
+        g.FillPath(&fill, &shape);
+        Pen edge(dobra::rgb(0xffffff, 0.2), 1.0f);
+        g.DrawPath(&edge, &shape);
+        dobra::ribbon(g, pill.X + 12.0f, pill.Y + 9.0f, 32.0f);
+        SolidBrush white(dobra::rgb(0xffffff));
+        g.DrawString(prompt.c_str(), static_cast<INT>(prompt.size()), &font, PointF(pill.X + 52.0f, pill.Y + (pill.Height - words.Height) / 2),
+                     StringFormat::GenericTypographic(), &white);
     }
 
-    dobra::arrow(g, PointF(-122.0f, 32.0f), 1.0f);
-
+    dobra::arrow(g, PointF(-159.0f, 32.0f), 1.08f, 0, false);
     g.Restore(saved);
-    (void)dpi;
 }
 
-// Static last frame of CalculatorDemo: "42" lit up when success, "0" muted before.
+// The calculator of the Mac (CalculatorDemo), still: "0" and pale with the pointer coming, and then "42" with it on the equals sign.
 inline void drawCalculatorScene(Graphics& g, const RECT& r, bool success, bool light, UINT dpi) {
-    const REAL rw = static_cast<REAL>(r.right - r.left);
-    const REAL rh = static_cast<REAL>(r.bottom - r.top);
-    const REAL scale = (std::min)(rw / 270.0f, rh / 300.0f);
-    const REAL cx = r.left + rw / 2.0f;
-    const REAL cy = r.top + rh / 2.0f;
-
+    const REAL rw = static_cast<REAL>(r.right - r.left), rh = static_cast<REAL>(r.bottom - r.top);
+    const REAL scale = (std::min)({px(1, dpi), rw / 320.0f, rh / 354.0f}); // with the pointer, which goes past its left side
     const GraphicsState saved = g.Save();
     g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
-    g.TranslateTransform(cx, cy);
+    g.TranslateTransform(r.left + rw / 2.0f, r.top + rh / 2.0f);
     g.ScaleTransform(scale, scale);
-    g.RotateTransform(-4.0f);
+    g.RotateTransform(-5.0f);
 
-    const double alpha = success ? 1.0 : 0.62;
-    const RectF body(-112.0f, -138.0f, 224.0f, 276.0f);
-    dobra::shadow(g, body, 26.0f, 10.0f, 10.0f, 0x000000, (light ? 0.18 : 0.35) * alpha);
-    GraphicsPath bp;
-    dobra::roundRect(bp, body, 26.0f);
-    LinearGradientBrush bg(body, dobra::rgb(0x2c3846, alpha), dobra::rgb(0x19212a, alpha), LinearGradientModeVertical);
-    g.FillPath(&bg, &bp);
-    Pen edge(dobra::rgb(0xffffff, 0.22 * alpha), 1.2f);
-    g.DrawPath(&edge, &bp);
+    const double alpha = success ? 1.0 : 0.53;
+    const RectF body(-120.0f, -156.5f, 240.0f, 313.0f);
+    dobra::shadow(g, body, 32.0f, 10.0f, 10.0f, 0x000000, 0.24 * alpha); // the scene ends a little below
+    GraphicsPath shape;
+    dobra::roundRect(shape, body, 32.0f);
+    LinearGradientBrush fill(body, dobra::rgb(0x36404a, alpha), dobra::rgb(0x202a34, alpha), LinearGradientModeVertical);
+    g.FillPath(&fill, &shape);
+    Pen edge(dobra::rgb(0xffffff, 0.22 * alpha), 1.0f);
+    g.DrawPath(&edge, &shape);
 
-    drawString(g, success ? L"42" : L"0", RectF(body.X + 16.0f, body.Y + 14.0f, body.Width - 36.0f, 52.0f),
-               42.0f, false, dobra::rgb(0xffffff, alpha), StringAlignmentFar, StringAlignmentCenter);
-
+    drawString(g, success ? L"42" : L"0", RectF(body.X + 20.0f, body.Y + 20.0f, 194.0f, 65.0f),
+               50.0f, false, dobra::rgb(0xffffff, alpha), StringAlignmentFar, StringAlignmentCenter);
     const wchar_t* keys[16] = {L"7", L"8", L"9", L"\x00F7", L"4", L"5", L"6", L"\x00D7",
                                L"1", L"2", L"3", L"\x2212", L"0", L",", L"=", L"+"};
-    const REAL startX = body.X + 18.0f, startY = body.Y + 74.0f, btn = 40.0f, gap = 8.0f;
-    for (int row = 0; row < 4; ++row) {
-        for (int col = 0; col < 4; ++col) {
-            const RectF cell(startX + col * (btn + gap), startY + row * (btn + gap), btn, btn);
-            SolidBrush fill(col == 3 ? dobra::rgb(0xf59e0b, alpha) : dobra::rgb(0xffffff, 0.16 * alpha));
-            g.FillEllipse(&fill, cell);
-            drawString(g, keys[row * 4 + col], cell, 18.0f, true, dobra::rgb(0xffffff, alpha));
-        }
+    for (int i = 0; i < 16; ++i) {
+        const RectF cell(body.X + 20.0f + static_cast<REAL>(i % 4) * 52.0f, body.Y + 93.0f + static_cast<REAL>(i / 4) * 52.0f, 44.0f, 44.0f);
+        SolidBrush key(i % 4 == 3 ? dobra::rgb(light ? 0xff8d28 : 0xff9230, alpha) : dobra::rgb(0xffffff, 0.16 * alpha));
+        g.FillEllipse(&key, cell);
+        drawString(g, keys[i], cell, 21.0f, true, dobra::rgb(0xffffff, alpha));
     }
-
+    dobra::arrow(g, success ? Gdiplus::PointF(19.0f, 111.0f) : Gdiplus::PointF(-152.0f, 82.0f), 1.05f, 0, false);
     g.Restore(saved);
-    (void)dpi;
 }
 
-// Static last frame of CompletionDemo: large DobraRibbon inside a dark rounded tile.
-inline void drawCompletionScene(Graphics& g, const RECT& r, const Color& accent, bool light, UINT dpi) {
-    const REAL rw = static_cast<REAL>(r.right - r.left);
-    const REAL rh = static_cast<REAL>(r.bottom - r.top);
-    const REAL tile = (std::min)(px(164, dpi), (std::min)(rw - px(16, dpi), rh - px(16, dpi)));
+// The ribbon of the Mac in its dark tile (CompletionDemo), still.
+inline void drawCompletionScene(Graphics& g, const RECT& r, UINT dpi) {
+    const REAL rw = static_cast<REAL>(r.right - r.left), rh = static_cast<REAL>(r.bottom - r.top);
+    const REAL tile = (std::min)({px(165, dpi), rw - px(8, dpi), rh - px(8, dpi)}), line = px(1, dpi);
     const RectF box(r.left + (rw - tile) / 2.0f, r.top + (rh - tile) / 2.0f, tile, tile);
-    const REAL radius = tile * 0.24f;
-    dobra::shadow(g, box, radius, px(10, dpi), px(8, dpi), 0x000000, light ? 0.18 : 0.36);
-    GraphicsPath path;
-    dobra::roundRect(path, box, radius);
-    LinearGradientBrush bg(box, dobra::rgb(0x222630), dobra::rgb(0x111318), LinearGradientModeVertical);
-    g.FillPath(&bg, &path);
-    Pen rim(accent, px(1.5, dpi));
-    g.DrawPath(&rim, &path);
-    const REAL ribbon = tile * 0.68f;
+    GraphicsPath path, edge;
+    dobra::roundRect(path, box, tile * 40 / 165);
+    LinearGradientBrush fill(box, dobra::rgb(0x2b2c30), dobra::rgb(0x151619), LinearGradientModeVertical);
+    g.FillPath(&fill, &path);
+    dobra::roundRect(edge, RectF(box.X + line / 2, box.Y + line / 2, tile - line, tile - line), tile * 40 / 165 - line / 2);
+    LinearGradientBrush prism(box, Color(), Color(), Gdiplus::LinearGradientModeForwardDiagonal);
+    dobra::setStops(prism, dobra::prism(1));
+    Pen rim(&prism, line);
+    g.DrawPath(&rim, &edge);
+    const REAL ribbon = tile * 118 / 165;
     dobra::ribbon(g, box.X + (tile - ribbon) / 2.0f, box.Y + (tile - ribbon) / 2.0f, ribbon);
 }
 

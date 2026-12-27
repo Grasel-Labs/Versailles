@@ -227,6 +227,17 @@ struct WindowsPresenceTests {
         #expect(assembly.recentRequest.conversation.exchanges().isEmpty)
         assembly.stopWake()
     }
+
+    /// A display that went off or a session disconnected is not said to be a locked screen.
+    @Test func onlyALockIsCalledALock() {
+        func said(_ absences: Set<SessionPresence.Absence>, _ screen: ScreenOutOfReach?) -> ScreenOutOfReach? {
+            WindowsSessionAssembly.reasonForLeaving(absences: absences, screen: screen)
+        }
+        #expect(said([.locked], nil) == .locked && said([], .locked) == .locked && said([.displayOff, .locked], nil) == .locked)
+        for gone in [SessionPresence.Absence.displayOff, .asleep, .otherUser] {
+            #expect(said([gone], nil) == nil && said([gone], .systemWindow) == nil && said([gone], .unknownScreen) == nil, "\(gone)")
+        }
+    }
 }
 
 extension WindowsPillTests {

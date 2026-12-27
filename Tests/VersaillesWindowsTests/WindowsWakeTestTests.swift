@@ -68,7 +68,7 @@ private final class WakeTestState: @unchecked Sendable {
         let state = WakeTestState(), page = makePage(bench, state)
         state.setSnapshot(WindowsWakeTestSnapshot())
         await page.show(welcome: false)
-        let off = SettingsLine.row("Testar a voz", "Para testar, ligue “Ouvir quando eu chamar o Versailles”.")
+        let off = SettingsLine.row("Testar a voz", "Para testar, ligue “Ouvir quando eu chamar o Versailles”.", on: .parted)
         #expect(await page.lines.contains(off))
         #expect(await page.lines.contains(.button("wake.test", "Testar", enabled: false)))
         await page.take("wake.enabled\t1")
@@ -85,8 +85,8 @@ private final class WakeTestState: @unchecked Sendable {
         #expect(test.name == .recognized)
         state.setSnapshot(WindowsWakeTestSnapshot(isTesting: true, canTest: true, test: test))
         await page.show(welcome: false)
-        #expect(await page.lines.contains(.row("Nome", "Reconheci a chamada")))
-        #expect(await page.lines.contains(.row("Palavras", "Versailles, que horas são?")))
+        #expect(await page.lines.contains(.row("Nome", "Reconheci a chamada", on: .joined)))
+        #expect(await page.lines.contains(.row("Palavras", "Versailles, que horas são?", on: .joined)))
 
         var faint = WakeVoiceTest()
         faint.hear(.voice(level: 0.01), minimum: 0.2, settings: settings, isCommonWord: { _ in false })
@@ -122,7 +122,7 @@ private final class WakeTestState: @unchecked Sendable {
         #expect(await page.lines.contains(.button("wake.test.accept:Versurras", "Contar como Versailles")))
         await page.take("wake.test.accept:Versurras\t")
         #expect(state.acceptedForm == "Versurras")
-        #expect(await page.lines.contains(.text("wake.phrase:2", value: "Versurras", width: 260, hint: "Ex.: Versailles")))
+        #expect(await page.lines.contains(.text("wake.phrase:2", value: "Versurras", width: 260, hint: "Ex.: Versailles", name: "Frase 2")))
         await page.take("window.closed\t")
     }
 
@@ -180,7 +180,7 @@ private final class WakeTestState: @unchecked Sendable {
         let downloading = WakeSettingsText.downloading(0.5, preferredLanguages: ["pt-BR"], on: .windows)
         let lines = await page.lines
         let bar = try #require(lines.firstIndex(of: .progress(50)))
-        #expect(lines[bar - 1] == .row(downloading))
+        #expect(lines[bar - 1] == .row(downloading, on: .joined))
         #expect(await !page.lines.contains(.button("wake.retry", "Tentar de novo")))
 
         state.setSnapshot(WindowsWakeTestSnapshot(unavailability: .microphonePermission))

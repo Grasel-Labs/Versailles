@@ -726,6 +726,11 @@ public enum SpokenMessages: Sendable {
         isPortuguese(preferredLanguages) ? "Não deu pra pôr a janela \(place.said(english: false))." : "I couldn't put the window \(place.said(english: true))."
     }
 
+    /// The person took the window while it was on its way.
+    public static func windowLeft(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        isPortuguese(preferredLanguages) ? "Deixei a janela onde você pôs." : "I left the window where you put it."
+    }
+
     // MARK: - One item, deleted
 
     /// "Apaguei a nota “Mercado”. Ela está em “Apagadas Recentemente”." `place`: where the window says that deleted things stay, as it calls it.

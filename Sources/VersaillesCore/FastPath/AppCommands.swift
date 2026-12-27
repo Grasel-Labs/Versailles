@@ -272,7 +272,7 @@ extension CommandGrammar {
     // MARK: - folders
 
     /// The system's file manager, by the identifier that does not change with the language.
-    static let fileManagerBundleID = "com.apple.finder"
+    public static let fileManagerBundleID = "com.apple.finder"
 
     /// The folders the file manager opens by a shortcut of its own (its Go menu). Pictures, Music and Movies have none, and
     /// open by their address (`FastPathConfig.macSystemFolders`).
@@ -346,7 +346,7 @@ extension CommandGrammar {
         guard let subject = FastPathConfig.settingsSubject(of: words) else { return nil }
         let opened: [Action]
         if let page = settingsPage(words) {
-            guard let address = URL(string: "x-apple.systempreferences:" + page) else { return nil }
+            guard let address = URL(string: FastPathConfig.macSettingsScheme + page) else { return nil }
             opened = [.openURL(address)]
         } else if let application = appResolver?.application(wholeNamed: subject.joined(separator: " ")),
                   let key = try? KeyCombo(key: "comma", modifiers: [.command]) {
@@ -425,17 +425,18 @@ extension CommandGrammar {
     /// The installed app `object` names, by the rule of "abre X". By ear (`byEar`) only an app that is running.
     private func namedApplication(_ object: String, byEar: Bool) -> NamedApplication {
         guard let appResolver, !Self.positionWords.contains(object) else { return .none }
+        if Self.ordinaryWords.contains(object) { return applicationCalled(object).map(NamedApplication.one) ?? .none }
         if Self.isCommonWord(object) || SearchSites.service(named: object.split(separator: " ").map(String.init)) != nil {
             return appResolver.application(wholeNamed: object).map(NamedApplication.one) ?? .none
         }
-        if let app = appResolver.resolveApplication(named: object) { return .one(app) }
+        if let app = application(said: object) { return .one(app) }
         if appResolver.hasApplicationAlias(object) { return .none }
         let tied = appResolver.tiedApplications(for: object)
         if tied.count > 1 { return .several(heard: object, tied) }
         if let canonical = effectiveAppAliases[object], let app = appResolver.resolveApplication(named: canonical) {
             return .one(app)
         }
-        if byEar, let app = appResolver.similarApplications(to: object).first,
+        if byEar, !isByNameOnly, let app = appResolver.similarApplications(to: object).first,
            appResolver.isApplicationRunning(bundleID: app.bundleID) == true {
             return .one(app)
         }

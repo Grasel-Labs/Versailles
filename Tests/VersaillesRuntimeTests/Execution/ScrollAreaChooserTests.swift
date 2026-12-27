@@ -206,21 +206,23 @@ struct ScrollAreaChooserTests {
 
     /// Ten times the elements cost about ten times the time, and one choice costs about as much as a few plain
     /// passes over the same elements. Both are told against work timed on the same core in the same rounds, so a
-    /// slower machine moves both sides alike. (On a fast Mac: under 1 ms with 300 elements, under 5 ms with 3 000.)
+    /// slower machine moves both sides alike. (On a fast Mac: under 5 ms with 3 000 elements.) Both sizes are past
+    /// the processor's caches: with 300 against 3 000, the small one ran inside them and a linear choice grew 20.5
+    /// times. Linear is 10 times here, its square 100.
     @Test("the choice grows with the number of elements, not with its square, and costs a few passes over them")
     func cost() async {
-        let small = Self.page(elements: 300), large = Self.page(elements: 3_000)
+        let large = Self.page(elements: 3_000), huge = Self.page(elements: 30_000)
         let surroundings = PointerSurroundings(pointer: nil, screens: [S.screen])
         let choose: @Sendable (AccessibilitySnapshot) -> Void = {
             _ = ScrollAreaChooser.choose(in: $0, surroundings: surroundings, lastClick: nil, keeping: nil)
         }
-        let times = await fastestThreadCPUTimes(rounds: 15, [
-            { choose(small) }, { choose(large) }, { Self.plainPass(large) },
-        ])
-        let growth = times[1] / times[0], passes = times[1] / times[2]
-        print("scroll-choice 300=\(times[0]) 3000=\(times[1]) growth=\(growth) passes=\(passes)")
-        #expect(growth < 20, "300: \(times[0]), 3 000: \(times[1])")
-        #expect(passes < 4, "3 000: \(times[1]), one plain pass: \(times[2])")
+        // Apart: run between the two, the large size would leave the plain pass with a cold cache.
+        let sizes = await fastestThreadCPUTimes(rounds: 15, [{ choose(large) }, { choose(huge) }])
+        let same = await fastestThreadCPUTimes(rounds: 15, [{ choose(large) }, { Self.plainPass(large) }])
+        let growth = sizes[1] / sizes[0], passes = same[0] / same[1]
+        print("scroll-choice 3000=\(sizes[0]) 30000=\(sizes[1]) growth=\(growth) passes=\(passes)")
+        #expect(growth < 40, "3 000: \(sizes[0]), 30 000: \(sizes[1])")
+        #expect(passes < 4, "3 000: \(same[0]), one plain pass: \(same[1])")
     }
 
     private static func page(elements count: Int) -> AccessibilitySnapshot {

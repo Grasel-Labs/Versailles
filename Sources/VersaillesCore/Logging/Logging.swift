@@ -37,7 +37,7 @@ public struct StderrLogSink: LogSink, Hashable, Sendable {
     }
 
     private static func escapedLogField(_ text: String) -> String {
-        Redactor.redact(text)
+        PrivacyRedactor.recorded(text)
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\n", with: "\\n")
             .replacingOccurrences(of: "\r", with: "\\r")

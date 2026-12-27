@@ -45,6 +45,7 @@ struct SystemWordsTests {
         said += OpenCodeRefusal.allCases.map { SpokenMessages.openCodeRefusal($0, preferredLanguages: languages, on: .windows) }
         said += [SpokenMessages.NotARequestReason.nothingHeard, .incomplete, .notACommand]
             .map { SpokenMessages.notARequest($0, preferredLanguages: languages, on: .windows) }
+        said.append(SpokenMessages.windowLeft(preferredLanguages: languages))
         said += WindowPlace.allCases.map { SpokenMessages.windowNotPlaced($0, preferredLanguages: languages) }
         let failures: [any Error] = [
             VersaillesError.timeout, VersaillesError.http(status: 401, bodyPreview: ""), VersaillesError.http(status: 404, bodyPreview: ""),
@@ -90,8 +91,7 @@ struct SystemWordsTests {
         shown.append(ConfiguredProviderType.apple.defaultDisplayName(on: .windows))
         shown.append(ConfiguredProvider.appleSpeech(on: .windows).displayName ?? "")
         for locale in OnboardingLocale.allCases {
-            shown.append(ConfirmationPreferencesStrings.withoutShortcutTitle(locale: locale, on: .windows))
-            shown += [true, false].map { ConfirmationPreferencesStrings.withoutShortcutDetails(isCovered: $0, locale: locale, on: .windows) }
+            shown += [true, false].map { ConfirmationPreferencesStrings.sendDetails(asksBeforeEverySend: $0, locale: locale) }
             for category in ConfirmationCategory.allCases {
                 shown.append(ConfirmationPreferencesStrings.title(category, locale: locale, on: .windows))
                 shown.append(ConfirmationPreferencesStrings.example(category, locale: locale, on: .windows))

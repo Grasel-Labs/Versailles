@@ -137,7 +137,7 @@ struct HeldStopAndEscapeTests {
         let controller = InvocationPanelController(
             model: model, voice: voice, coordinator: coordinator,
             // Nothing here may end on a timer: the error stays until the test closes the panel.
-            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: .seconds(600), voiceLimit: .seconds(600),
+            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: UnexercisedClocks.failureHold, voiceLimit: UnexercisedClocks.voiceLimit,
             audioLimit: .seconds(600), watchdogSleep: UnexercisedClocks.watchdogSleep,
             present: {}, dismiss: { screen.dismissed() }, announce: { screen.announced($0) },
             // The app a new note needs never comes to the front, and nobody waits for it.

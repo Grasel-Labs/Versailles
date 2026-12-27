@@ -222,9 +222,12 @@ extension FastPathEngine {
 
     /// `said`: the request as it was written, with no name of the assistant's.
     public static func isAskedBackOrQuoted(_ said: String) -> Bool {
-        said.contains(where: "\"“”«»".contains)
+        isQuoted(said)
             || said.contains("?") && !(StopPhrases.endsAsAQuestion(said) && isPolite(TextNormalizer.words(TextNormalizer.normalize(said))))
     }
+
+    /// What is between quotes is a text, whatever it says.
+    public static func isQuoted(_ said: String) -> Bool { said.contains(where: "\"“”«»".contains) }
 
     /// "Pode copiar isso?", "now can you go down?".
     private static func isPolite(_ words: [String]) -> Bool {

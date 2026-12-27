@@ -40,6 +40,18 @@ enum TargetIdentity {
         // A text that went from one item to another says the list moved, even if a word that belongs to the place and
         // not to the item ("selected") stayed.
         let moved = ownBefore.intersection(elsewhereNow).union(ownNow.intersection(elsewhereBefore))
+        // What a control says is what it does, and the same ones come with another item: a "Cancelar" in every question. With other words
+        // of its own to compare, one of them has to be kept.
+        let saidBefore = was.said.subtracting(elsewhereBefore), saidNow = item.said.subtracting(elsewhereNow)
+        if !saidBefore.isEmpty || !saidNow.isEmpty, saidBefore.isDisjoint(with: saidNow) {
+            return wroteIn(was, item, old: old, new: new, written: written)
+        }
+        // With others like it, and told by what the controls beside it say alone: only where nothing around it changed, neither its
+        // words, nor where those alike are, nor what the group around it says.
+        if repeated, saidBefore.isEmpty, saidNow.isEmpty, !ownBefore.isDisjoint(with: ownNow),
+           was.names != item.names || old.alikePlaces(in: was) != new.alikePlaces(in: item) || old.nearestGroup()?.names != new.nearestGroup()?.names {
+            return wroteIn(was, item, old: old, new: new, written: written)
+        }
         if ownBefore.intersection(ownNow).count > moved.count { return true }
         if moved.isEmpty, ownBefore.isEmpty, ownNow.isEmpty, old.everyItemStayed(was, on: new, item) { return true }
         return wroteIn(was, item, old: old, new: new, written: written)
@@ -72,7 +84,9 @@ enum TargetIdentity {
         if let oldRow = rows.0, let newRow = rows.1 { return (old.item(in: oldRow, .row), new.item(in: newRow, .row)) }
         guard rows.0 == nil, rows.1 == nil else { return nil }
         guard repeated else {
-            // One of its kind: the nearest group that says something in words.
+            // One of its kind: the nearest group that says something in words. A text that is a number alone ("17 min") says nothing
+            // of its own: what is written beside it does.
+            if isUnnamed(old.target), clean(old.target.value)?.contains(where: \.isNumber) == true { return (old.band(), new.band()) }
             guard let was = old.nearestGroup() else { return (nil, nil) }
             return (was, new.nearestGroup() ?? Item.nothing)
         }
@@ -108,6 +122,8 @@ enum TargetIdentity {
         var members: [Int] = []
         /// Its texts with letters and no digits, without the control's own name.
         var names: Set<String> = []
+        /// Those of them that no control says: what the item is about, and not what can be done with it.
+        var said: Set<String> = []
         var isWordless = true
 
         static let nothing = Item(kind: .band)
@@ -227,8 +243,10 @@ enum TargetIdentity {
             lineage.indices.contains(levels) ? item(in: lineage[levels], .group) : nil
         }
 
+        /// A dialog and a window hold what is asked in them as a group does.
         func nearestGroup() -> Item? {
-            for holder in lineage.dropFirst() where [.group, .other].contains(elements[holder].role) {
+            for holder in lineage.dropFirst() where [.group, .other, .window].contains(elements[holder].role)
+                || ["AXSheet", "AXPopover"].contains(elements[holder].rawRole) {
                 let item = item(in: holder, .group)
                 if !item.names.isEmpty { return item }
             }
@@ -256,12 +274,27 @@ enum TargetIdentity {
         private func item(_ kind: Item.Kind, _ holder: Int?, _ members: [Int]) -> Item {
             var item = Item(kind: kind, holder: holder, members: members)
             for member in members {
+                let isControl = Self.doing.contains(elements[member].role)
                 eachWord(of: member) {
                     item.isWordless = false
-                    if isName($0) { item.names.insert($0) }
+                    guard isName($0) else { return }
+                    item.names.insert($0)
+                    if !isControl { item.said.insert($0) }
                 }
             }
             return item
+        }
+
+        /// The roles whose words say what they do. A link, a tab and a menu item name what they lead to.
+        private static let doing: Set<ElementRole> = [.button, .checkbox, .radio, .popUpButton, .comboBox, .slider, .textField, .textArea, .menu, .menuBar]
+
+        /// Where the target and those like it are inside `item`.
+        func alikePlaces(in item: Item) -> Set<String> {
+            let members = Set(item.members)
+            return Set((twins + (lineage.first.map { [$0] } ?? [])).compactMap { index in
+                guard members.contains(index) || index == lineage.first else { return nil }
+                return elements[index].frame.map { "\(Int($0.origin.x.rounded())) \(Int($0.origin.y.rounded()))" }
+            })
         }
 
         /// As tall as a line or so: a page-sized group is at every height.

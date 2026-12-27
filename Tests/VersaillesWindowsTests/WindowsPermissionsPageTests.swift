@@ -62,7 +62,7 @@ import WinSDK
     @Test(arguments: ["pt-BR", "en-US"]) func whatWindowsNeverLetsItDoIsSaid(_ language: String) async throws {
         let (bench, _) = try Self.bench(.denied, language)
         defer { bench.end() }
-        let notes = await bench.settings.permissionsPage.compactMap { if case let .note(text) = $0 { text } else { nil } }
+        let notes = await bench.settings.permissionsPage.compactMap { if case let .note(text, _) = $0 { text } else { nil } }
         #expect(notes.count == 1 && notes[0].contains(language == "pt-BR" ? "administrador" : "administrator"))
     }
 

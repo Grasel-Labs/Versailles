@@ -206,6 +206,11 @@ public struct PrivacyRedactor: Sendable {
         }
     }
 
+    private static let forRecords = PrivacyRedactor()
+
+    /// `text` as anything the app keeps about a step writes it: the journal and the reports made from it.
+    public static func recorded(_ text: String) -> String { forRecords.redactText(Redactor.redact(text)).text }
+
     /// Redacts sensitive shapes from free text. The result is suitable for provider evidence, not for logs by itself.
     public func redactText(_ text: String) -> RedactedText {
         // Cheap shortcut: patterns are only attempted when the text carries a
@@ -406,11 +411,11 @@ public struct PrivacyRedactor: Sendable {
     }
 
     private func redactPaymentCards(in text: String) -> RedactedText {
-        let matches = SecretPatternMatcher.paymentCardMatches(in: text)
+        let matches = SecretPatternMatcher.paymentCardRanges(in: text)
         guard !matches.isEmpty else { return RedactedText(text: text, report: .empty) }
         var redacted = text
         for match in matches.reversed() {
-            guard let range = Range(match.range, in: redacted) else { continue }
+            guard let range = Range(match, in: redacted) else { continue }
             redacted.replaceSubrange(range, with: placeholder(for: .paymentCard))
         }
         return RedactedText(

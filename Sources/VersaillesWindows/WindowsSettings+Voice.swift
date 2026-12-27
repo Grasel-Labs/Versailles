@@ -90,7 +90,8 @@ struct WindowsPersonalWordsEditor: Equatable, Sendable {
         let count: Int
     }
 
-    static let shownAtFirst = 12
+    /// About five lines of them, as on the Mac.
+    static let shownAtFirst = 24
 
     var draft = ""
     private(set) var repeated: Set<String> = []
@@ -262,6 +263,9 @@ extension WindowsSettings {
         case "sound.lowers": defaults.set(on, forKey: ListeningVolume.enabledKey)
         case "sound.reduceNoise": VoiceInputSettings(reduceNoise: on).save(to: defaults)
         case "words": addPersonalWords(value)
+        case "words.add" where value == "newest": // Backspace in the empty field
+            guard let newest = PersonalWords.load(from: defaults).words.last else { return .quiet }
+            removePersonalWord(newest)
         case "words.add":
             guard !hearing.words.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .quiet }
             addPersonalWords(hearing.words.draft)
@@ -319,7 +323,7 @@ extension WindowsSettings {
             wake.sensitivity = sensitivity
         case "followUp.enabled": wake.followUpEnabled = value == "1"
         case "followUp.seconds":
-            guard let seconds = Int(value) else { return }
+            guard let seconds = Int(value.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
             wake.setFollowUpSeconds(seconds)
         default: return
         }
@@ -613,7 +617,7 @@ extension WindowsSettings {
     }
 
     private var recommended: SettingsLine {
-        .status(.accent, text("recomendado para este computador", "recommended for this computer"))
+        .status(.accent, OnboardingStrings.recommendedBadge(locale: .system(preferredLanguages: languages)))
     }
 
     private var wakeLines: [SettingsLine] {
@@ -624,23 +628,26 @@ extension WindowsSettings {
                  WakeSettingsText.explanation(preferredLanguages: languages, on: .current)),
             .toggle("wake.enabled", wake.isEnabled, side: .left),
         ] + (wake.isEnabled ? wakeTroubleLines : []) + wakePhraseLines(currentWakePhrases(wake.phrases)) + [
-            .row(WakeSettingsText.sensitivityTitle(preferredLanguages: languages)),
+            .row(WakeSettingsText.sensitivityTitle(preferredLanguages: languages), on: .joined),
             .tabs("wake.sensitivity", value: wake.sensitivity.rawValue,
                   WakeSensitivity.allCases.map { .init(value: $0.rawValue, title: WakeSettingsText.sensitivity($0, preferredLanguages: languages)) }),
         ] + wakeTestLines(wake) + [
-            .row(text("Continuar ouvindo depois do pedido", "Keep listening after a request"),
-                 text("Fale de novo sem usar o atalho. Só com a voz neste computador.",
-                      "Speak again without using the shortcut. Only with the voice on this computer.")),
+            // The Mac's words, all true here too: what is said right after may go with the screen to the text model (`mayGoOn`), and a click on
+            // the open microphone ends it. That a voice over the internet does not go on is only of this system.
+            .row(WakeSettingsText.followUpToggle(preferredLanguages: languages),
+                 text("Só com a voz neste computador. ", "Only with the voice on this computer. ")
+                     + WakeSettingsText.followUpExplanation(seconds: wake.followUpSeconds, preferredLanguages: languages), on: .parted),
             .toggle("followUp.enabled", wake.followUpEnabled, side: .left),
-            .list("followUp.seconds", value: String(wake.followUpSeconds), width: 140,
-                  Set([15, 30, 60, 120, 300, wake.followUpSeconds]).sorted().map { .init(value: String($0), title: time($0)) }),
+            .row(WakeSettingsText.followUpSeconds(preferredLanguages: languages),
+                 "\(WakeSettings.followUpSecondsRange.lowerBound)–\(WakeSettings.followUpSecondsRange.upperBound)", on: .inline),
+            .text("followUp.seconds", value: String(wake.followUpSeconds), width: 66, enabled: wake.followUpEnabled),
         ]
     }
 
     private var personalWordsLines: [SettingsLine] {
         let list = PersonalWords.load(from: defaults)
         let isFull = list.words.count >= PersonalWords.maximumCount
-        let placeholder = list.isEmpty
+        let placeholder = isFull ? text("Lista cheia", "The list is full") : list.isEmpty
             ? text("Escreva a primeira palavra", "Type the first word")
             : text("Outra palavra", "Another word")
         var lines: [SettingsLine] = [
@@ -648,32 +655,26 @@ extension WindowsSettings {
             .row("", text("Nomes que o Versailles costuma ouvir errado, como GitHub ou um sobrenome. Valem na voz deste computador e na pela internet.",
                       "Names Versailles tends to mishear, like GitHub or a surname. Used by voice on this computer and over the internet.")),
         ]
+        lines += [.row("", on: .joined),
+                  .text("words", value: isFull ? "" : hearing.words.draft, width: 200, hint: placeholder, enabled: !isFull),
+                  .adder("words.add", text("Adicionar", "Add"))]
         if isFull {
-            lines.append(.status(.plain, text("Lista cheia", "The list is full")))
-        } else {
-            lines.append(.text("words", value: hearing.words.draft, width: 200, hint: placeholder))
-            lines.append(.button("words.add", text("Adicionar", "Add")))
-        }
-        if isFull {
-            lines += [.row(""), .status(.plain, personalWordsFullMessage(refused: hearing.words.refusal?.count ?? 0))]
+            lines += [.row("", on: .joined), .status(.plain, personalWordsFullMessage(refused: hearing.words.refusal?.count ?? 0))]
         } else if let refusal = hearing.words.refusal {
-            lines += [.row(""), .status(.bad, personalWordsRefusalMessage(refusal))]
+            lines += [.row("", on: .joined), .status(.bad, personalWordsRefusalMessage(refusal))]
         }
         if !hearing.words.repeated.isEmpty {
-            lines += [.row(""), .status(.plain, personalWordsRepeatedMessage(hearing.words.repeated))]
+            lines += [.row("", on: .joined), .status(.plain, personalWordsRepeatedMessage(hearing.words.repeated))]
         }
-        for word in hearing.words.shown(in: list) {
-            let detail = hearing.words.repeated.contains(word) ? text("Já está na lista.", "Already on the list.") : ""
-            lines += [
-                .row(word, detail),
-                .icon("words.remove:\(word)", text("Remover “\(word)”", "Remove “\(word)”"), .remove),
-            ]
+        if !list.isEmpty { lines.append(.row("", on: .joined)) }
+        lines += hearing.words.shown(in: list).map { word in
+            .chip("words.remove:\(word)", word: word, name: text("Remover “\(word)”", "Remove “\(word)”"), lit: hearing.words.repeated.contains(word))
         }
         if list.words.count > WindowsPersonalWordsEditor.shownAtFirst {
             let title = hearing.words.showsAll
                 ? text("Mostrar menos", "Show Fewer")
                 : text("Mostrar todas as \(list.words.count)", "Show All \(list.words.count)")
-            lines += [.row(""), .button("words.more", title)]
+            lines += [.row("", on: .joined), .button("words.more", title)]
         }
         return lines
     }
@@ -713,14 +714,6 @@ extension WindowsSettings {
             return text("\(word) já está na lista.", "\(word) is already in the list.")
         }
         return text("\(repeated.count) já estavam na lista.", "\(repeated.count) were already in the list.")
-    }
-
-    private func time(_ seconds: Int) -> String {
-        switch seconds {
-        case 60: text("1 minuto", "1 minute")
-        case let seconds where seconds.isMultiple(of: 60): text("\(seconds / 60) minutos", "\(seconds / 60) minutes")
-        default: text("\(seconds) segundos", "\(seconds) seconds")
-        }
     }
 
     static let voiceLicense = URL(string: "https://creativecommons.org/licenses/by/4.0/")!
@@ -816,20 +809,21 @@ extension WindowsSettings {
     private func wakePhraseLines(_ editor: WindowsWakePhrasesEditor) -> [SettingsLine] {
         var lines: [SettingsLine] = [
             .row(WakeSettingsText.phrasesTitle(preferredLanguages: languages),
-                 WakeSettingsText.phrasesHint(preferredLanguages: languages)),
-            .button("wake.phrase.add", WakeSettingsText.addPhrase(preferredLanguages: languages),
+                 WakeSettingsText.phrasesHint(preferredLanguages: languages), on: .parted),
+            .button("wake.phrase.add", WakeSettingsText.addPhrase(preferredLanguages: languages), .add,
                     enabled: editor.rows.count < WakeSettings.maximumPhrases),
             .button("wake.phrase.restore", WakeSettingsText.restoreSuggested(preferredLanguages: languages)),
         ]
         for (index, row) in editor.rows.enumerated() {
-            let number = index + 1
+            let number = index + 1, which = row.text.isEmpty ? "\(number)" : row.text
             lines += [
-                .row(text("Frase \(number)", "Phrase \(number)")),
-                .text("wake.phrase:\(row.id)", value: row.text, width: 260, hint: text("Ex.: Versailles", "e.g., Versailles")),
-                .icon("wake.phrase.remove:\(row.id)", text("Remover frase \(number)", "Remove phrase \(number)"), .remove),
+                .row("", on: .joined),
+                .text("wake.phrase:\(row.id)", value: row.text, width: 260, hint: text("Ex.: Versailles", "e.g., Versailles"),
+                      name: text("Frase \(number)", "Phrase \(number)")),
+                .icon("wake.phrase.remove:\(row.id)", text("Remover a frase \(which)", "Remove the phrase \(which)"), .minus),
             ]
             if let problem = editor.problem(for: row.id) {
-                lines += [.row(""), .status(.bad, WakeSettingsText.problem(problem, preferredLanguages: languages))]
+                lines += [.row("", on: .joined), .status(.bad, WakeSettingsText.problem(problem, preferredLanguages: languages))]
             }
         }
         return lines
@@ -839,14 +833,14 @@ extension WindowsSettings {
     private var wakeTroubleLines: [SettingsLine] {
         let wake = hearing.wakeTest
         if let progress = wake.downloadProgress {
-            return [.row(WakeSettingsText.downloading(progress, preferredLanguages: languages, on: .current)), .progress(Int(progress * 100))]
+            return [.row(WakeSettingsText.downloading(progress, preferredLanguages: languages, on: .current), on: .joined), .progress(Int(progress * 100))]
         }
         if let problem = wake.downloadProblem {
-            return [.row(""), .status(.bad, WakeSettingsText.downloadProblem(problem, preferredLanguages: languages, on: .current)),
+            return [.row("", on: .joined), .status(.bad, WakeSettingsText.downloadProblem(problem, preferredLanguages: languages, on: .current)),
                     .button("wake.retry", WakeSettingsText.tryAgain(preferredLanguages: languages))]
         }
         guard let reason = wake.unavailability else { return [] }
-        return [.row(""), .status(.bad, WakeSettingsText.unavailable(reason, preferredLanguages: languages, on: .current))]
+        return [.row("", on: .joined), .status(.bad, WakeSettingsText.unavailable(reason, preferredLanguages: languages, on: .current))]
     }
 
     var voiceMemoryNote: String {
@@ -862,30 +856,30 @@ extension WindowsSettings {
             ? WakeSettingsText.testHint(isTesting: snapshot.isTesting, name: name, preferredLanguages: languages)
             : text("Para testar, ligue “\(toggle)”.", "To test it, turn on “\(toggle)”.")
         var lines: [SettingsLine] = [
-            .row(WakeSettingsText.testTitle(preferredLanguages: languages), hint),
+            .row(WakeSettingsText.testTitle(preferredLanguages: languages), hint, on: .parted),
             .button("wake.test", WakeSettingsText.testButton(isTesting: snapshot.isTesting, preferredLanguages: languages),
                     enabled: snapshot.isTesting || snapshot.canTest),
         ]
         guard snapshot.isTesting else { return lines }
         lines.append(.row(WakeSettingsText.testMicrophone(preferredLanguages: languages),
-                          WakeSettingsText.testMicrophoneState(isHeard: test.isHeard, preferredLanguages: languages)))
+                          WakeSettingsText.testMicrophoneState(isHeard: test.isHeard, preferredLanguages: languages), on: .joined))
         lines.append(.level)
         if test.isTooLow {
-            lines.append(.row(""))
+            lines.append(.row("", on: .joined))
             lines.append(.status(.bad, WakeSettingsText.voiceTooLow(preferredLanguages: languages, on: .current)))
             lines.append(.button("wake.test.sound", WakeSettingsText.openSound(preferredLanguages: languages), .link))
         } else if test.isStillWaiting {
-            lines.append(.note(WakeSettingsText.noVoiceYet(preferredLanguages: languages)))
+            lines.append(.row("", WakeSettingsText.noVoiceYet(preferredLanguages: languages), on: .joined))
         }
         lines.append(.row(WakeSettingsText.testWords(preferredLanguages: languages),
-                          test.words.isEmpty ? WakeSettingsText.testNoWords(preferredLanguages: languages) : test.words))
+                          test.words.isEmpty ? WakeSettingsText.testNoWords(preferredLanguages: languages) : test.words, on: .joined))
         lines.append(.row(WakeSettingsText.testName(preferredLanguages: languages),
-                          WakeSettingsText.testNameState(test.name, preferredLanguages: languages)))
+                          WakeSettingsText.testNameState(test.name, preferredLanguages: languages), on: .joined))
         if let form = test.formToAccept {
             lines.append(.button("wake.test.accept:\(form)", WakeSettingsText.countAs(name, preferredLanguages: languages)))
         }
         if test.saysNoShortcut {
-            lines.append(.note(WakeSettingsText.noShortcutInTheTest(preferredLanguages: languages)))
+            lines.append(.row("", WakeSettingsText.noShortcutInTheTest(preferredLanguages: languages), on: .joined))
         }
         return lines
     }

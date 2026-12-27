@@ -87,9 +87,21 @@ private extension HiddenSettings {
         (.handle("provider.move:jev", up: "Mover para cima", down: "Mover para baixo"), "handle\tprovider.move:jev\tMover para cima\tMover para baixo"),
         (.toggle("a", true, side: .left), "switch\ta\t1\t\t\tleft"),
         (.option("v", value: "x", on: true, title: "T", detail: "D"), "option\tv\tx\t1\tT\tD\t\t\t"),
-        (.status(.accent, "recomendado"), "status\taccent\trecomendado"),
+        (.status(.accent, "recomendado"), "status\taccent\trecomendado"), (.status(.small, "ou fale"), "status\tsmall\tou fale"),
         (.recorder("r", "Clique", recording: "Pressione"), "recorder\tr\tClique\tPressione"),
         (.recorder("r", "Clique", recording: "Pressione", wide: true, hint: "A mudança é imediata."), "recorder\tr\tClique\tPressione\twide\tA mudança é imediata."),
+        (.row("Frases", "Dica", on: .parted), "row\tFrases\tDica\t\tparted"),
+        (.row("", on: .joined), "row\t\t\t\tjoined"),
+        (.button("add", "Adicionar", .add), "button\tadd\tAdicionar\tadd\t"),
+        (.adder("add", "Adicionar"), "button\tadd\tAdicionar\tplain\ttyped"),
+        (.chip("less", word: "Uma", name: "Remover Uma"), "button\tless\tRemover Uma\tchip\t\tUma\t"),
+        (.chip("less", word: "Uma", name: "Remover Uma", lit: true), "button\tless\tRemover Uma\tchip\t\tUma\t1"),
+        (.text("id", value: "v", width: 9, enabled: false), "text\tid\tv\t9\t\t\toff"),
+        (.note("Explica.", explains: true), "note\tExplica.\tswitch"),
+        (.row("Tempo", "10–300", on: .inline), "row\tTempo\t10–300\t\tinline"),
+        (.icon("a", "Remover a frase", .minus), "button\ta\tRemover a frase\ticon\t\t\u{E738}"),
+        (.text("t", value: "v", width: 260), "text\tt\tv\t260\t"),
+        (.text("t", value: "v", width: 260, hint: "h", name: "Frase 1"), "text\tt\tv\t260\th\tFrase 1"),
         (.column(.left), "column\tleft"),
         (.ring(1, of: 2, label: "1 de 2 permissões"), "ring\t1\t2\t1 de 2 permissões"),
     ])
@@ -334,6 +346,15 @@ extension WindowsPillTests {
         #expect(settings.heard() == ["move:a=1"])
     }
 
+    /// The words may be outside the row of the switch: what is agreed to is still said with it.
+    @Test func whatExplainsASwitchIsReadWithIt() async throws {
+        let settings = HiddenSettings([.page(.privacy, title: "Primeira"), .row("Guardar"), .toggle("keep", false, side: .left), .button("erase", "Apagar"),
+                                       .note("Desligar apaga tudo.", explains: true), .row("Outra"), .toggle("other", true), .note("De nenhuma.")])
+        defer { settings.host.stop() }
+        let read = try settings.read()
+        #expect(read.contains("CheckBox | Guardar | Desligar apaga tudo. | off") && read.contains("CheckBox | Outra | on"), "\(read)")
+    }
+
     @Test func theKeyboardGoesOverTabsAndMovesRows() throws {
         let settings = HiddenSettings(ordered())
         defer { settings.host.stop() }
@@ -354,31 +375,109 @@ extension WindowsPillTests {
         #expect(settings.heard() == ["move:a=-1"])
     }
 
-    @Test func aRowIsDraggedToItsPlaceAndEscGivesUp() throws {
+    /// Takes the row at `index` by its handle and moves it by `rows` places, without letting it go.
+    private func lift(_ index: Int, by rows: Int, in settings: HiddenSettings) -> HWND {
+        let grips = settings.grips, grip = grips[index], start = settings.place(of: grip).top
+        let high = settings.place(of: grips[1]).top - settings.place(of: grips[0]).top
+        SendMessageW(grip, UINT(WM_LBUTTONDOWN), 0, LPARAM(8 << 16 | 8))
+        for part in 1...4 {
+            // The place is told from where the handle is, which is out of sight while its row is in the hand.
+            let by = Int(high) * rows * part / 4 + 8 + Int(start - settings.place(of: grip).top)
+            SendMessageW(grip, UINT(WM_MOUSEMOVE), WPARAM(MK_LBUTTON), LPARAM(Int(UInt32(bitPattern: Int32(by) << 16 | 8))))
+        }
+        return grip
+    }
+
+    /// The steps of the way to a place, without the clock.
+    private func settleRows(_ settings: HiddenSettings) {
+        guard let page = settings.grips.first.flatMap({ GetParent($0) }) else { return }
+        for _ in 0..<60 { SendMessageW(page, UINT(WM_TIMER), 1, 0) }
+        settings.settle()
+    }
+
+    private func areBack(_ settings: HiddenSettings) -> Bool { settings.grips.allSatisfy { settings.place(of: $0).left > 0 } && settings.misplaced(scale: 96) == [] }
+
+    /// The row in the middle can go both ways, so one that stays was held back.
+    @Test(arguments: [-1, 1]) func aRowIsDraggedToItsPlaceAndTheOrderIsToldAtOnce(_ way: Int) throws {
         let settings = HiddenSettings(ordered())
         defer { settings.host.stop() }
-        let grip = settings.grips[0], page = try #require(GetParent(grip)), high = settings.place(of: settings.grips[1]).top - settings.place(of: grip).top
-        /// The steps of the way back to a place, without the clock.
-        func settleRows() { for _ in 0..<60 { SendMessageW(page, UINT(WM_TIMER), 1, 0) } }
-        func drag(by rows: Int, _ end: () -> Void) {
-            let start = settings.place(of: grip).top
-            SendMessageW(grip, UINT(WM_LBUTTONDOWN), 0, LPARAM(8 << 16 | 8))
-            for part in 1...4 {
-                // The place is told from where the handle is, which is out of sight while its row is in the hand.
-                let by = Int(high) * rows * part / 4 + 8 + Int(start - settings.place(of: grip).top)
-                SendMessageW(grip, UINT(WM_MOUSEMOVE), WPARAM(MK_LBUTTON), LPARAM(Int(UInt32(bitPattern: Int32(by) << 16 | 8))))
-            }
-            end()
-            settleRows()
+        let grip = lift(1, by: way, in: settings)
+        #expect(settings.heard().isEmpty && settings.place(of: grip).left < 0, "in the hand")
+        SendMessageW(grip, UINT(WM_LBUTTONUP), 0, 0)
+        #expect(settings.heard() == ["move:b=\(way)"], "before the row gets to its place")
+        settings.update(ordered(way > 0 ? ["a", "c", "b"] : ["b", "a", "c"]))
+        #expect(settings.place(of: grip).left < 0, "the row goes on to its place")
+        settleRows(settings)
+        #expect(areBack(settings) && settings.heard().isEmpty)
+        #expect(settings.focused == settings.grips[1 + way], "the keyboard went with the row")
+    }
+
+    @Test(arguments: ["Esc", "mouse"]) func aRowGoesBackWhenItIsGivenUpOrTheMouseIsLost(_ how: String) throws {
+        let settings = HiddenSettings(ordered())
+        defer { settings.host.stop() }
+        for way in [-1, 1] {
+            let grip = lift(1, by: way, in: settings)
+            if how == "Esc" { settings.press(VK_ESCAPE) } else { SendMessageW(grip, UINT(WM_CAPTURECHANGED), 0, 0) }
+            SendMessageW(grip, UINT(WM_LBUTTONUP), 0, 0) // it still comes, after the key
+            settleRows(settings)
+            #expect(settings.heard().isEmpty && settings.window != nil, "\(way)")
+            #expect(settings.grips[1] == grip && areBack(settings))
         }
-        drag(by: 2) { SendMessageW(grip, UINT(WM_LBUTTONUP), 0, 0) }
-        #expect(settings.heard() == ["move:a=2"])
-        settings.update(ordered(["b", "c", "a"]))
-        #expect(settings.place(of: settings.grips[2]).left > 0, "the controls came back")
-        drag(by: -1) { settings.press(VK_ESCAPE) }
-        #expect(settings.heard().isEmpty && settings.window != nil, "the row went back, and the window stays")
-        #expect(settings.place(of: settings.grips[2]).left > 0)
-        #expect(settings.misplaced(scale: 96) == [])
+    }
+
+    @Test func closingTheWindowKeepsTheOrderOfARowThatWasLetGoAndOnlyOfThat() throws {
+        for isLetGo in [true, false] {
+            let settings = HiddenSettings(ordered())
+            defer { settings.host.stop() }
+            let grip = lift(1, by: 1, in: settings)
+            if isLetGo { SendMessageW(grip, UINT(WM_LBUTTONUP), 0, 0) }
+            SendMessageW(settings.window, UINT(WM_CLOSE), 0, 0)
+            #expect(settings.heard() == (isLetGo ? ["move:b=1", "window.closed="] : ["window.closed="]) && settings.window == nil)
+        }
+    }
+
+    @Test func anotherPageWhileARowGoesToItsPlaceLosesNothing() throws {
+        let settings = HiddenSettings(ordered())
+        defer { settings.host.stop() }
+        SendMessageW(lift(1, by: -1, in: settings), UINT(WM_LBUTTONUP), 0, 0)
+        settings.update(ordered(["b", "a", "c"]))
+        SendMessageW(settings.tabs[1], UINT(BM_CLICK), 0, 0)
+        settings.settle()
+        #expect(settings.heard() == ["move:b=-1"] && settings.grips.isEmpty, "the page of the voice has no rows")
+        SendMessageW(settings.tabs[0], UINT(BM_CLICK), 0, 0)
+        settings.settle()
+        #expect(try settings.read().first { $0.hasPrefix("Button | Subir") } == "Button | Subir | Linha B", "what had come meanwhile")
+        #expect(areBack(settings))
+    }
+
+    @Test func otherRowsWhileOneIsInTheHandWaitForIt() throws {
+        let settings = HiddenSettings(ordered())
+        defer { settings.host.stop() }
+        let grip = lift(1, by: -1, in: settings)
+        settings.update(ordered(["b", "c"]))
+        #expect(settings.grips.count == 3 && settings.place(of: grip).left < 0, "the row stays in the hand")
+        SendMessageW(grip, UINT(WM_LBUTTONUP), 0, 0)
+        #expect(settings.heard() == ["move:b=-1"])
+        settleRows(settings)
+        #expect(settings.grips.count == 2 && areBack(settings))
+    }
+
+    /// The guide has its words at the left of the rows, at the same height.
+    @Test func inTheGuideOnlyTheRowsAreLifted() throws {
+        let words = ["Escolha quem decide", "O texto da esquerda.", "A nota da esquerda."]
+        let setup: [SettingsLine] = [.setup(step: 4, of: 7, label: "Passo 4 de 7", storyWidth: 254, title: words[0], body: words[1], detail: words[2])]
+            + ordered().dropFirst().prefix { if case .page = $0 { false } else { true } }
+        let settings = HiddenSettings(setup)
+        defer { settings.host.stop() }
+        func story() throws -> [RECT] { try words.map { word in settings.place(of: try #require(settings.controls("STATIC").first { settings.text($0) == word })) } }
+        let before = try story(), rows = settings.grips.map { settings.place(of: $0) }
+        #expect(before.contains { $0.top < rows[2].bottom && $0.bottom > rows[0].top }, "side by side")
+        let grip = lift(1, by: 1, in: settings), during = try story()
+        #expect(during.map(\.left) == before.map(\.left) && settings.grips.allSatisfy { settings.place(of: $0).left < 0 })
+        SendMessageW(grip, UINT(WM_LBUTTONUP), 0, 0)
+        #expect(settings.heard() == ["move:b=1"])
+        settleRows(settings)
+        #expect(settings.grips.map { settings.place(of: $0).left } == rows.map(\.left))
     }
 
     @Test(arguments: [96, 120, 144, 192, 240]) func whatTheMacPagesHaveFits(_ scale: Int) throws {
@@ -386,6 +485,195 @@ extension WindowsPillTests {
         defer { settings.host.stop() }
         settings.size(760, 520, scale: scale)
         #expect(settings.misplaced(scale: scale) == [])
+    }
+
+    // A card of many rows.
+
+    private func card(_ phrases: [String] = ["Um nome", "Outro nome"]) -> [SettingsLine] {
+        [.page(.voice, title: "Primeira"),
+         .row("Ouvir", String(repeating: "Explica o que isto faz. ", count: 12)), .toggle("on", false, side: .left),
+         .row("Frases", "Uma dica curta.", on: .parted), .button("add", "Adicionar", .add), .button("back", "Voltar")]
+            + phrases.enumerated().flatMap { number, phrase -> [SettingsLine] in
+                [.row("", on: .joined), .text("phrase:\(number)", value: phrase, width: 200, name: "Frase \(number + 1)"),
+                 .icon("remove:\(number)", "Remover a frase \(phrase)", .minus)]
+            }
+            + [.row("Tolerância", on: .joined), .tabs("much", value: "a", [.init(value: "a", title: "Exata"), .init(value: "b", title: "Normal")]),
+               .row("Testar", "Veja se chega bem.", on: .parted), .button("test", "Testar"),
+               .row("Fora do cartão"), .toggle("other", true)]
+    }
+
+    @Test(arguments: [96, 144, 240]) func aFieldIsAsWideAsItsCardAndTheWordsOfASwitchGoUnderIt(_ scale: Int) throws {
+        let settings = HiddenSettings(card())
+        defer { settings.host.stop() }
+        let px = { $0 * scale / 96 }
+        for (width, height) in [(864, 554), (760, 520)] {
+            settings.size(width, height, scale: scale)
+            #expect(settings.misplaced(scale: scale) == [])
+            func place(_ name: String) throws -> RECT { settings.place(of: try settings.button(name)) }
+            let field = settings.place(of: settings.fields[0]), minus = try place("Remover a frase Um nome"), ring = Int32(px(4))
+            #expect(Int(field.right - field.left) > px(width - 150))
+            #expect(minus.left >= field.right && minus.top < field.bottom && minus.bottom > field.top)
+            let toggle = settings.place(of: try #require(settings.controls("BUTTON").first { settings.text($0) == "Ouvir" }))
+            let words = settings.place(of: try #require(settings.controls("STATIC").first { settings.text($0).hasPrefix("Explica") }))
+            #expect(words.top >= toggle.bottom - ring && abs(words.left - toggle.left - ring) <= 1, "under the switch, from its left")
+            #expect(Int(words.right - words.left) > px(width - 80), "as wide as the card")
+            #expect(try place("Adicionar").right <= place("Voltar").left)
+        }
+    }
+
+    @Test func aScreenReaderKnowsWhichPhraseItIs() throws {
+        let settings = HiddenSettings(card())
+        defer { settings.host.stop() }
+        var read = try settings.read()
+        for line in ["Edit | Frase 1 | Um nome", "Edit | Frase 2 | Outro nome", "Button | Remover a frase Um nome", "Button | Remover a frase Outro nome",
+                     "Button | Adicionar | Frases"] {
+            #expect(read.contains(line), "\(line) in \(read)")
+        }
+        #expect(read.contains { $0.hasPrefix("CheckBox | Ouvir | Explica") }, "\(read)")
+        settings.update(card(["Um nome", "Mais um"]))
+        read = try settings.read()
+        #expect(read.contains("Button | Remover a frase Mais um") && read.contains("Edit | Frase 2 | Mais um"), "\(read)")
+        SendMessageW(try settings.button("Remover a frase Mais um"), UINT(BM_CLICK), 0, 0)
+        #expect(settings.heard() == ["remove:1="])
+    }
+
+    // The words of a list, the field that adds one, and a number among words.
+
+    private func words(_ words: [String], field: String = "", number: String = "60", on: Bool = true) -> [SettingsLine] {
+        [.page(.voice, title: "Primeira"),
+         .row("", "Explica as palavras."), .row("", on: .joined), .text("new", value: field, width: 200, hint: "Outra"), .adder("new.add", "Adicionar")]
+            + (words.isEmpty ? [] : [.row("", on: .joined)])
+            + words.map { .chip("less:\($0)", word: $0, name: "Remover \($0)") }
+            + [.row("Continuar", "Explica o que isto faz."), .toggle("on", on, side: .left),
+               .row("Tempo (segundos)", "10–300", on: .inline), .text("time", value: number, width: 66, enabled: on)]
+    }
+
+    @Test(arguments: [96, 144, 240]) func theWordsOfAListGoSideBySideAndTheNumberIsUnderItsWords(_ scale: Int) throws {
+        let long = String(repeating: "comprida", count: 20)
+        let all = (1...20).map { "Palavra \($0)" } + [long, "Fim"], settings = HiddenSettings(words(all))
+        defer { settings.host.stop() }
+        settings.size(760, 640, scale: scale)
+        #expect(settings.misplaced(scale: scale) == [])
+        let places = try all.map { settings.place(of: try settings.button("Remover \($0)")) }, px = { Int32($0 * scale / 96) }
+        #expect(places[0].top == places[1].top && places[1].left - places[0].right == px(6), "one beside the other")
+        let lines = Set(places.map(\.top)).sorted()
+        #expect(lines.count == 6 && lines[1] - lines[0] == px(28) + px(6), "\(lines)")
+        #expect(places[20].left == places[0].left && places[21].top > places[20].top, "the long one has a line of its own")
+        let number = settings.place(of: settings.fields[1]), toggle = settings.place(of: try settings.button("Continuar"))
+        #expect(number.top > toggle.bottom && number.right - number.left < px(66))
+    }
+
+    @Test func theButtonThatAddsIsOnOnlyWhileThereIsSomethingToAdd() throws {
+        let settings = HiddenSettings(words([]))
+        defer { settings.host.stop() }
+        let field = settings.fields[0], add = try settings.button("Adicionar")
+        #expect(!IsWindowEnabled(add))
+        settings.enter(field)
+        settings.type("  ", in: field)
+        #expect(!IsWindowEnabled(add), "spaces are nothing")
+        settings.type("uma", in: field)
+        #expect(IsWindowEnabled(add))
+        settings.update(words([], number: "90"))
+        #expect(IsWindowEnabled(add) && settings.text(field) == "uma", "what is being typed stays")
+        SendMessageW(add, UINT(BM_CLICK), 0, 0)
+        #expect(settings.heard() == ["new=uma", "new.add="] && settings.focused == field, "ready for the next one")
+        settings.update(words(["uma"]))
+        #expect(settings.text(settings.fields[0]).isEmpty && settings.focused == settings.fields[0])
+        #expect(try !IsWindowEnabled(settings.button("Adicionar")))
+        // Tab takes what was typed too, and goes on: the button it was at is off by then.
+        settings.type("outra", in: settings.fields[0])
+        settings.press(VK_TAB)
+        #expect(settings.heard() == ["new=outra"])
+        settings.update(words(["outra", "uma"]))
+        #expect(try settings.focused == settings.button("Remover outra"))
+    }
+
+    @Test func aCommaEndsTheWordAndTheNextOneMayAlreadyBeOnItsWay() throws {
+        let settings = HiddenSettings(words(["um"]))
+        defer { settings.host.stop() }
+        let field = settings.fields[0]
+        settings.enter(field)
+        settings.type("dois,", in: field)
+        #expect(settings.heard() == ["new=dois,"] && settings.text(field).isEmpty)
+        settings.type("tr", in: field)
+        settings.update(words(["dois", "um"]))
+        #expect(settings.text(settings.fields[0]) == "tr" && settings.focused == settings.fields[0] && settings.heard().isEmpty)
+        // A number is not a list.
+        settings.type("1,5", in: settings.fields[1])
+        #expect(settings.text(settings.fields[1]) == "1,5" && settings.heard().isEmpty)
+    }
+
+    @Test func onlyANewPressOfBackspaceInTheEmptyFieldAsksForTheNewestWord() throws {
+        let settings = HiddenSettings(words(["dois", "um"]))
+        defer { settings.host.stop() }
+        let field = settings.fields[0]
+        settings.enter(field)
+        settings.type("a", in: field)
+        SendMessageW(field, UINT(WM_KEYDOWN), WPARAM(VK_BACK), 1)
+        #expect(settings.heard().isEmpty, "it erases what is typed")
+        settings.type("", in: field)
+        SendMessageW(field, UINT(WM_KEYDOWN), WPARAM(VK_BACK), 1 | 1 << 30)
+        #expect(settings.heard().isEmpty, "still held")
+        SendMessageW(field, UINT(WM_KEYDOWN), WPARAM(VK_BACK), 1)
+        #expect(settings.heard() == ["new.add=newest"] && settings.focused == field)
+        SendMessageW(settings.fields[1], UINT(WM_KEYDOWN), WPARAM(VK_BACK), 1)
+        #expect(settings.heard().isEmpty)
+    }
+
+    @Test func theWordsOfAListAreOneStopForTabAndTheKeysThatEraseTakeThemAway() throws {
+        let settings = HiddenSettings(words(["um", "dois", "três"]))
+        defer { settings.host.stop() }
+        settings.enter(settings.fields[0])
+        settings.press(VK_TAB)
+        #expect(try settings.focused == settings.button("Remover um"))
+        settings.press(VK_RIGHT)
+        #expect(try settings.focused == settings.button("Remover dois"))
+        #expect(settings.heard().isEmpty, "going there takes nothing away")
+        settings.press(VK_DELETE)
+        #expect(settings.heard() == ["less:dois="])
+        settings.update(words(["um", "três"]))
+        #expect(try settings.focused == settings.button("Remover três"), "the next one takes its place")
+        settings.press(VK_TAB)
+        #expect(try settings.focused == settings.button("Continuar"))
+        settings.enter(settings.fields[0])
+        settings.press(VK_TAB)
+        #expect(try settings.focused == settings.button("Remover três"), "where the keyboard was the last time")
+        settings.press(VK_BACK)
+        #expect(settings.heard() == ["less:três="])
+        settings.update(words(["um"]))
+        #expect(try settings.focused == settings.button("Remover um"))
+        settings.press(VK_BACK)
+        settings.update(words([]))
+        #expect(settings.focused == settings.fields[0])
+    }
+
+    @Test func aClickOnAWordOnlyChoosesItAndOneOnTheCrossTakesItAway() throws {
+        let settings = HiddenSettings(words(["um", "dois"]))
+        defer { settings.host.stop() }
+        let word = try settings.button("Remover dois"), place = settings.place(of: word)
+        func click(at x: Int32) {
+            let point = LPARAM(x | (place.bottom - place.top) / 2 << 16)
+            for message in [WM_LBUTTONDOWN, WM_LBUTTONUP] { SendMessageW(word, UINT(message), 0, point) }
+        }
+        click(at: 10)
+        #expect(settings.focused == word && settings.heard().isEmpty)
+        click(at: place.right - place.left - 10)
+        #expect(settings.heard() == ["less:dois="])
+        SendMessageW(word, UINT(BM_CLICK), 0, 0)
+        #expect(settings.heard() == ["less:dois="], "a screen reader has no mouse")
+    }
+
+    @Test func aNumberIsReadWithItsWordsAndIsOffWithItsSwitch() throws {
+        let settings = HiddenSettings(words([]))
+        defer { settings.host.stop() }
+        #expect(try settings.read().contains("Edit | Tempo (segundos) | 10–300 | 60"))
+        let field = settings.fields[1]
+        settings.enter(field)
+        settings.type("999", in: field)
+        settings.press(VK_RETURN)
+        #expect(settings.heard() == ["time=999"])
+        settings.update(words([], number: "300", on: false))
+        #expect(settings.text(field) == "300" && !IsWindowEnabled(field))
     }
 
     /// For the eye, as in `pictures`.

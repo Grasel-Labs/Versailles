@@ -94,7 +94,7 @@ import VersaillesRuntime
         let circumstances = lidClosed
         let controller = InvocationPanelController(
             model: model, voice: NeverStartingVoice(), coordinator: CauseCoordinatorFake(),
-            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: .seconds(30),
+            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: UnexercisedClocks.failureHold,
             watchdogSleep: UnexercisedClocks.watchdogSleep, present: {}, dismiss: {}, announce: { _ in },
             microphoneCircumstances: { reads.increment(); return circumstances })
         controller.open(hold: true)
@@ -110,7 +110,7 @@ import VersaillesRuntime
         let model = InvocationPanelModel()
         let controller = InvocationPanelController(
             model: model, voice: NeverStartingVoice(), coordinator: CauseCoordinatorFake(),
-            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: .seconds(30),
+            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: UnexercisedClocks.failureHold,
             watchdogSleep: UnexercisedClocks.watchdogSleep, present: {}, dismiss: {}, announce: { _ in },
             microphoneCircumstances: { MicrophoneCircumstances(lidClosed: true, defaultInputIsBuiltIn: false) })
         controller.open(hold: true)
@@ -144,7 +144,7 @@ import VersaillesRuntime
         // before the tap, and the idle timer could close the typing field before the last checks.
         let controller = InvocationPanelController(
             model: model, voice: voice, coordinator: CauseCoordinatorFake(),
-            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: .seconds(30),
+            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: UnexercisedClocks.failureHold,
             watchdogSleep: UnexercisedClocks.watchdogSleep, present: {}, dismiss: {}, announce: { _ in },
             microphoneCircumstances: { reads.increment(); return circumstances })
         controller.open(hold: true)

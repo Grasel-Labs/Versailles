@@ -24,7 +24,7 @@ struct MicrophoneNoticeTests {
         let model = InvocationPanelModel(), voice = OpeningMicrophone(hanging: hanging), limits = Limits()
         let controller = InvocationPanelController(
             model: model, voice: voice, coordinator: IdleCoordinator(),
-            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: .seconds(30),
+            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: UnexercisedClocks.failureHold,
             watchdogSleep: { _ in await limits.wait() },
             present: {}, dismiss: {}, announce: { _ in })
         return Fixture(controller: controller, model: model, voice: voice, limits: limits)

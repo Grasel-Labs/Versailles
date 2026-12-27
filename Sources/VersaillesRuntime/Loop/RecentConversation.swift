@@ -161,6 +161,8 @@ public final class RecentConversation: Sendable {
         var forgotten = 0
         /// How many of those ended the conversation.
         var ended = 0
+        /// How many times the person left the computer.
+        var left = 0
         /// How many times only the exchanges up to then were (`forgetExchanges`).
         var cleared = 0
         /// What was changed in a text, oldest first, and whether something else was done since.
@@ -282,6 +284,15 @@ public final class RecentConversation: Sendable {
     /// exchange any newer.
     func noteNotForIt() { box.with { $0.notForIt += 1 } }
 
+    /// The person is no longer at the computer: the conversation is over, and so is a question of the assistant's own that
+    /// waits for its answer.
+    public func personLeft() {
+        box.with { $0.left += 1 }
+        forget()
+    }
+
+    var timesLeft: Int { box.with { $0.left } }
+
     /// The conversation is over, as when the screen is locked: a question that waits for its answer (`RecentRequest`) goes too.
     public func forget() {
         box.with { kept in
@@ -297,6 +308,10 @@ public final class RecentConversation: Sendable {
             kept.drop()
             kept.forgotten += 1
         }
+    }
+    /// It was taken back: nothing goes on from it.
+    func forgetLast(said: String) {
+        box.with { if $0.exchanges.last?.said == said { $0.exchanges.removeLast() } }
     }
     /// Only what was said up to now: a request that still runs is kept when it ends.
     func forgetExchanges() {

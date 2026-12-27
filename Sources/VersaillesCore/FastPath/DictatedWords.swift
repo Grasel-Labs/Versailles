@@ -12,8 +12,9 @@ enum DictatedWords: Equatable {
     case told
 
     /// `text`: all that came after the verb. `isWriting`: the verb may ask for something to be written ("escreve"), and not only for the very
-    /// words ("digita"). `isPlace`: whether a name is of an application or of a site.
-    static func read(_ text: String, isWriting: Bool, isPlace: (String) -> Bool = { _ in false }) -> DictatedWords {
+    /// words ("digita"). `isPlace`: whether a name is of an application or of a site. `isApplication`: whether it is of an application.
+    static func read(_ text: String, isWriting: Bool, isPlace: (String) -> Bool = { _ in false },
+                     isApplication: (String) -> Bool = { _ in false }) -> DictatedWords {
         var said = LiveSpeechTokens(text)
         switch notToSend(said) {
         case let .from(start)?:
@@ -21,12 +22,27 @@ enum DictatedWords: Equatable {
         case .perhaps?: return .told
         case nil: break
         }
+        if closesWithAnApplication(said, isApplication: isApplication) { return .told }
         guard closingQuote(of: said.text) == nil else { return .words(said.text, at: nil) }
         if let colon = colon(in: said), let found = place(before: colon.word, in: said, isPlace: isPlace) {
             guard case let .inTheField(place) = found else { return .told }
             return .words(String(said.text[colon.after...]).trimmingCharacters(in: .whitespaces), at: place)
         }
         return opensWithAPlace(said) || closesWithWhereOrHow(said) || sends(said) || tells(said, isWriting: isWriting) || points(said) ? .told : .words(said.text, at: nil)
+    }
+
+    /// "Bom dia no Notas": an application said last is where the text goes, and is never typed with it. Between quotes it is the text.
+    private static func closesWithAnApplication(_ said: LiveSpeechTokens, isApplication: (String) -> Bool) -> Bool {
+        var end = said.words.count
+        while end > 0, ["por", "favor", "please", "pra", "para", "mim", "for", "me", "agora", "now"].contains(said.words[end - 1]) { end -= 1 }
+        let closing = closingQuote(of: said.text)
+        // With something to write before it.
+        return said.words[..<end].indices.dropFirst().contains { at in
+            guard ["no", "na", "in", "into", "on"].contains(said.words[at]), closing.map({ said.tokens[at].range.lowerBound > $0 }) != false else { return false }
+            var name = said.words[(at + 1)..<end].drop { ["o", "a", "the", "meu", "minha", "my", "app", "aplicativo", "programa"].contains($0) }
+            if name.last == "app" { name = name.dropLast() }
+            return !name.isEmpty && isApplication(name.joined(separator: " "))
+        }
     }
 
     /// Where the quote that opens `text` ends; nil when none does.

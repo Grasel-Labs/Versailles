@@ -50,7 +50,9 @@ struct CalculatorRequestTests {
         "calcula 90 vezes 52 na calculadora e manda para a Ana", "fecha a calculadora",
         // Something is left, or is to be told.
         "abre a calculadora e faz 12 vezes 8 e copia o resultado", "abre a calculadora e faz 12 vezes 8 e me diz quanto é e manda para a Ana",
-        "abre a calculadora e calcula 10 dividido por 3 e me diz quanto é", "abre a calculadora e faz a conta de luz", "abre a calculadora e faz 3 vezes",
+        "abre a calculadora e calcula 10 dividido por 3 e me diz quanto é", "abre a calculadora e faz a conta de luz",
+        // Asked, and the display would cut the answer.
+        "abre a calculadora e quanto é 10 dividido por 3", "abre a calculadora e faz 3 vezes",
         "abre a calculadora e faz a mesma conta", "abre as Notas e faz 12 vezes 8", "faz 12 vezes 8", "não abre a calculadora e faz 12 vezes 8",
         // The display cuts the result: nobody could tell that it is the one.
         "abre a calculadora e faz 10 dividido por 3",
@@ -79,9 +81,28 @@ struct CalculatorRequestTests {
         ("abre a Calculadora e faz 12 vezes 8 e me diz quanto é", "pt-BR", "12 × 8 = 96"),
         ("open Calculator and do 1550 times 2 and tell me the result", "en-US", "1,550 × 2 = 3,100"),
         ("abre a Calculadora e faz 12 vezes 8", "pt-BR", nil),
+        // A question is answered, with nothing said of telling.
+        ("quanto é 7 vezes 8 na calculadora?", "pt-BR", "7 × 8 = 56"), ("abre a calculadora e quanto é 100 dividido por 8", "pt-BR", "100 ÷ 8 = 12,5"),
+        ("how much is 7 times 8 in the calculator?", "en-US", "7 × 8 = 56"),
     ])
     func toldWhenAsked(_ said: String, _ locale: String, _ told: String?) {
         #expect(CalculatorRequest.read(said, locale: locale)?.told == told)
+    }
+
+    @Test("The one sum a request asks a calculator for, named or in front already", arguments: [
+        ("abre a calculadora e faz 12 vezes 8", "12*8="), ("abre o app Calculadora e faz 12 vezes 8, quanto dá?", "12*8="), ("faz 12 vezes 8", "12*8="),
+        ("quanto é 12 vezes 8", "12*8="), ("calcula 12 vezes 8 e me diz o resultado", "12*8="), ("faz 12 vezes 8 na calculadora", "12*8="),
+    ])
+    func oneSum(_ said: String, _ keys: String) {
+        #expect(CalculatorRequest.sum(of: said, locale: "pt-BR")?.keys == keys)
+    }
+
+    @Test("Not all one sum, or one the display cuts: nothing to hold the display against", arguments: [
+        "faz 12 vezes 8 e depois soma 3", "faz a conta de luz", "quanto é 15% de 80", "faz 10 dividido por 3", "abre a calculadora",
+        "abre a calculadora e faz 12 vezes 8 e copia o resultado", "manda 12 vezes 8 para a Ana", "toca a música 12",
+    ])
+    func noOneSum(_ said: String) {
+        #expect(CalculatorRequest.sum(of: said, locale: "pt-BR") == nil)
     }
 
     // MARK: The whole turn, with the real router and the real loop
@@ -113,10 +134,11 @@ struct CalculatorRequestTests {
     @Test("Asked to be told, it is said once the display shows it", arguments: [
         ("abre a Calculadora e faz 12 vezes 8 e me diz quanto é", "96", "72", "12 × 8 = 96"),
         ("open Calculator and do 12 times 8 and tell me the result", "96", "0", "12 × 8 = 96"),
+        ("quanto é 7 vezes 8 na calculadora?", "56", "0", "7 × 8 = 56"),
     ])
     func toldWithNoModel(_ request: String, _ result: String, _ old: String, _ told: String) async {
         let run = await MacInFront(answers: ["done"], show: Self.screens(result, old)).run(request)
-        #expect(run.typed == ["12*8="])
+        #expect(run.typed.count == 1)
         #expect(run.calls == 0, "\(run.log)")
         #expect(run.said.contains(told), "\(run.said)")
     }

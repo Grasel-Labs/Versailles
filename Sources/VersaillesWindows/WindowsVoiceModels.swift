@@ -16,6 +16,8 @@ struct WindowsVoiceModel: Equatable, Sendable {
     let name: String
     let folderName: String
     let files: [File]
+    /// Made on this computer from the encoder, when that one has its weights inside. The model is whole without it.
+    var index: VoiceModelIndex? = nil
 
     var downloadBytes: Int64 { files.reduce(Self.engine.bytes) { $0 + $1.bytes } }
 
@@ -42,13 +44,15 @@ struct WindowsVoiceModel: Equatable, Sendable {
 
     private static let tokensHash = "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"
 
+    private static let parakeetEncoder: File = parakeet("encoder.int8.onnx", 653_312_901, "269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8")
+
     /// The encoder comes last in each: with it there, everything is.
-    static let parakeet = WindowsVoiceModel(id: "parakeet-v3", name: "Parakeet v3", folderName: "parakeet-tdt-0.6b-v3", files: [
+    static let parakeet: WindowsVoiceModel = WindowsVoiceModel(id: "parakeet-v3", name: "Parakeet v3", folderName: "parakeet-tdt-0.6b-v3", files: [
         parakeet("tokens.txt", 93_939, tokensHash),
         parakeet("joiner.int8.onnx", 6_355_277, "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98"),
         parakeet("decoder.int8.onnx", 11_845_274, "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5"),
-        parakeet("encoder.int8.onnx", 653_312_901, "269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8"),
-    ])
+        parakeetEncoder,
+    ], index: VoiceModelIndex(bytes: 42_459_843, sha256: "e05bd2a9b77cd1579364a98baa047a68b0cc6f0b8e6ee98c2107baf86e48c337", model: parakeetEncoder.sha256))
 
     /// The `.data` names are written inside the `.onnx` files, so those keep theirs.
     static let fluidPro = WindowsVoiceModel(id: "fluid-speech-pro", name: "Fluid Speech Pro", folderName: "fluid-speech-pro", files: [
@@ -62,6 +66,30 @@ struct WindowsVoiceModel: Equatable, Sendable {
     ])
 
     static let all = [parakeet, fluidPro]
+}
+
+/// The model files that passed the check since the app opened, by folder. A change is seen by the file's stamp: one that
+/// leaves the stamp as it was, as a failing disk may, is only seen when the app opens again.
+private final class PassedFiles: @unchecked Sendable {
+    struct File: Equatable {
+        let stamp: [UInt64]
+        let sha256: String
+    }
+
+    private let lock = NSLock()
+    private var folders: [String: [String: File]] = [:]
+
+    func holds(_ file: File, as name: String, in folder: URL) -> Bool {
+        lock.withLock { folders[WindowsParakeet.folderKey(folder)]?[name] == file }
+    }
+
+    func keep(_ file: File, as name: String, in folder: URL) {
+        lock.withLock { folders[WindowsParakeet.folderKey(folder), default: [:]][name] = file }
+    }
+
+    func forget(_ folder: URL) {
+        lock.withLock { folders[WindowsParakeet.folderKey(folder)] = nil }
+    }
 }
 
 /// The models on this computer, the one in use, and the download or removal under way.
@@ -217,7 +245,7 @@ actor WindowsVoiceModels {
         await WindowsParakeet.beginRemoval(of: folder)
         defer { WindowsParakeet.endRemoval(of: folder) }
         let files = FileManager.default
-        for name in model.files.reversed().flatMap({ [$0.name, $0.name + ".part"] }) + WindowsVoiceModel.engineParts.keys + [WindowsVoiceModel.engine.name + ".part"] {
+        for name in model.files.reversed().flatMap({ [$0.name, $0.name + ".part"] }) + VoiceModelIndex.files + WindowsVoiceModel.engineParts.keys + [WindowsVoiceModel.engine.name + ".part"] {
             let url = folder.appendingPathComponent(name)
             for _ in 0..<10 where files.fileExists(atPath: url.path) {
                 if (try? files.removeItem(at: url)) != nil || WindowsVoiceModel.engineParts[name] != nil { break }
@@ -234,19 +262,45 @@ actor WindowsVoiceModels {
 
     /// True when every engine DLL and model file in `folder` exists with the pinned size and SHA-256.
     /// Checked before calling sherpa-onnx because it calls `exit(-1)` on malformed tokens or swapped models.
-    static func hasValidFiles(of model: WindowsVoiceModel, in folder: URL) -> Bool {
+    /// `trusting`: a model file that already passed is not hashed again while its stamp is the same, as hundreds of MB
+    /// would be before every load. The DLLs are code: they are hashed every time.
+    static func hasValidFiles(of model: WindowsVoiceModel, in folder: URL, trusting: Bool = false,
+                              hash: (URL) -> String? = { WindowsVoiceModels.sha256($0) }) -> Bool {
         let files = FileManager.default
         for (name, sha) in WindowsVoiceModel.engineParts {
             let url = folder.appendingPathComponent(name)
-            guard files.fileExists(atPath: url.path), Self.sha256(url) == sha else { return false }
+            guard files.fileExists(atPath: url.path), hash(url) == sha else {
+                forgetPassedFiles(in: folder)
+                return false
+            }
         }
         for file in model.files {
             let url = folder.appendingPathComponent(file.name)
+            let before = stamp(url).map { PassedFiles.File(stamp: $0, sha256: file.sha256) }
+            if trusting, let before, passed.holds(before, as: file.name, in: folder) { continue }
             guard files.fileExists(atPath: url.path),
                   Self.bytes(at: url) == file.bytes,
-                  Self.sha256(url) == file.sha256 else { return false }
+                  hash(url) == file.sha256 else {
+                forgetPassedFiles(in: folder)
+                return false
+            }
+            // One that changed while it was read is read again next time.
+            if let before, stamp(url) == before.stamp { passed.keep(before, as: file.name, in: folder) }
         }
         return true
+    }
+
+    private static let passed = PassedFiles()
+
+    /// The next check of `folder` hashes every file again.
+    static func forgetPassedFiles(in folder: URL) {
+        passed.forget(folder)
+    }
+
+    /// Volume, file id, size, time of last write and of last change. Nil when the file cannot be read.
+    private static func stamp(_ file: URL) -> [UInt64]? {
+        var stamp = [UInt64](repeating: 0, count: 5)
+        return versailles_win_file_stamp(file.path, &stamp) == 1 ? stamp : nil
     }
 
     /// Deletes any engine or model file in `folder` whose size or SHA-256 does not match the manifest, so a damaged
@@ -255,6 +309,7 @@ actor WindowsVoiceModels {
         let files = FileManager.default
         await WindowsParakeet.beginRemoval(of: folder)
         defer { WindowsParakeet.endRemoval(of: folder) }
+        for name in VoiceModelIndex.files { try? files.removeItem(at: folder.appendingPathComponent(name)) }
         for (name, sha) in WindowsVoiceModel.engineParts {
             let url = folder.appendingPathComponent(name)
             if files.fileExists(atPath: url.path), Self.sha256(url) != sha {
@@ -348,7 +403,7 @@ actor WindowsVoiceModels {
         return versailles_win_sha256(file.path, &hex) == 1 ? String(decoding: hex.prefix(64).map(UInt8.init(bitPattern:)), as: UTF8.self) : nil
     }
 
-    private static func bytes(at file: URL) -> Int64 {
+    static func bytes(at file: URL) -> Int64 {
         ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? 0
     }
 

@@ -13,7 +13,19 @@ public struct FastPathEngine: Sendable {
     public let system: HostSystem
 
     var grammar: CommandGrammar {
-        CommandGrammar(config: config, appResolver: appResolver, system: system)
+        var grammar = CommandGrammar(config: config, appResolver: appResolver, system: system)
+        grammar.isByNameOnly = isByNameOnly
+        return grammar
+    }
+
+    private var isByNameOnly = false
+
+    /// This engine for words still being said: an application is taken only by its name, an alias or a mishearing that
+    /// is listed, never by resemblance.
+    var byNameOnly: FastPathEngine {
+        var engine = self
+        engine.isByNameOnly = true
+        return engine
     }
 
     public init(
@@ -608,6 +620,7 @@ public struct FastPathEngine: Sendable {
         // 3) Grammar (§3). Composite -> planner (multiple dependent steps).
         var grammar = self.grammar
         grammar.isAskedBack = Self.isAskedBackOrQuoted(stripped.originalRemainder ?? original)
+        grammar.isAddressedToApp = transcript.isFinal && (transcript.origin.isDeliberate || stripped.hasWakeWord)
         let bodyNormalized = Self.stripRequestLeadIns(joinedAfter)
         if !grammar.isAskedBack, let setting = SystemSetting.request(TextNormalizer.words(bodyNormalized), original: original),
            config.settings.contains(setting.kind) {
@@ -706,6 +719,19 @@ public struct FastPathEngine: Sendable {
             return FastPathDecision(addressed: true, stop: false, route: .local, actions: [mentionedOpen], reason: reason)
         }
         let bodyOriginal = originalRemainderAfterWake(original: original, stripped: stripped, bodyNormalized: bodyNormalized)
+        // "volume em 50 e abre o Safari": the setting and the app, in the order said, no model.
+        if !grammar.isAskedBack, let both = CompoundRequest.openingAndSetting(
+            words: TextNormalizer.words(bodyNormalized),
+            original: bodyOriginal,
+            setting: { words, said in
+                SystemSetting.request(words, original: said).flatMap { config.settings.contains($0.kind) ? .press(KeyCombo($0)) : nil }
+            },
+            parse: { part, originalPart in
+                grammar.parse(normalized: part, originalRemainder: originalPart, snapshot: snapshot, lastActionLine: lastActionLine)
+            }
+        ) {
+            return FastPathDecision(addressed: true, stop: false, route: .local, actions: both, reason: .compositeCommand)
+        }
         // "volta para o Notas e pausa a música": the app comes forward and a system key does the rest, no model.
         if let both = CompoundRequest.openingAndSystemKey(
             words: TextNormalizer.words(bodyNormalized),

@@ -1,4 +1,5 @@
 import Foundation
+import VersaillesCore
 
 /// Tolerant, deterministic local matching for installed application names.
 public struct AppNameMatcher: Sendable {
@@ -185,6 +186,11 @@ public struct AppNameMatcher: Sendable {
         }
     }
 
+    /// The alternate names of the installed app with this bundle identifier.
+    func otherNames(of bundleID: String) -> [String] {
+        indexedApps.first { $0.app.bundleID == bundleID }?.app.alternateNames ?? []
+    }
+
     /// Exact identity lookup for execution: no aliases, prefixes, or edit distance.
     ///
     /// Several apps can answer to one exact name (an installed app and a development copy whose file has the
@@ -284,7 +290,7 @@ public struct AppNameMatcher: Sendable {
                 guard let index = entry.names.firstIndex(where: { $0.text == normalizedTarget }) else { return nil }
                 return Candidate(entry: entry, quality: index == 0 ? 0 : 1)
             }
-            return found(pick(targetMatches, guess: true))
+            return found(pick(Self.written(target, targetMatches), guess: true))
         }
 
         let exactMatches = indexedApps.compactMap { entry -> Candidate? in
@@ -292,7 +298,7 @@ public struct AppNameMatcher: Sendable {
             if entry.normalizedLabel == query { return Candidate(entry: entry, quality: 0, viaLabel: true) }
             return entry.names.contains { $0.text == query } ? Candidate(entry: entry, quality: 1) : nil
         }
-        if !exactMatches.isEmpty { return found(pick(exactMatches, guess: true)) }
+        if !exactMatches.isEmpty { return found(pick(Self.written(trimmed, exactMatches), guess: true)) }
 
         func tier(_ matches: (IndexedName) -> Bool) -> [Candidate] {
             indexedApps.compactMap { entry -> Candidate? in
@@ -303,7 +309,11 @@ public struct AppNameMatcher: Sendable {
         }
 
         if query.count >= 2 {
-            let prefixMatches = tier { $0.text.hasPrefix(query) }
+            // Two or three letters are whole words of a name or nothing: "ter" is no "Terminal", "T3" is "T3 Code",
+            // "map" is "Maps".
+            let prefixMatches = tier {
+                query.count > 3 ? $0.text.hasPrefix(query) : $0.text.hasPrefix(query + " ") || $0.text == query + "s"
+            }
             if !prefixMatches.isEmpty { return settled(prefixMatches) }
         }
 
@@ -321,6 +331,16 @@ public struct AppNameMatcher: Sendable {
         }
 
         return found(fuzzyMatch(query))
+    }
+
+    /// Without its signs "Notepad++" is "notepad" too. When an app has the name as it was asked for, whatever the case and the
+    /// accents, the ones that only come to it that way are not meant.
+    private static func written(_ asked: String, _ candidates: [Candidate]) -> [Candidate] {
+        guard candidates.count > 1 else { return candidates }
+        func plain(_ text: String) -> String { text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
+        let asked = plain(asked)
+        let same = candidates.filter { row in row.viaLabel || ([row.entry.app.displayName] + row.entry.app.alternateNames).contains { plain($0) == asked } }
+        return same.isEmpty ? candidates : same
     }
 
     /// One app out of the candidates that all answer to the name being looked up.
@@ -387,7 +407,9 @@ public struct AppNameMatcher: Sendable {
                 let quality = index == 0 ? 0 : 1
                 for sound in name.sounds {
                     guard let value = Self.soundDistance(heard, sound),
-                          value < best || (value == best && quality < bestQuality) else { continue }
+                          value < best || (value == best && quality < bestQuality),
+                          value == 0 || heard.count > 4
+                              || TextNormalizer.consonants(String(sound)) == TextNormalizer.consonants(String(heard)) else { continue }
                     best = value
                     bestQuality = quality
                 }
@@ -521,7 +543,12 @@ public struct AppNameMatcher: Sendable {
         let maximumDistance = letters.count >= 8 ? 2 : 1
         var bestDistance = Int.max
         var best: [Candidate] = []
-        func distance(to name: IndexedName) -> Int? { Self.editDistance(letters, name.letters, atMost: maximumDistance) }
+        // In four letters another consonant is another word: "main" is no "mail".
+        let consonants = letters.count == 4 ? TextNormalizer.consonants(query) : nil
+        func distance(to name: IndexedName) -> Int? {
+            if let consonants, TextNormalizer.consonants(name.text) != consonants { return nil }
+            return Self.editDistance(letters, name.letters, atMost: maximumDistance)
+        }
 
         for entry in indexedApps {
             let displayDistance = distance(to: entry.names[0]) ?? Int.max

@@ -187,6 +187,12 @@ inline std::vector<Stop> evenly(std::initializer_list<Color> colors) {
     return stops;
 }
 
+// The colors around our icons, from one corner to the other.
+inline std::vector<Stop> prism(double strength) {
+    return evenly({rgb(0xffffff, strength), rgb(0x9eeaff, strength), rgb(0x3abfff, strength), rgb(0x1162ff, strength),
+                   rgb(0x1925c4, strength), rgb(0xa185ff, strength), rgb(0xffffff, strength)});
+}
+
 inline void roundRect(GraphicsPath& path, const RectF& r, REAL radius) {
     const REAL d = (std::min)(radius * 2, (std::min)(r.Width, r.Height));
     path.Reset();
@@ -630,8 +636,8 @@ inline void glassDrop(Graphics& g, REAL middle, REAL rest, REAL s, double time, 
 // The agent's cursor (AzougueArt)
 // ---------------------------------------------------------------------------
 
-// Its tip lands exactly on `tip`.
-inline void arrow(Graphics& g, PointF tip, REAL s, REAL rotationDegrees = 0) {
+// Its tip lands exactly on `tip`. The pictures of the setup have it without the light around it.
+inline void arrow(Graphics& g, PointF tip, REAL s, REAL rotationDegrees = 0, bool lit = true) {
     const GraphicsState saved = g.Save();
     g.TranslateTransform(tip.X, tip.Y);
     g.ScaleTransform(s, s);
@@ -647,7 +653,7 @@ inline void arrow(Graphics& g, PointF tip, REAL s, REAL rotationDegrees = 0) {
     p.AddLine(4.0f, 31.0f, -0.6f, 4.0f);
     addQuad(p, {-0.6f, 4}, {-1, 1}, {0, 0});
     p.CloseFigure();
-    for (int i = 5; i > 0; --i) {
+    for (int i = lit ? 5 : 0; i > 0; --i) {
         Pen halo(rgb(0x29abff, 0.13), 2.5f + i * 2);
         halo.SetLineJoin(LineJoinRound);
         g.DrawPath(&halo, &p);

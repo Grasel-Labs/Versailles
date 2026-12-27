@@ -24,6 +24,10 @@ public struct CommandGrammar: Sendable {
     let system: HostSystem
     /// Whether the request asks back or quotes, "open Sound settings?" (`FastPathEngine.isAskedBackOrQuoted`).
     var isAskedBack = false
+    /// The words are still being said (`FastPathEngine.byNameOnly`).
+    var isByNameOnly = false
+    /// The words are finished and were said to the app: typed, after its shortcut, or with its name.
+    var isAddressedToApp = false
 
     public init(
         config: FastPathConfig = .default,
@@ -163,7 +167,7 @@ public struct CommandGrammar: Sendable {
         if let result = pressAction(words: words, joined: joined) { return result }
 
         // --- type literal text (original remainder preserves accents)
-        if let result = typeAction(normalized: normalized, words: words, originalRemainder: originalRemainder) {
+        if let result = typeAction(normalized: normalized, words: words, originalRemainder: originalRemainder, front: snapshot?.app.name) {
             return result
         }
 
@@ -627,7 +631,7 @@ public struct CommandGrammar: Sendable {
         // sits in `words` tells which of the original's own words it is.
         var objectStart = words.count - rest.count
         // Trailing politeness: "abre o terminal, por favor" -> strip "por favor"/"please".
-        rest = stripPolitenessTail(rest)
+        rest = withoutLooseEnd(stripPolitenessTail(rest))
         // "abre as notas no meu Mac": the computer it runs on adds nothing to the app's name.
         if isOpen { rest = Self.strippingThisComputer(rest) }
         // "abre o app do X", "o programa de X": from here on it is what "abre X" is, but never an address.
@@ -641,6 +645,10 @@ public struct CommandGrammar: Sendable {
 
         guard !rest.isEmpty else { return .noMatch(.incompleteUtterance) }
         let object = rest.joined(separator: " ")
+        // "Abre o meu…": whose it is, and what it is still to be said.
+        if isOpen, Self.isOnlyWhose(rest), appResolver?.application(wholeNamed: object) == nil {
+            return .noMatch(.incompleteUtterance)
+        }
         // The object as it was written or said, with its own spelling, punctuation and dots; nil when the
         // original cannot be cut cleanly.
         let originalObject = OriginalAlignment(words: words, original: originalRemainder)
@@ -656,6 +664,15 @@ public struct CommandGrammar: Sendable {
         // An address: "abre o site example.com", "abre example.com". Only the web opens; a scheme that is
         // not http or https is refused with a sentence.
         if isOpen, let address = addressMatch(rest: rest, original: originalObject) { return address }
+
+        // The words have no signs: "Notepad++" is told from "Notepad" by how it was written, said to be an app or not.
+        if let original = originalObject, original.contains(where: "+#".contains) {
+            let written = original.split(whereSeparator: \.isWhitespace)
+            let names = [written[...]] + (Self.withoutApplicationNoun(rest) == nil ? [] : [written.dropFirst(), written.dropLast()])
+            if let app = names.lazy.compactMap({ appResolver?.resolveExactApplication(named: $0.joined(separator: " ")) }).first {
+                return .local([.openApplication(name: app.displayName)])
+            }
+        }
 
         // "abre o app X", "open the X app": whatever "abre X" opens or asks about.
         if isOpen, let match = openSaidToBeAnApplication(rest, after: words.prefix(objectStart), snapshot: snapshot) { return match }
@@ -702,8 +719,8 @@ public struct CommandGrammar: Sendable {
         let bare = isOpen ? Self.withoutApplicationNoun(rest) : nil
         if bare == nil, !isSaidToBeOfAnApplication, let action = urlFromNormalizedObject(rest: rest, originalRest: nil) {
             // ... except that an installed app of that name wins, and one that only sounds like it opens too.
-            if let appResolver, rest.first != "https", rest.first != "http" {
-                if let app = appResolver.resolveApplication(named: object) ?? similarApplication(to: object) {
+            if appResolver != nil, rest.first != "https", rest.first != "http" {
+                if let app = application(said: object) ?? similarApplication(to: object) {
                     return .local([.openApplication(name: app.displayName)])
                 }
             }
@@ -723,19 +740,27 @@ public struct CommandGrammar: Sendable {
 
         // An injected installed-app catalog resolves locally. The display name
         // stays in the action so RiskClassifier sees installers/password managers.
-        let isCommonWord = Self.isCommonWord(object)
+        let isCommonWord = Self.isCommonWord(object), isOrdinaryWord = Self.ordinaryWords.contains(object)
         if let appResolver {
-            let whole = appResolver.application(wholeNamed: object)
+            let whole = isOrdinaryWord ? applicationCalled(object) : appResolver.application(wholeNamed: object)
             // "Gmail" is no spelling of Mail.
             if whole == nil, let service = SearchSites.service(named: rest) { return .local([.openURL(service)]) }
-            if let app = isCommonWord ? whole : appResolver.resolveApplication(named: object) {
+            if let app = isCommonWord || isOrdinaryWord ? whole : application(said: object) {
                 return .local([.openApplication(name: app.displayName)])
             }
             // "Vai para o meio", "abre um app": no app is meant by a word that only resembles its name.
-            if isCommonWord { return .decision(.unresolvedTarget) }
+            if isCommonWord {
+                // Said to the app, which has no such program: it says so instead of going quiet. A thing of that name
+                // in the window in front is still looked for, and "abre um app" names none.
+                if isOpen, isAddressedToApp, !Self.applicationNouns.contains(object), !Self.isNamed(object, in: snapshot),
+                   let name = missingApplicationName(rest: rest, original: originalObject) {
+                    return .clarify(.applicationNotFound(name: name))
+                }
+                return .decision(.unresolvedTarget)
+            }
             // A legacy alias is only a fallback for spellings absent from the
             // catalog's own alias table; an explicit catalog rejection is final.
-            if !appResolver.hasApplicationAlias(object) {
+            if !isOrdinaryWord, !appResolver.hasApplicationAlias(object) {
                 // Two or more apps answer to the name equally well ("System" for System Settings and System
                 // Information): ask which, never pick one for the person. A name that is clearly closer to one
                 // app has already opened it above.
@@ -944,10 +969,44 @@ public struct CommandGrammar: Sendable {
         commonWords.contains(word) || OpenMicrophoneFilter.house.contains(word) || OpenMicrophoneFilter.family.contains(word)
     }
 
+    /// The installed application `object` is taken for. While it is still being said, only one called so: its name, an
+    /// alias, or whole words of its name, never one it only resembles.
+    func application(said object: String) -> FastPathApplication? {
+        guard let app = appResolver?.resolveApplication(named: object) else { return nil }
+        guard isByNameOnly else { return app }
+        if applicationCalled(object) != nil { return app }
+        // Whole words of one of its names, or all its letters heard with other spaces ("ar dia").
+        let letters = object.filter { $0 != " " }
+        return ([app.displayName] + (appResolver?.otherNames(of: app) ?? [])).map(TextNormalizer.normalize)
+            .contains { " \($0) ".contains(" \(object) ") || $0.filter { $0 != " " } == letters } ? app : nil
+    }
+
     /// The installed app whose name sounds most like `object` when it is none for sure, or nil.
     private func similarApplication(to object: String) -> FastPathApplication? {
-        guard let appResolver, !Self.positionWords.contains(object) else { return nil }
+        guard !isByNameOnly, let appResolver, !Self.positionWords.contains(object) else { return nil }
         return appResolver.similarApplications(to: object).first
+    }
+
+    /// Said at the end of an order, they add nothing to it: "abre o Word aí", "abre o Word, tá?", "open Word now".
+    static let looseEnds: Set<String> = ["ai", "ne", "ta", "ok", "agora", "now"]
+
+    /// "Bloco de Notas aí" is the Bloco de Notas: the loose words after the whole name of an installed application, unless they
+    /// are part of it ("Notion AI"). Anything else stays as it was said, or its few letters would make it another name.
+    private func withoutLooseEnd(_ words: [String]) -> [String] {
+        guard words.count > 1, let last = words.last, Self.looseEnds.contains(last), wholeName(words) == nil else { return words }
+        let rest = withoutLooseEnd(stripPolitenessTail(words.dropLast()))
+        return wholeName(rest) == nil ? words : rest
+    }
+
+    /// The installed application whose whole name `words` are, said to be one or not ("o app X"). What a name has between
+    /// parentheses is not said.
+    func wholeName(_ words: [String]) -> String? {
+        let words = openedName(words), object = words.joined(separator: " ")
+        guard !words.isEmpty else { return nil }
+        if case let .openApplication(name)? = wholeNameOpening(words) { return name }
+        if let app = applicationCalled(object) { return app.displayName }
+        guard let name = appResolver?.resolveApplication(named: object)?.displayName, let extra = name.firstIndex(of: "(") else { return nil }
+        return TextNormalizer.normalize(String(name[..<extra])) == object ? name : nil
     }
 
     private func stripPolitenessTail(_ words: [String]) -> [String] {
@@ -997,6 +1056,12 @@ public struct CommandGrammar: Sendable {
     private static let aboutWords: Set<String> = ["sobre", "about"]
 
     // MARK: - an application that is not installed
+
+    private static func isNamed(_ object: String, in snapshot: AccessibilitySnapshot?) -> Bool {
+        snapshot?.elements.contains { element in
+            [element.title, element.label].contains { $0.map(TextNormalizer.normalize) == object }
+        } == true
+    }
 
     /// Nouns that name a kind of thing to open, or a kind of app, and never one app: with one of them first,
     /// the request is not "open the app called X" and goes on as before ("abre a nota Compras", "abre o site do
@@ -1186,12 +1251,15 @@ public struct CommandGrammar: Sendable {
     }
 
     private func fuzzyAlias(_ object: String) -> String? {
-        // STT-error tolerance for known aliases (edit distance <= 3 on the key).
+        // STT-error tolerance for known aliases, by the length of what was heard: three letters off "meu" is "mail".
+        // In four letters another consonant is another word ("main").
+        let tolerance = object.count <= 5 ? 1 : object.count <= 8 ? 2 : 3
         var bestDistance = Int.max
         var bestTargets: Set<String> = []
-        for (key, target) in effectiveAppAliases where key.count >= 4 {
+        for (key, target) in effectiveAppAliases where !isByNameOnly && key.count >= 4 {
             let distance = editDistance(object, key)
-            guard distance <= 3 else { continue }
+            guard distance <= tolerance,
+                  object.count > 4 || TextNormalizer.consonants(object) == TextNormalizer.consonants(key) else { continue }
             if distance < bestDistance {
                 bestDistance = distance
                 bestTargets = [target]
@@ -1311,7 +1379,8 @@ public struct CommandGrammar: Sendable {
     /// The most words typed as they are; more may be something to write.
     static let longestDictation = 12
 
-    private func typeAction(normalized: String, words: [String], originalRemainder: String?) -> CommandMatch? {
+    /// `front`: the name of the application in front, which is one whether or not it is installed.
+    private func typeAction(normalized: String, words: [String], originalRemainder: String?, front: String?) -> CommandMatch? {
         let typeVerbs: Set<String> = ["digita", "digite", "escreve", "escreva", "type", "write"]
         guard let first = words.first, typeVerbs.contains(first) else { return nil }
         // "Escreva nas notas", "escreve aqui um poema", "escreve outra versão", "escreve mais": where it goes and what to write are not
@@ -1319,7 +1388,7 @@ public struct CommandGrammar: Sendable {
         if originalRemainder.map(WritingRequest.isMarkedAsText) != true, WritingRequest.isNoDictation(words, isPlace: isPlace) {
             return .noMatch(.openEndedTask)
         }
-        let dictated = originalRemainder.flatMap(dictated)
+        let dictated = originalRemainder.flatMap { self.dictated($0, front: front) }
         let isPlaced = if case .words(_, _?)? = dictated { true } else { false }
 
         // Named-field targeting ("digita X no campo de busca", "escreve '...' no campo de notas"):
@@ -1331,7 +1400,8 @@ public struct CommandGrammar: Sendable {
         if !isPlaced, let originalRemainder, FieldTypingRequest.read(originalRemainder)?.isCertain == true {
             return .decision(.unresolvedTarget)
         }
-        // "Pra ela que eu chego tarde", "isso do lado do total": what to write, and never the text.
+        // "Pra ela que eu chego tarde", "isso do lado do total": what to write, and never the text. "Bom dia no Notas" goes somewhere,
+        // and this grammar does not aim.
         if dictated == .told { return .noMatch(.openEndedTask) }
         // Long composed text ("escreve um e-mail para o chefe...") -> planner (§5).
         if let originalTail = originalRemainder {
@@ -1380,17 +1450,20 @@ public struct CommandGrammar: Sendable {
     }
 
     /// What comes after the verb of `request`, told apart; nil of "Escreve: …", which is all of it the text.
-    private func dictated(_ request: String) -> DictatedWords? {
+    private func dictated(_ request: String, front: String? = nil) -> DictatedWords? {
         let said = request.trimmingCharacters(in: .whitespaces).split(separator: " ", maxSplits: 1)
         guard said.count == 2, !said[0].hasSuffix(":") else { return nil }
         let verb = TextNormalizer.normalize(String(said[0]))
         guard FieldTypingRequest.typingVerbs.contains(verb) else { return nil }
-        return DictatedWords.read(said[1].trimmingCharacters(in: .whitespaces), isWriting: ["escreve", "escreva", "write"].contains(verb), isPlace: isPlace)
+        let isFront = { (name: String) in front.map(TextNormalizer.normalize) == name }
+        return DictatedWords.read(said[1].trimmingCharacters(in: .whitespaces), isWriting: ["escreve", "escreva", "write"].contains(verb),
+                                  isPlace: { isPlace($0) || isFront($0) },
+                                  isApplication: { appResolver?.application(wholeNamed: $0) != nil || isFront($0) })
     }
 
     /// Where the words of `actions` go, when they were dictated with a place: "embaixo: ligar pro João".
     func placement(of actions: [Action], dictatedIn request: String?) -> TextPlacement? {
-        guard case .typeText? = actions.first, case let .words(_, place?)? = request.flatMap(dictated) else { return nil }
+        guard case .typeText? = actions.first, case let .words(_, place?)? = request.flatMap({ dictated($0) }) else { return nil }
         return switch place {
         case .here: nil
         case .line: .ownLine

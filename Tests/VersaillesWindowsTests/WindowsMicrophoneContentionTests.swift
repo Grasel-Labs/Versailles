@@ -216,6 +216,8 @@ import VersaillesTestSupport
 
 // Start the minute inside each test case, after the runner has finished queuing it.
 private func withinOneMinute(_ body: @escaping @Sendable () async throws -> Void) async throws {
+    let stalls = StallMeter()
+    defer { stalls.end() }
     let deadline = ContinuousClock.now + .seconds(60)
     try await withThrowingTaskGroup(of: Bool.self) { group in
         defer { group.cancelAll() }

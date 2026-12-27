@@ -83,7 +83,7 @@ extension WindowsSettings {
             .toggle("privacy.log", privacy.logEnabled, enabled: !privacy.busy, side: .left),
             .button("privacy.log.delete", text("Apagar registro", "Delete log"), enabled: privacy.logEnabled && !privacy.busy),
             .note(text("Guarda data, versão e detalhes técnicos dos erros. Nada sai do computador sozinho. Desligar apaga o registro.",
-                       "Keeps dates, versions and technical error details. Nothing leaves this computer automatically. Turning this off deletes the log.")),
+                       "Keeps dates, versions and technical error details. Nothing leaves this computer automatically. Turning this off deletes the log."), explains: true),
         ]
         if privacy.failed {
             lines += [.row("", on: .bare), .status(.bad, text("Não foi possível concluir a operação. Tente novamente.", "Could not complete the operation. Try again."))]
@@ -94,7 +94,7 @@ extension WindowsSettings {
             .row(text("Usar o histórico do navegador", "Use browser history")),
             .toggle("privacy.history", PrivacySettings.isUsingBrowserHistory(in: defaults), side: .left),
             .note(text("Para abrir sites pelo nome. A leitura é só neste computador e nada sai dele.",
-                       "To open sites by name. It is read only on this computer, and nothing leaves it.")),
+                       "To open sites by name. It is read only on this computer, and nothing leaves it."), explains: true),
             .row(FailureReportStrings.reportAction(preferredLanguages: languages),
                  outside.reportSender == nil
                      ? text("Veja tudo antes de copiar ou salvar.", "Review everything before copying or saving.")

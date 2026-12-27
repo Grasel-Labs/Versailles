@@ -53,6 +53,8 @@ public protocol FastPathApplicationResolving: Sendable {
     /// never a prefix, a part or a near miss. For finding names inside a sentence, where a tolerant match would turn
     /// common words into apps.
     func application(wholeNamed name: String) -> FastPathApplication?
+    /// The names `application` answers to besides the one it shows ("Sticky Notes" for "Notas Autoadesivas").
+    func otherNames(of application: FastPathApplication) -> [String]
 }
 
 public extension FastPathApplicationResolving {
@@ -68,6 +70,7 @@ public extension FastPathApplicationResolving {
     func frontBundleID() -> String? { nil }
     func isBrowserInFront() -> Bool? { frontBundleID().map { KnownApplications.isBrowser($0) } }
     func application(wholeNamed name: String) -> FastPathApplication? { resolveExactApplication(named: name) }
+    func otherNames(of application: FastPathApplication) -> [String] { [] }
 }
 
 /// `base`, plus the system's default web browser and the sites its history knows, which only the platform can read.
@@ -135,4 +138,5 @@ public struct DefaultBrowserApplicationResolver: FastPathApplicationResolving {
     public func isApplicationNameContinued(_ name: String) -> Bool? { base.isApplicationNameContinued(name) }
     public func tiedApplications(for name: String) -> [FastPathApplication] { base.tiedApplications(for: name) }
     public func application(wholeNamed name: String) -> FastPathApplication? { base.application(wholeNamed: name) }
+    public func otherNames(of application: FastPathApplication) -> [String] { base.otherNames(of: application) }
 }

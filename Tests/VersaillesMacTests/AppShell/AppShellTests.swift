@@ -32,7 +32,8 @@ private struct Fixture {
     init(granted: Bool = true, successfulDemo: Bool = true, approve: Bool = false,
          requestResults: [Permission: PermissionStatus] = [:],
          parakeetManager: ParakeetModelManager = .init(),
-         appleAssets: AppleSpeechAssets = FakeAppleAssets().assets) throws {
+         appleAssets: AppleSpeechAssets = FakeAppleAssets().assets,
+         hasNetwork: @escaping @Sendable () async -> Bool = { true }) throws {
         overlay = FakeOverlay(defaultConfirmationResponse: approve)
         permissions = FakePermissionsProvider(statuses: granted
             ? Dictionary(uniqueKeysWithValues: OnboardingFlow.minimumRequiredPermissions.map { ($0, .granted) })
@@ -50,7 +51,7 @@ private struct Fixture {
                 makeJev: { entry, _, _ in FakeDecisionProvider(id: entry.id) },
                 makeAppleSpeech: { entry in FakeSpeechToText(id: entry.id) }),
             shortcut: shortcut, store: store, progress: progress, defaults: defaults, parakeetManager: parakeetManager,
-            appleSpeechAssets: appleAssets,
+            appleSpeechAssets: appleAssets, hasNetwork: hasNetwork,
             runDemo: { command in
                 successfulDemo && command == appText("abre a Calculadora", "open Calculator") ? .succeeded : .actionFailed
             }, onMute: { _ in })
@@ -1715,6 +1716,31 @@ struct AppShellTests {
         }
     }
 
+    /// Wi-Fi off takes the voice in the cloud with it, and asking for Wi-Fi back still has to be heard.
+    @Test(arguments: [AppleSpeechReadiness.ready, .requiresNewerMacOS])
+    func withNoNetworkTheCloudVoiceGivesWayToTheOneOnThisMac(_ onThisMac: AppleSpeechReadiness) async throws {
+        let empty = ParakeetModelManager(modelDirectory: FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString), files: [ParakeetModelFile(path: "model.bin", size: 1, sha256: "")])
+        let fixture = try Fixture(parakeetManager: empty, appleAssets: FakeAppleAssets(onThisMac).assets, hasNetwork: { false })
+        defer { fixture.clean() }
+        try await fixture.reachProviders()
+        let cloud = ConfiguredProvider.openAISpeechToText(priority: 500, enabled: true)
+        try await fixture.model.save(cloud, key: Secret(UUID().uuidString))
+        try await fixture.model.choose(.cloudBYOK)
+
+        let (speech, synthesis) = try await fixture.model.voiceProviders()
+        let hears = await fixture.model.hearsWithoutNetwork()
+        if onThisMac == .ready {
+            #expect(speech.id.rawValue == "apple-speech")
+            #expect(synthesis == nil)
+            #expect(hears)
+        } else {
+            #expect(speech.id == cloud.id)
+            #expect(!hears)
+        }
+        #expect(fixture.transport.recordedRequests().isEmpty)
+    }
+
     @Test func noVoiceChosenIsNamed() async throws {
         let fixture = try Fixture()
         defer { fixture.clean() }
@@ -2064,6 +2090,127 @@ struct AppShellTests {
         for invalid in ["Command+Escape", "a", "Shift+V", "Option+Alt+A", "Cmd++R", "Bad+Key"] {
             #expect(throws: GlobalShortcut.ShortcutError.self) { try GlobalShortcut.Combination(invalid) }
         }
+    }
+
+    @Test func shortcutKeycapsFollowOnlyTheirOwnActivePage() throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        let shell = ShellWindow(model: fixture.model, onboarding: false)
+        let scene = shell.scene
+        scene.tab = .shortcut
+        scene.visible = true
+        scene.key = true
+        final class Sink: NSView {
+            override var acceptsFirstResponder: Bool { true }
+            override func keyDown(with event: NSEvent) {}
+            override func keyUp(with event: NSEvent) {}
+        }
+        let sink = Sink()
+        shell.window.contentView = sink
+        shell.window.makeFirstResponder(sink)
+        let preview = scene.keycaps
+        preview.show(["Fn", "Ctrl", "F20"])
+        func send(_ type: NSEvent.EventType, _ flags: NSEvent.ModifierFlags, _ code: UInt16) throws {
+            shell.window.sendEvent(try #require(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: shell.window.windowNumber, context: nil, characters: "",
+                charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)))
+        }
+        try send(.flagsChanged, .function, 0x3f)
+        #expect(preview.down == ["Fn"])
+        try send(.flagsChanged, [.function, .control], 0x3e)
+        #expect(preview.down == ["Fn", "⌃"])
+        shell.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        #expect(preview.down.isEmpty)
+        try send(.flagsChanged, .control, 0x3b)
+        #expect(preview.down.isEmpty)
+        scene.key = true
+        try send(.keyDown, .function, 0x5a)
+        #expect(preview.down == ["F20"])
+        try send(.keyUp, .function, 0x5a)
+        scene.tab = .voice
+        try send(.flagsChanged, .function, 0x3f)
+        #expect(preview.down.isEmpty)
+    }
+
+    @Test func setupFollowsTheKeysOnlyOnTheShortcutPage() async throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        for step in OnboardingStep.allCases {
+            try fixture.progress.save(OnboardingState(currentStep: step, skippedSteps: [.voice], welcomeAcknowledged: true,
+                fastPathOnlyMode: true, fastPathOnlyUserChoice: true, globalShortcut: "Ctrl+Opt+F18", demoSkipped: true))
+            await fixture.model.load()
+            try #require(fixture.model.state.currentStep == step)
+            let shell = ShellWindow(model: fixture.model, onboarding: true)
+            let scene = shell.scene
+            scene.visible = true
+            scene.key = true
+            scene.keycaps.show(["Fn", "Control"])
+            func press() throws {
+                shell.window.sendEvent(try #require(NSEvent.keyEvent(with: .flagsChanged, location: .zero,
+                    modifierFlags: .function, timestamp: 0, windowNumber: shell.window.windowNumber, context: nil,
+                    characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 0x3f)))
+            }
+            try press()
+            #expect(scene.keycaps.down == (step == .shortcutAndDemo ? ["Fn"] : []), "\(step)")
+            scene.keycaps.reset()
+            scene.showingDemo = true
+            try press()
+            #expect(scene.keycaps.down.isEmpty)
+        }
+    }
+
+    /// A registered hot key keeps its last key from every window, so the drawing hears of it from the shortcut itself.
+    @Test func theKeyOfARegisteredShortcutGoesDownOnItsPage() async throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        try fixture.progress.save(OnboardingState(globalShortcut: "Ctrl+Opt+F17"))
+        await fixture.model.load()
+        let shell = ShellWindow(model: fixture.model, onboarding: false)
+        let scene = shell.scene
+        scene.tab = .shortcut
+        scene.visible = true
+        scene.key = true
+        let host = NSHostingView(rootView: ShellView(model: fixture.model, onboarding: false, scene: scene, close: {}))
+        host.sizingOptions = []
+        shell.window.contentView = host
+        shell.window.setFrameOrigin(NSPoint(x: -4_000, y: -4_000))
+        shell.window.orderFrontRegardless()
+        // Ordering the window in reports what the screen shows of it, which is nothing.
+        try await Task.sleep(for: .milliseconds(200))
+        scene.visible = true
+        defer { shell.window.orderOut(nil); shell.window.contentView = nil }
+        fixture.shortcut.feedback.update(true)
+        await pollWhile(every: .milliseconds(16)) { scene.keycaps.down.isEmpty }
+        #expect(scene.keycaps.down == ["F17"])
+        fixture.shortcut.feedback.update(false)
+        await pollWhile(every: .milliseconds(16)) { !scene.keycaps.down.isEmpty }
+        #expect(scene.keycaps.down.isEmpty)
+    }
+
+    /// Fn + Control brings the longest page: macOS may use Fn, and a note says so.
+    @Test func theWholeShortcutPageFitsTheWindowItOpensWith() async throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        try fixture.progress.save(OnboardingState(globalShortcut: "Fn+Control"))
+        await fixture.model.load()
+        let shell = ShellWindow(model: fixture.model, onboarding: false)
+        shell.scene.tab = .shortcut
+        let window = shell.window
+        let host = NSHostingView(rootView: ShellView(model: fixture.model, onboarding: false, scene: shell.scene, close: {}))
+        host.sizingOptions = []
+        window.contentView = host
+        window.setFrameOrigin(NSPoint(x: -4_000, y: -4_000))
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil); window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(200))
+        func scrolls(_ view: NSView) -> [NSScrollView] {
+            ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrolls)
+        }
+        let page = try #require(scrolls(host).first)
+        let content = try #require(page.documentView)
+        #expect(host.bounds.size == CGSize(width: 864, height: 554))
+        #expect(content.frame.height <= page.contentView.frame.height)
     }
 }
 

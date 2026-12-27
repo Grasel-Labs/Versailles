@@ -337,6 +337,10 @@ import WinSDK
         // Browser history on by default; failure log off by default (Decision 5)
         #expect(lines.contains(.toggle("welcome.history", true, side: .left)))
         #expect(lines.contains(.toggle("welcome.failureLog", false, side: .left)))
+        for id in ["welcome.history", "welcome.failureLog"] { // what is agreed to is said with the switch
+            let place = try #require(lines.firstIndex { $0.id == id })
+            if case .note(_, explains: true) = lines[place + 1] {} else { Issue.record("\(id) has no words") }
+        }
         #expect(await logStore.isEnabled == false)
 
         await bench.take("welcome.history\t0", "welcome.failureLog\t1")
@@ -447,7 +451,13 @@ import WinSDK
         await bench.settings.welcomeState.spokenPrepareTask?.value
         #expect(await bench.settings.welcomeState.spokenPhase == .waiting)
 
-        // First attempt fails: explains why and leaves "Test without speaking" enabled to retry.
+        // The page of the Mac, with the test by voice in a line under the button.
+        let page = await bench.settings.lines
+        let button = try #require(page.firstIndex(of: .button("welcome.demo", "Testar “abre a Calculadora”")))
+        #expect(page[button + 1] == .row("", on: .bare) && page[button + 2] == .status(.small, "Ou segure Ctrl + Alt + Espaço e diga “abre a Calculadora”"))
+        #expect(page.contains(.scene(.calculator, label: "Calculadora", extra: "0")))
+
+        // First attempt fails: explains why and leaves the button enabled to retry.
         await bench.take("welcome.demo\t")
         await bench.settings.welcomeState.demoTask?.value
         let failedLines = await bench.settings.lines
@@ -626,6 +636,13 @@ extension WindowsPillTests {
         await bench.take("welcome.next\t")
         await bench.settings.welcomeState.spokenPrepareTask?.value
         result.append(("6-demo-spoken", await bench.settings.lines))
+        for (name, phase) in [("listening", .listening(words: "abre a calculadora")), ("understanding", .understanding(words: "abre a calculadora")), ("tapped", .tapped),
+                              ("nothing", .heardNothing(microphone: "Microfone (Dispositivo de Áudio USB de Exemplo)")),
+                              ("other", .heardOther("abre a cortina do quarto"))] as [(String, WindowsSpokenTestPhase)] {
+            await bench.settings.pretendToHear(phase)
+            result.append(("6-demo-\(name)", await bench.settings.lines))
+        }
+        await bench.settings.pretendToHear(.waiting)
         await bench.take("welcome.demo\t")
         await bench.settings.welcomeState.demoTask?.value
         result.append(("6-demo-done", await bench.settings.lines))
@@ -873,4 +890,8 @@ extension WindowsPillTests {
             }
         }
     }
+}
+
+private extension WindowsSettings {
+    func pretendToHear(_ phase: WindowsSpokenTestPhase) { welcomeState.spokenPhase = phase }
 }

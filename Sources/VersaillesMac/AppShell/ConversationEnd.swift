@@ -23,7 +23,7 @@ public final class ConversationEnd {
 
     public func start() {
         guard settings == nil else { return }
-        presence.start { [conversation] present in if !present { conversation.forget() } }
+        presence.start { [conversation] present in if !present { conversation.personLeft() } }
         wasOn = WakeSettings.load(from: defaults).isActive
         settings = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: defaults, queue: .main

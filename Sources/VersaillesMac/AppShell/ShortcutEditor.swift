@@ -1,4 +1,5 @@
 import SwiftUI
+import VersaillesCore
 import VersaillesRuntime
 
 struct ShortcutEditor: View {
@@ -31,8 +32,22 @@ struct ShortcutEditor: View {
     var body: some View {
         let live = recorder.isRecording
         let current = model.state.globalShortcut
-        ShortcutKeyRow(keys: live ? recorder.liveKeys : current.components(separatedBy: "+"), live: live,
-                       pressed: model.shortcutPressed, optionDown: scene.optionDown, reduced: reduced)
+        let keys = current.components(separatedBy: "+")
+        let preview = scene.keycaps
+        ShortcutKeyRow(keys: live ? recorder.liveKeys : keys, live: live, minHeight: 128, reduced: reduced,
+                       preview: preview)
+            .onChange(of: live ? [] : keys, initial: true) { _, keys in preview.show(keys) }
+            .onDisappear { preview.reset() }
+            .onReceive(DistributedNotificationCenter.default().publisher(for: SessionPresence.screenLocked)) { _ in
+                preview.reset()
+            }
+            .onChange(of: model.shortcutPressed) { _, pressed in
+                // Carbon consumes a registered ordinary key before it reaches the window.
+                guard scene.key, scene.visible, !live, let last = keys.last,
+                      let code = (try? GlobalShortcut.Combination(current))?.code,
+                      ShortcutRules.keys[UInt16(code)] != nil else { return }
+                preview.set(keyLegend(last), down: pressed)
+            }
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(ShortcutStrings.howToUse).font(.headline)
@@ -138,9 +153,10 @@ struct ShortcutKeyRow: View {
     /// Being recorded: every key shown is down.
     var live = false
     var minHeight: CGFloat = 156
-    let pressed: Bool
-    let optionDown: Bool
+    var pressed = false
+    var optionDown = false
     let reduced: Bool
+    var preview: ShortcutKeyPreview?
 
     var body: some View {
         let parts = keys.map(keyLegend)
@@ -155,7 +171,12 @@ struct ShortcutKeyRow: View {
             }
             ForEach(parts, id: \.self) { part in
                 ShortcutKeycap(legend: part, compact: compact, reduced: reduced,
-                               down: live || pressed || (part == "⌥" && optionDown))
+                               down: live || pressed || (part == "⌥" && optionDown) || preview?.down.contains(part) == true)
+                    .overlay {
+                        if let preview, !live {
+                            KeycapHitArea { preview.set(part, source: .pointer, down: $0) }
+                        }
+                    }
             }
         }
         .frame(maxWidth: .infinity, minHeight: minHeight)
@@ -190,37 +211,78 @@ private struct ShortcutKeycap: View {
     let compact: Bool
     let reduced: Bool
     let down: Bool
+    @State private var landed = false
+
+    var body: some View {
+        let space = legend == ShortcutRules.space
+        ShortcutKeyFace(legend: legend, compact: compact, reduced: reduced, progress: down ? 1 : 0)
+            .animation(reduced ? nil : down ? .timingCurve(ShortcutKeyFace.press, duration: ShortcutKeyPresses.pressDuration)
+                       : .spring(ShortcutKeyFace.release), value: down)
+            .offset(y: landed || reduced ? 0 : -64)
+            .opacity(landed || reduced ? 1 : 0)
+            .animation(reduced ? nil : .spring(response: down ? 0.22 : 0.48, dampingFraction: 0.74)
+                .delay(space && !down ? 0.1 : 0), value: landed)
+            .onAppear { landed = true }
+    }
+}
+
+struct ShortcutKeyFace: View, Animatable {
+    static let press = UnitCurve.bezier(startControlPoint: .init(x: 0.23, y: 1), endControlPoint: .init(x: 0.32, y: 1))
+    static let release = Spring(response: 0.25, dampingRatio: 0.72)
+    let legend: String
+    let compact: Bool
+    let reduced: Bool
+    var progress: Double
+    nonisolated var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @State private var landed = false
 
     var body: some View {
         let dark = scheme == .dark
         let face = RoundedRectangle(cornerRadius: compact ? 14 : 20)
         let space = legend == ShortcutRules.space
         let width: CGFloat = space ? (compact ? 100 : 210) : (compact ? 51 : 88)
-        let depressed = down && (landed || reduced)
-        let top = Color(dobra: down ? 0x2559b1 : dark ? 0x373f50 : 0xfafcff)
-        let base = Color(dobra: down ? 0x142449 : dark ? 0x1a1f2a : 0xa9b5c8)
+        let tint = min(1, max(0, progress))
+        let depth = reduced ? 0 : progress
+        let travel = 10.0
+        let top = Color(dobra: 0x2559b1, mixedInto: dark ? 0x373f50 : 0xfafcff, tint)
+        let base = Color(dobra: 0x142449, mixedInto: dark ? 0x1a1f2a : 0xa9b5c8, tint)
         Text(legend)
             .font(.system(size: legend.count == 1 ? (compact ? 27 : 34) : (compact ? 16 : 20), weight: .medium))
             .lineLimit(1).minimumScaleFactor(0.65)
-            .foregroundStyle(down || dark ? Color.white : Color(dobra: 0x142037))
+            .foregroundStyle(dark || tint > 0.55 ? Color.white : Color(dobra: 0x142037))
             .frame(width: width, height: compact ? 68 : 92)
             .background {
-                face.fill(base).offset(y: depressed ? 2 : 10)
-                    .shadow(color: .black.opacity(0.22), radius: 5, y: 4)
+                face.fill(base).offset(y: travel * (1 - depth))
+                    .shadow(color: .black.opacity(0.22 - 0.10 * depth), radius: 5 - 3 * depth, y: 4 - 3 * depth)
                 face.fill(top.gradient)
                     .overlay(face.strokeBorder(contrast == .increased ? Color.primary : Color.white.opacity(0.38)))
+                    .shadow(color: Color(dobra: dark ? 0x65f3ff : 0x2559b1).opacity(reduced ? 0 : tint * 0.26), radius: 7)
             }
+            .offset(y: travel * depth)
             .rotationEffect(.degrees(compact ? -3 : -5))
-            .offset(y: reduced ? 0 : !landed ? -64 : depressed ? 8 : 0)
-            .opacity(landed || reduced ? 1 : 0)
-            .animation(reduced ? nil : .spring(response: 0.17, dampingFraction: 0.8), value: down)
-            .animation(reduced ? nil : .spring(response: down ? 0.22 : 0.48, dampingFraction: 0.74)
-                .delay(space && !down ? 0.1 : 0), value: landed)
-            .onAppear { landed = true }
     }
+}
+
+/// A fixed target independent of the moving face, with no action or first responder.
+private struct KeycapHitArea: NSViewRepresentable {
+    let changed: (Bool) -> Void
+
+    final class Surface: NSView {
+        var changed: ((Bool) -> Void)?
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func mouseDown(with event: NSEvent) { changed?(true) }
+        override func mouseDragged(with event: NSEvent) {
+            if !bounds.contains(convert(event.locationInWindow, from: nil)) { changed?(false) }
+        }
+        override func mouseUp(with event: NSEvent) { changed?(false) }
+    }
+
+    func makeNSView(context: Context) -> Surface { Surface() }
+    func updateNSView(_ view: Surface, context: Context) { view.changed = changed }
 }
 
 extension ShortcutRecorder {

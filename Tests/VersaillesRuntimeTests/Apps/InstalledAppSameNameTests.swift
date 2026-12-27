@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 @testable import VersaillesRuntime
-import VersaillesCore
+@testable import VersaillesCore
 
 /// "identity is unresolved or ambiguous: <app>" on the real Mac (20/12/2026, build 22:05).
 ///
@@ -82,6 +82,30 @@ struct InstalledAppSameNameTests {
         #expect(matcher.isNameContinued("safari technology") )
         #expect(!matcher.isNameContinued("Safari Technology Preview"))
         #expect(InstalledAppsCatalog(initialApps: apps).isApplicationNameContinued("Safari") == true)
+    }
+
+    /// Without its signs "Notepad++" is "notepad", which is what the table of Windows calls the Bloco de Notas.
+    @Test(arguments: ["Bloco de Notas", "Notepad"], [true, false])
+    func aNameWithSignsDoesNotAnswerForTheOneWithoutThem(_ shown: String, hasBoth: Bool) {
+        let notepad = InstalledApp(displayName: shown, bundleID: "c:\\w\\notepad.exe", path: "c:\\w\\notepad.exe",
+                                   alternateNames: [shown == "Notepad" ? "Bloco de Notas" : "Notepad", "notepad.exe"])
+        let other = InstalledApp(displayName: "Notepad++", bundleID: "c:\\a\\notepad++.exe", path: "c:\\a\\notepad++.exe", alternateNames: ["notepad++.exe"])
+        let catalog = InstalledAppsCatalog(initialApps: hasBoth ? [other, notepad] : [other], aliases: FastPathConfig.windowsAppAliases)
+        let engine = FastPathEngine(appResolver: catalog, system: .windows), now = Date()
+        func opened(_ text: String) -> [Action] {
+            let said = Transcript(id: UUID(), text: text, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "windows-parakeet")
+            return engine.evaluate(transcript: said, sessionOpen: true, snapshot: nil, lastActionLine: nil).actions
+        }
+        for text in ["abre o Bloco de Notas", "abre o bloco de notas aí", "open Notepad", "Open Notepad now."] {
+            #expect(opened(text) == [.openApplication(name: hasBoth ? shown : "Notepad++")], "\(text)")
+        }
+        for text in ["abre o Notepad++", "Open Notepad++.", "abre o app Notepad++", "open the Notepad++ app", "abre o Notepad++ aí"] { #expect(opened(text) == [.openApplication(name: "Notepad++")], "\(text)") }
+        for (text, app) in [("abre o bloco de notas e", hasBoth ? shown : "Notepad++"), ("open Notepad", hasBoth ? shown : "Notepad++"), ("abre o Notepad++", "Notepad++"),
+                            ("abre o Notepad++ e", "Notepad++"), ("abre o app Notepad++", "Notepad++"), ("open the Notepad++ app now", "Notepad++")] {
+            var live = LiveSpeechCoordinator(fastPath: engine, applicationNames: { catalog.snapshot().map(\.displayName) })
+            let said = Transcript(id: UUID(), text: text, isFinal: false, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "windows-parakeet")
+            #expect(live.atThePause(said).compactMap(\.application).map(\.displayName) == [app], "\(text)")
+        }
     }
 
     @Test func aNameThatNoInstalledAppStartsWithIsNeverContinued() {

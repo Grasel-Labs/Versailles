@@ -277,6 +277,8 @@ extension WindowsSessionAssembly {
         wake.testChanged = { [weak self] on in self?.stateLock.withLock { self?.voiceState.testsTheName = on } }
         wake.keyWatchingChanged = { [weak self] on in self?.input.setKeyWatching(on) }
         wake.hearsHere = { [weak self] in self?.hearsHere == true }
+        controller.isAnswerToTheLastRequest = { [weak self] in await self?.currentSession()?.lastTurnDid.isAnswered(by: $0) == true }
+        controller.takeBackTheLastRequest = { [weak self] in await self?.currentSession()?.lastTurnDid.takeBack() ?? false }
         wake.lastRequestOpened = { [weak self] in await self?.currentSession()?.lastTurnDid.hasOpened ?? false }
         wake.tellHow = { [weak self] in
             if let session = self?.currentSession() { await self?.tellHowToSpeakAgain(session) }
@@ -325,7 +327,7 @@ extension WindowsSessionAssembly {
         }
         controller.personLeft = { [weak self, weak wake] in
             wake?.inDoubt.leave()
-            self?.recentRequest.conversation.forget()
+            self?.recentRequest.conversation.personLeft()
             Task { await self?.leaveConversation() }
         }
         controller.passesWhenNobodyCanTell = { [weak self] (request: String) in

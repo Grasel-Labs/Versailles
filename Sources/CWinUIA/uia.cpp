@@ -60,6 +60,9 @@ struct ComPtr {
     explicit operator bool() const { return ptr != nullptr; }
 };
 
+// What Windows answered when UI Automation was made.
+HRESULT uiaMade = E_UNEXPECTED;
+
 IUIAutomation* sharedUIA() {
     static ComPtr<IUIAutomation> uia;
     static std::once_flag once;
@@ -69,8 +72,10 @@ IUIAutomation* sharedUIA() {
         CO_MTA_USAGE_COOKIE forGood;
         CoIncrementMTAUsage(&forGood);
         IUIAutomation* raw = nullptr;
-        if (SUCCEEDED(CoCreateInstance(__uuidof(CUIAutomation8), nullptr, CLSCTX_INPROC_SERVER, IID_IUIAutomation, reinterpret_cast<void**>(&raw)))
-            || SUCCEEDED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_IUIAutomation, reinterpret_cast<void**>(&raw)))) {
+        uiaMade = CoCreateInstance(__uuidof(CUIAutomation8), nullptr, CLSCTX_INPROC_SERVER, IID_IUIAutomation, reinterpret_cast<void**>(&raw));
+        if (FAILED(uiaMade))
+            uiaMade = CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_IUIAutomation, reinterpret_cast<void**>(&raw));
+        if (SUCCEEDED(uiaMade)) {
             uia.ptr = raw;
             // Windows waits twenty seconds for a program that stopped answering, for each question.
             ComPtr<IUIAutomation2> timed;
@@ -263,10 +268,25 @@ bool awaitPage(IUIAutomation* uia, IUIAutomationElement* root, HWND window, bool
     return page.isHere || page.isNone;
 }
 
+// Why the last reading of windows or of the desktop on this thread gave nothing.
+thread_local char whyNoSnapshot[96] = "";
+
+// Notes where it stopped, what Windows answered and after how long, and gives the NULL to answer with.
+char* noSnapshot(const char* where, HRESULT answered, ULONGLONG since) {
+    std::snprintf(whyNoSnapshot, sizeof whyNoSnapshot, "%s: 0x%08lX after %llu ms", where, static_cast<unsigned long>(answered),
+                  static_cast<unsigned long long>(GetTickCount64() - since));
+    return nullptr;
+}
+
 // A window, with the page it shows unless only the window matters. `isKnown`: whether that page came (`awaitPage`).
-bool windowElement(IUIAutomation* uia, uintptr_t hwnd, ComPtr<IUIAutomationElement>& root, bool withPage = true, bool* isKnown = nullptr) {
+// `answered`: what Windows said when asked for the window.
+bool windowElement(IUIAutomation* uia, uintptr_t hwnd, ComPtr<IUIAutomationElement>& root, bool withPage = true, bool* isKnown = nullptr,
+                   HRESULT* answered = nullptr) {
     const HWND window = reinterpret_cast<HWND>(hwnd);
-    if (!uia || !window || FAILED(uia->ElementFromHandle(window, root.out())) || !root) return false;
+    if (!uia || !window) return false;
+    const HRESULT found = uia->ElementFromHandle(window, root.out());
+    if (answered) *answered = found;
+    if (FAILED(found) || !root) return false;
     if (withPage) {
         const bool came = awaitPage(uia, root.get(), window, isKnown != nullptr);
         if (isKnown) *isKnown = came;
@@ -1157,11 +1177,16 @@ std::string elementsJson(const std::vector<NodeInfo>& nodes, bool truncated = fa
 
 // `over`: what the same program shows over `root` in windows apart, the front one first.
 char* snapshotJson(IUIAutomationElement* root, const uintptr_t* over, int overCount,
-                   int maxElements, int maxInPage, int maxDepth, int interactiveOnly, int includeOffscreen, int options = 0) {
+                   int maxElements, int maxInPage, int maxDepth, int interactiveOnly, int includeOffscreen, int options = 0,
+                   HRESULT* noWalker = nullptr) {
     IUIAutomation* uia = sharedUIA();
     if (!uia || !root) return nullptr;
     ComPtr<IUIAutomationTreeWalker> walker;
-    if (FAILED(uia->get_ControlViewWalker(walker.out())) || !walker) return nullptr;
+    const HRESULT walked = uia->get_ControlViewWalker(walker.out());
+    if (FAILED(walked) || !walker) {
+        if (noWalker) *noWalker = FAILED(walked) ? walked : E_POINTER;
+        return nullptr;
+    }
     const auto turn = rowsTurn(root);
     auto cache = makeCacheRequest(uia);
     ComPtr<IUIAutomationCondition> inView;
@@ -1779,15 +1804,27 @@ char* versailles_uia_snapshot_for_window(uintptr_t hwnd, int max_elements, int m
 
 char* versailles_uia_snapshot_for_windows(const uintptr_t* hwnds, int count, int max_elements, int max_in_page, int max_depth,
                                           int interactive_only, int include_offscreen, int options) {
+    const ULONGLONG since = GetTickCount64();
+    whyNoSnapshot[0] = '\0';
     try {
+        IUIAutomation* uia = sharedUIA();
+        if (!uia) return noSnapshot("no UI Automation", uiaMade, since);
         ComPtr<IUIAutomationElement> root;
+        HRESULT answered = E_INVALIDARG;
         // A look at the window alone does not wait for its page.
-        if (!hwnds || count < 1 || !windowElement(sharedUIA(), hwnds[0], root, max_depth != 0)) return nullptr;
-        return snapshotJson(root.get(), hwnds + 1, count - 1, max_elements, max_in_page, max_depth, interactive_only, include_offscreen, options);
+        if (!hwnds || count < 1 || !windowElement(uia, hwnds[0], root, max_depth != 0, nullptr, &answered))
+            return noSnapshot("window element", answered, since);
+        HRESULT noWalker = S_OK;
+        char* json = snapshotJson(root.get(), hwnds + 1, count - 1, max_elements, max_in_page, max_depth, interactive_only, include_offscreen,
+                                  options, &noWalker);
+        if (json) return json;
+        return FAILED(noWalker) ? noSnapshot("walker", noWalker, since) : noSnapshot("elements", E_OUTOFMEMORY, since);
     } catch (...) {
-        return nullptr;
+        return noSnapshot("exception", E_UNEXPECTED, since);
     }
 }
+
+const char* versailles_uia_why_no_snapshot(void) { return whyNoSnapshot; }
 
 char* versailles_uia_snapshot_of_element(const char* runtime_id, int max_elements, int max_depth) {
     try {
@@ -1800,14 +1837,20 @@ char* versailles_uia_snapshot_of_element(const char* runtime_id, int max_element
 }
 
 char* versailles_uia_snapshot_desktop(int max_elements, int max_in_page, int max_depth, int interactive_only, int include_offscreen) {
+    const ULONGLONG since = GetTickCount64();
+    whyNoSnapshot[0] = '\0';
     try {
         IUIAutomation* uia = sharedUIA();
-        if (!uia) return nullptr;
+        if (!uia) return noSnapshot("no UI Automation", uiaMade, since);
         ComPtr<IUIAutomationElement> root;
-        if (FAILED(uia->GetRootElement(root.out())) || !root) return nullptr;
-        return snapshotJson(root.get(), nullptr, 0, max_elements, max_in_page, max_depth, interactive_only, include_offscreen);
+        const HRESULT found = uia->GetRootElement(root.out());
+        if (FAILED(found) || !root) return noSnapshot("desktop element", found, since);
+        HRESULT noWalker = S_OK;
+        char* json = snapshotJson(root.get(), nullptr, 0, max_elements, max_in_page, max_depth, interactive_only, include_offscreen, 0, &noWalker);
+        if (json) return json;
+        return FAILED(noWalker) ? noSnapshot("walker", noWalker, since) : noSnapshot("elements", E_OUTOFMEMORY, since);
     } catch (...) {
-        return nullptr;
+        return noSnapshot("exception", E_UNEXPECTED, since);
     }
 }
 

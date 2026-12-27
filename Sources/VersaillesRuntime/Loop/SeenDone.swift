@@ -183,12 +183,19 @@ struct SeenDone {
 
     /// How many texts of the screen have one of these as their only number: the display of a calculator, and never its keys.
     static func displays(of results: Set<String>, on screen: AccessibilitySnapshot) -> Int {
-        screen.elements.filter { element in
-            guard [.staticText, .textField, .textArea].contains(element.role), let text = element.value ?? element.label ?? element.title else { return false }
-            let numbers = text.split(whereSeparator: \.isWhitespace).filter { $0.contains(where: \.isNumber) }
-            // Some displays write marks that are not seen around the number.
-            return numbers.count == 1 && results.contains(numbers[0].filter { $0.isNumber || ".,-−".contains($0) })
-        }.count
+        screen.elements.filter { onlyNumber(of: $0).map(results.contains) == true }.count
+    }
+
+    /// Whether some text of the screen has one number alone: there is a display to read.
+    static func showsANumber(on screen: AccessibilitySnapshot) -> Bool {
+        screen.elements.contains { onlyNumber(of: $0) != nil }
+    }
+
+    private static func onlyNumber(of element: ScreenElement) -> String? {
+        guard [.staticText, .textField, .textArea].contains(element.role), let text = element.value ?? element.label ?? element.title else { return nil }
+        let numbers = text.split(whereSeparator: \.isWhitespace).filter { $0.contains(where: \.isNumber) }
+        // Some displays write marks that are not seen around the number.
+        return numbers.count == 1 ? numbers[0].filter { $0.isNumber || ".,-−".contains($0) } : nil
     }
 }
 

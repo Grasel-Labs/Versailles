@@ -87,7 +87,7 @@ struct Bench {
 extension SettingsLine {
     var id: String? {
         switch self {
-        case let .toggle(id, _, _, _, _), let .option(id, _, _, _, _, _, _, _), let .list(id, _, _, _), let .text(id, _, _, _), let .secret(id, _, _),
+        case let .toggle(id, _, _, _, _), let .option(id, _, _, _, _, _, _, _), let .list(id, _, _, _), let .text(id, _, _, _, _, _), let .adder(id, _), let .chip(id, _, _, _), let .secret(id, _, _),
              let .button(id, _, _, _), let .icon(id, _, _, _), let .recorder(id, _, _, _, _), let .tabs(id, _, _), let .handle(id, _, _), let .paragraph(id, _, _, _), let .search(id, _, _, _, _, _, _): id
         default: nil
         }
@@ -145,9 +145,16 @@ extension SettingsLine {
             "privacy.history": { PrivacySettings.isUsingBrowserHistory(in: $0.defaults) ? "1" : "0" },
             "privacy.log": { $0.defaults.bool(forKey: FailureLogStore.defaultsKey) ? "1" : "0" },
         ]
-        read["confirm.withoutShortcut"] = { UserDefaultsConfirmationPreferencesStore(defaults: $0.defaults).load().asksWithoutShortcut ? "1" : "0" }
-        for category in ConfirmationCategory.allCases {
-            read["confirm.\(category.rawValue)"] = { UserDefaultsConfirmationPreferencesStore(defaults: $0.defaults).load().asks(before: category) ? "1" : "0" }
+        for category in ConfirmationCategory.visible {
+            if category == .sendOrPublish {
+                read["confirm.\(category.rawValue)"] = {
+                    UserDefaultsConfirmationPreferencesStore(defaults: $0.defaults).load().asksWhenSaidWithoutShortcut ? "1" : "0"
+                }
+            } else {
+                read["confirm.\(category.rawValue)"] = {
+                    UserDefaultsConfirmationPreferencesStore(defaults: $0.defaults).load().asks(before: category) ? "1" : "0"
+                }
+            }
         }
         return read
     }()
@@ -169,6 +176,7 @@ extension SettingsLine {
             let chosen = switch id {
             case "tts.voice": "exemplo"
             case "wake.phrase:2": "Outro exemplo"
+            case "followUp.seconds": "45"
             default: line.another
             }
             guard let value = chosen else { continue }
@@ -182,14 +190,17 @@ extension SettingsLine {
             let lhs = editsVoiceProvider ? linesOutsideProviders(before) : before
             let rhs = editsVoiceProvider ? linesOutsideProviders(after) : after
             // There is something to restore now, "Enviar ou publicar" holds the line below it: `WindowsConfirmationsPageTests`,
+            // the time to go on listening is off with its switch,
             // and the test of the name no longer asks for its switch: `WindowsWakeTestTests`.
             if id == "words" {
-                let withoutWord = rhs.filter { $0 != .row(value) && $0.id != "words.remove:\(value)" }
+                var withoutWord = rhs
+                if let word = rhs.firstIndex(where: { $0.id == "words.remove:\(value)" }) { withoutWord.removeSubrange(word - 1...word) } // and its row
                 let onlyWords = zip(lhs, withoutWord).allSatisfy { $0 == $1 || $0.id == "words" }
                 #expect(lhs.count == withoutWord.count && onlyWords, "\(id)")
             } else {
-                let isAlone = zip(lhs, rhs).allSatisfy { $0 == $1 || [id, "confirm.restore", "privacy.report", "privacy.log.delete"].contains($0.id) }
-                #expect(lhs.count == rhs.count && (isAlone || ["confirm.sendOrPublish", "wake.enabled"].contains(id)), "\(id)")
+                let removal = id.replacingOccurrences(of: "wake.phrase:", with: "wake.phrase.remove:") // it says which phrase it takes away
+                let isAlone = zip(lhs, rhs).allSatisfy { $0 == $1 || [id, "confirm.restore", "privacy.report", "privacy.log.delete", removal].contains($0.id) }
+                #expect(lhs.count == rhs.count && (isAlone || ["confirm.sendOrPublish", "wake.enabled", "followUp.enabled", "followUp.seconds"].contains(id)), "\(id)")
             }
             if case let .toggle(_, on, _, _, _) = line { await bench.settings.take("\(id)\t\(on ? "1" : "0")") }
         }
@@ -220,7 +231,7 @@ extension SettingsLine {
         let bench = try Bench()
         defer { bench.end() }
         let factory = await bench.settings.lines
-        await bench.settings.take("confirm.payOrBuy\t1")
+        await bench.settings.take("confirm.payOrBuy\t0")
         await bench.settings.take("confirm.deletePermanently\t0")
         #expect(await bench.settings.lines != factory)
         await bench.settings.take("confirm.restore\t")
@@ -413,7 +424,7 @@ extension SettingsLine {
         await bench.settings.show()
         let lines = await bench.settings.lines
         #expect(lines.contains(.toggle("voice.alwaysReady", false, side: .left)))
-        #expect(lines.contains { if case let .note(text) = $0 {
+        #expect(lines.contains { if case let .note(text, _) = $0 {
             text.contains("Recomendamos a Parakeet v3") && text.contains("menos de meio segundo")
                 && text.contains("1,8–3,9") && text.contains("demora mais")
         } else { false } })
@@ -429,7 +440,7 @@ extension SettingsLine {
         defer { smallBench.end() }
         await smallBench.settings.show()
         let smallLines = await smallBench.settings.lines
-        #expect(smallLines.contains { if case let .note(text) = $0 { text.contains("at least 6 GB") } else { false } })
+        #expect(smallLines.contains { if case let .note(text, _) = $0 { text.contains("at least 6 GB") } else { false } })
     }
 
     /// With a request under way, the model it uses takes long to leave. The window goes on.
@@ -524,17 +535,38 @@ extension SettingsLine {
         #expect(await !bench.settings.lines.contains(why))
     }
 
-    /// On a Mac the time is any number of seconds.
-    @Test func aSavedTimeThatIsNotAChoiceIsOne() async throws {
+    /// What is agreed to by turning a switch on is under it, outside its row: a screen reader has to say it with the switch.
+    @Test func whatTurningASwitchOnMeansIsSaidWithIt() async throws {
+        let bench = try Bench()
+        defer { bench.end() }
+        await bench.settings.show(welcome: false)
+        let lines = await bench.settings.lines
+        for id in ["privacy.log", "privacy.history", "provider.localOnly"] {
+            let after = try #require(lines.firstIndex { $0.id == id }) + 1
+            let next = lines[after...].first { if case .note = $0 { true } else if case .row = $0 { true } else { false } }
+            guard case let .note(words, explains) = next else { Issue.record("\(id) has no words"); continue }
+            #expect(explains && !words.isEmpty, "\(id)")
+        }
+    }
+
+    /// As on the Mac, the time is any number of seconds from 10 to 300.
+    @Test func theTimeToGoOnListeningIsANumber() async throws {
         let bench = try Bench()
         defer { bench.end() }
         bench.defaults.set(45, forKey: WakeSettings.followUpSecondsKey)
-        let list = await bench.settings.lines.first { $0.id == "followUp.seconds" }
-        guard case let .list(_, value, _, choices) = list else { Issue.record("no list"); return }
-        #expect(value == "45")
-        #expect(choices.map(\.title) == ["15 segundos", "30 segundos", "45 segundos", "1 minuto", "2 minutos", "5 minutos"])
-        await bench.take("followUp.seconds\t999999", "followUp.seconds\tmuito")
-        #expect(WakeSettings.load(from: bench.defaults).followUpSeconds == 300)
+        func field(_ value: String, enabled: Bool = true) -> SettingsLine { .text("followUp.seconds", value: value, width: 66, enabled: enabled) }
+        let lines = await bench.settings.lines
+        #expect(lines.contains(.row("Tempo (segundos)", "10–300", on: .inline)) && lines.contains(field("45")))
+        // Before it is on: whom it hears, and where the words may go.
+        let said = lines.compactMap { if case let .row(title, detail, _, _) = $0, title == "Continuar ouvindo depois do pedido" { detail } else { nil } }.first ?? ""
+        #expect(said.contains("Por 45 segundos") && said.contains("mesmo a outra pessoa, pode ir com a tela ao modelo de texto"), "\(said)")
+        for (typed, saved) in [(" 90 ", 90), ("999999", 300), ("muito", 300), ("1", 10)] {
+            await bench.take("followUp.seconds\t\(typed)")
+            #expect(WakeSettings.load(from: bench.defaults).followUpSeconds == saved)
+            #expect(await bench.settings.lines.contains(field("\(saved)")), "what is not a time gives its place to the one that is saved")
+        }
+        await bench.take("followUp.enabled\t0")
+        #expect(await bench.settings.lines.contains(field("10", enabled: false)))
     }
 
     @Test func theWordsAreCleanedAndWhatDoesNotFitIsSaid() async throws {
@@ -545,9 +577,9 @@ extension SettingsLine {
         await bench.take("words\t GitHub ,, Fulana\r\nde Exemplo, github, -")
         #expect(PersonalWords.load(from: bench.defaults).words == ["GitHub", "Fulana", "de Exemplo"])
         var lines = await bench.settings.lines
-        #expect(lines.contains(.icon("words.remove:GitHub", "Remover “GitHub”", .remove)))
-        #expect(lines.contains(.icon("words.remove:Fulana", "Remover “Fulana”", .remove)))
-        #expect(lines.contains(.icon("words.remove:de Exemplo", "Remover “de Exemplo”", .remove)))
+        #expect(lines.contains(.chip("words.remove:GitHub", word: "GitHub", name: "Remover “GitHub”")))
+        #expect(lines.contains(.chip("words.remove:Fulana", word: "Fulana", name: "Remover “Fulana”")))
+        #expect(lines.contains(.chip("words.remove:de Exemplo", word: "de Exemplo", name: "Remover “de Exemplo”")))
         #expect(lines.contains(.text("words", value: "-", width: 200, hint: "Outra palavra")))
         #expect(lines.contains(.status(.bad, "Falta uma letra ou um número.")))
         #expect(bench.asked.take() == ["session"])
@@ -557,7 +589,7 @@ extension SettingsLine {
         #expect(PersonalWords.load(from: bench.defaults).words == ["GitHub", "Fulana", "de Exemplo"])
         lines = await bench.settings.lines
         #expect(lines.contains(.status(.plain, "GitHub já está na lista.")))
-        #expect(lines.contains(.row("GitHub", "Já está na lista.")))
+        #expect(lines.contains(.chip("words.remove:GitHub", word: "GitHub", name: "Remover “GitHub”", lit: true)))
         #expect(bench.asked.take().isEmpty)
 
         // A word over the maximum length stays in the draft with its reason.
@@ -569,14 +601,19 @@ extension SettingsLine {
         // Removing a word updates the list and rebuilds the session.
         await bench.take("words.remove:Fulana\t")
         #expect(PersonalWords.load(from: bench.defaults).words == ["GitHub", "de Exemplo"])
-        #expect(await !bench.settings.lines.contains(.icon("words.remove:Fulana", "Remover “Fulana”", .remove)))
+        #expect(await !bench.settings.lines.contains(.chip("words.remove:Fulana", word: "Fulana", name: "Remover “Fulana”")))
         #expect(bench.asked.take() == ["session"])
 
-        // Filling to the limit hides the field, collapses past 12 with Show All / Show Fewer, and re-enables after remove.
+        // Backspace in the empty field takes the newest away, and of an empty list, nothing.
+        await bench.take("words\tNova", "words.add\tnewest")
+        #expect(PersonalWords.load(from: bench.defaults).words == ["GitHub", "de Exemplo"])
+        _ = bench.asked.take()
+
+        // Filling to the limit turns the field off, collapses past 24 with Show All / Show Fewer, and re-enables after remove.
         await bench.take("words\t\((1...105).map { "palavra\($0)" }.joined(separator: ","))")
         #expect(PersonalWords.load(from: bench.defaults).words.count == PersonalWords.maximumCount)
         lines = await bench.settings.lines
-        #expect(lines.contains(.status(.plain, "Lista cheia")))
+        #expect(lines.contains(.text("words", value: "", width: 200, hint: "Lista cheia", enabled: false)))
         #expect(lines.contains(.button("words.more", "Mostrar todas as 100")))
         #expect(lines.filter { $0.id?.hasPrefix("words.remove:") == true }.count == WindowsPersonalWordsEditor.shownAtFirst)
 
@@ -587,7 +624,7 @@ extension SettingsLine {
 
         await bench.take("words.remove:GitHub\t")
         #expect(PersonalWords.load(from: bench.defaults).words.count == PersonalWords.maximumCount - 1)
-        #expect(await bench.settings.lines.contains { $0.id == "words" })
+        #expect(await bench.settings.lines.contains(.text("words", value: "", width: 200, hint: "Outra palavra")))
 
         // Closing drops transient notices while keeping saved words.
         await bench.take("words\t---", "window.closed\t")
@@ -620,7 +657,7 @@ extension SettingsLine {
         #expect(WakeSettings.load(from: bench.defaults, preferredLanguages: ["pt-BR"]).phrases == ["Versailles", "Oi Versailles"])
         #expect(changed.take().isEmpty)
         let invalidLines = await bench.settings.lines
-        #expect(invalidLines.contains(.text("wake.phrase:1", value: "oi", width: 260, hint: "Ex.: Versailles")))
+        #expect(invalidLines.contains(.text("wake.phrase:1", value: "oi", width: 260, hint: "Ex.: Versailles", name: "Frase 1")))
         #expect(invalidLines.contains(.status(.bad, WakeSettingsText.problem(.noNameWord, preferredLanguages: ["pt-BR"]))))
 
         // Duplicate draft resolves automatically when the conflicting row is removed.
@@ -638,11 +675,11 @@ extension SettingsLine {
             await bench.take("\(newest)\tChamada\(number)")
         }
         #expect(WakeSettings.load(from: bench.defaults, preferredLanguages: ["pt-BR"]).phrases.count == WakeSettings.maximumPhrases)
-        #expect(await bench.settings.lines.contains(.button("wake.phrase.add", "Adicionar frase", enabled: false)))
+        #expect(await bench.settings.lines.contains(.button("wake.phrase.add", "Adicionar frase", .add, enabled: false)))
 
         await bench.take("wake.phrase.restore\t")
         #expect(WakeSettings.load(from: bench.defaults, preferredLanguages: ["pt-BR"]).phrases == ["Versailles", "Oi Versailles"])
-        #expect(await bench.settings.lines.contains(.button("wake.phrase.add", "Adicionar frase", enabled: true)))
+        #expect(await bench.settings.lines.contains(.button("wake.phrase.add", "Adicionar frase", .add, enabled: true)))
 
         await bench.take("wake.phrase.add\t", "window.closed\t")
         #expect(await bench.settings.lines.filter { $0.id?.hasPrefix("wake.phrase:") == true }.count == 2)

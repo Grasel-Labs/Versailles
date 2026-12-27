@@ -46,7 +46,7 @@ struct InvocationVoiceReleaseTests {
                             releases: Releases) -> InvocationPanelController {
         InvocationPanelController(
             model: model, voice: voice, coordinator: QuietCoordinator(),
-            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: .seconds(30),
+            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: UnexercisedClocks.failureHold,
             watchdogSleep: UnexercisedClocks.watchdogSleep, present: {}, dismiss: {}, announce: { _ in }, voiceNotNeeded: { releases.record($0) })
     }
 

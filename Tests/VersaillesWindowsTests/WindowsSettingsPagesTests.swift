@@ -141,6 +141,8 @@ extension WindowsPillTests {
             let expected = ["BUTTON", "COMBOBOX", "EDIT", "LISTBOX"].flatMap(settings.controls).filter { IsWindowEnabled($0) }.filter { control in
                 // Of the two halves of a handle, Tab goes to the first: the arrows move the row both ways.
                 if ["Mover para baixo", "Move Down"].contains(settings.text(control)) { return false }
+                // Of the saved words, Tab goes to one, and the arrows to the others.
+                if ["Remover “", "Remove “"].contains(where: settings.text(control).hasPrefix) { return GetWindowLongW(control, GWL_STYLE) & WS_TABSTOP != 0 }
                 let isOption = GetWindowLongW(control, GWL_STYLE) & BS_TYPEMASK == BS_AUTORADIOBUTTON
                 return !isOption || SendMessageW(control, UINT(BM_GETCHECK), 0, 0) == LRESULT(BST_CHECKED)
             }

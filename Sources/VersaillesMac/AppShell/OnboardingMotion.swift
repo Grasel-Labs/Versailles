@@ -22,15 +22,18 @@ struct SetupGeometry {
 @MainActor @Observable
 final class SetupPresentation {
     var providers = ProviderSelection()
-    var tab = SettingsTab.providers
+    var tab = SettingsTab.providers {
+        didSet { if tab != oldValue { keycaps.reset() } }
+    }
     var geometry: SetupGeometry?
     var start: TimeInterval = 0
     var closing = false
     var expanded = true
     var glassVisible = true
     var contentVisible = true
-    var visible = false
-    var key = false
+    var visible = false { didSet { if !visible { keycaps.reset() } } }
+    var key = false { didSet { if !key { keycaps.reset() } } }
+    let keycaps = ShortcutKeyPreview()
     var optionDown = false
     var pointer = CGPoint(x: 516, y: 70)
     /// The voice page goes to "Acionar pela voz", once.

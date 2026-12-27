@@ -89,6 +89,8 @@ final class ItemMac: @unchecked Sendable {
     var after: ((ItemMac, Action) -> Void)?
     /// Runs as the screen is about to be read whole.
     var whileReading: ((ItemMac) async -> Void)?
+    /// Runs once it was read, before whoever asked has it.
+    var afterReading: ((ItemMac) async -> Void)?
 
     init(front: String, _ apps: [App]) {
         self.apps = apps
@@ -243,7 +245,18 @@ final class ItemMac: @unchecked Sendable {
 extension ItemMac: Observer {
     func currentObservation() async throws -> ObservationUpdate {
         await whileReading?(self)
-        return screen
+        let read = screen
+        await afterReading?(self)
+        return read
+    }
+    /// As the real one: nothing when Versailles itself is in front.
+    func frontNow() async -> ObservationUpdate? {
+        lock.withLock {
+            guard !ownIsInFront else { return nil }
+            let app = apps[index(order[0])!].ref
+            return ObservationUpdate(snapshot: AccessibilitySnapshot(app: app, elements: [], capturedAt: Date(timeIntervalSince1970: 1_700_000_000)),
+                                     metadata: ObservationMetadata(focusedApp: app))
+        }
     }
     func reobserve(after action: Action) async throws -> ObservationUpdate { try await currentObservation() }
 

@@ -2,7 +2,7 @@ import Foundation
 
 /// The real-time clocks of `InvocationPanelController` that a test does not exercise.
 ///
-/// The microphone and audio watchdogs and the idle timer wait on real time. On a stalled CI machine (a busy
+/// The microphone and audio watchdogs, the idle timer and the close of a shown error wait on real time. On a stalled CI machine (a busy
 /// cooperative pool kept the fake microphone from returning for more than 5 s) they expired before the event the
 /// test was waiting for, and the pill showed "O microfone não respondeu" instead of the typing field. A test that
 /// checks one of these clocks passes its own limit or gate; every other test hands them these, which end only
@@ -15,6 +15,10 @@ enum UnexercisedClocks {
 
     /// For `idleTimeout`: a timer that is armed (tests may check that) but never runs out during a test.
     static let idleTimeout: Duration = .seconds(86_400)
+
+    /// For `failureHold`: the error stays in the pill until the test closes it. With 30 s, a stalled machine closed
+    /// it before a test that was still looking at it got to do so.
+    static let failureHold: Duration = .seconds(86_400)
 
     /// For `voiceLimit`: how long the panel waits for the end of the speech before it says transcription failed.
     static let voiceLimit: Duration = .seconds(86_400)

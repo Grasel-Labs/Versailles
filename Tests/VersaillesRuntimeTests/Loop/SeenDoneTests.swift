@@ -204,8 +204,8 @@ struct SeenDoneTests {
         #expect(run.errors.count == 1, "and the person is told")
     }
 
-    @Test("No result yet, another one, one that was there before, or one the display cuts", arguments: [
-        ("abre o app Calculadora e faz 12 vezes 8", "type \"12*8\"", "96", "0"), ("abre o app Calculadora e faz 12 vezes 8", "type \"12*9=\"", "108", "0"),
+    // With another number on the display the end is doubted too (`CalculatorEndTests`).
+    @Test("A result that was there before, one the display cuts, or more to do", arguments: [
         ("abre o app Calculadora e faz 12 vezes 8", "type \"12*8=\"", "96", "96"), ("abre o app Calculadora e faz 10 dividido por 3", "type \"10/3=\"", "3,3333333", "0"),
         ("abre o app Calculadora e faz 12 vezes 8 e copia o resultado", "type \"12*8=\"", "96", "0"), ("open the app Calculator and do 12 times 8 and then add 3", "type \"12*8=\"", "96", "0"),
         ("abre o app Calculadora, me diz quanto é 12 vezes 8", "type \"12*8=\"", "96", "0"),
@@ -308,7 +308,7 @@ struct MacInFront {
                       frame: frame, isEnabled: true, actions: role == .button ? ["AXPress"] : [], parent: parent.map(ElementID.init(rawValue:)), app: app)
     }
 
-    private static func screen(_ app: AppRef, _ title: String, _ elements: [ScreenElement]) -> AccessibilitySnapshot {
+    static func screen(_ app: AppRef, _ title: String, _ elements: [ScreenElement]) -> AccessibilitySnapshot {
         AccessibilitySnapshot(app: app, windowTitle: title, elements: elements, capturedAt: Date(), focusedElement: elements.first { $0.isFocused }?.id)
     }
 
