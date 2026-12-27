@@ -1238,7 +1238,7 @@ public actor SessionCoordinator {
     }
 
     /// The person left: what stops says so, in the words of every other refusal for the screen. `nil`: the screen is not
-    /// known to be locked, as with its display off or the session gone to another computer.
+    /// known to be locked, as asleep or with the session gone to another computer.
     public func interrupt(for reason: ScreenOutOfReach?) async {
         await interrupt(source: .safety, keepsMicrophone: false, saying: reason?.message() ?? ScreenOutOfReach.awayMessage(), stop: Date())
     }

@@ -386,10 +386,7 @@ public final class WakeController {
             await release()
             return
         }
-        presence.start { [weak self] present in
-            if !present { self?.personLeft() }
-            self?.reconcile()
-        }
+        presence.start(changed: { [weak self] _ in self?.reconcile() }, personLeft: { [weak self] in self?.personLeft() })
         guard presence.isPresent else {
             await release()
             return

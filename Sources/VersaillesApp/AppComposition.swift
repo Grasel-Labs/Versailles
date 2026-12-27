@@ -77,7 +77,11 @@ final class AppComposition {
     private var wake: WakeController?
     private let wakePresence = SessionPresence()
     /// The conversation ends with the person gone, however the requests were made.
-    private lazy var conversationEnd = ConversationEnd(of: assembly.recentRequest.conversation)
+    private lazy var conversationEnd = ConversationEnd(of: assembly.recentRequest.conversation, personLeft: { [weak self] in
+        guard let self else { return }
+        invocation?.personLeft()
+        if running { stop() }
+    })
     /// The open invocation was called by voice, and whether a request came of it.
     private var calledByVoice = false
     /// For the rest of a sentence whose start ran at a pause.
@@ -784,7 +788,8 @@ final class AppComposition {
                 }
                 if practice { await current.start(monitorVoice: false) } else { await controller.prepareVoice() }
                 let stream = await events.subscribe()
-                guard !practice || model.spokenTest.isOn, invocationGate.isCurrent(ticket), invocation?.isActive != true, !earlyCall.wasClosed else {
+                guard !practice || model.spokenTest.isOn, invocationGate.isCurrent(ticket), invocation?.isActive != true, !earlyCall.wasClosed,
+                      !conversationEnd.personIsAway else {
                     ShortcutTrace.log("invocation discarded: preparation was abandoned", level: .warning)
                     return
                 }
