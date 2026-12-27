@@ -33,7 +33,7 @@ final class WindowsParakeet: @unchecked Sendable {
             load: { folder, threads, penalty in VoiceModelIndex.open(folder) { versailles_win_parakeet_load(folder, threads, penalty, $0) } },
             lastFault: { versailles_win_parakeet_last_fault() },
             unload: { versailles_win_parakeet_unload($0) },
-            read: { current, samples, sampleRate in
+            read: { current, samples, sampleRate in ProofName.read(samples, sampleRate) { samples in
                 var textPtr: UnsafeMutablePointer<CChar>?
                 var confidence: Double = -1
                 var marksPtr: UnsafeMutablePointer<Float>?
@@ -69,7 +69,7 @@ final class WindowsParakeet: @unchecked Sendable {
                     wordMarks: marks,
                     wordMinLogProbs: minLogs
                 )
-            }
+            } }
         )
     }
 
@@ -725,6 +725,7 @@ struct WindowsOnDeviceParakeetProvider: OnDeviceSpeechRecognizing {
     /// Periodic partials remain enabled so utterances longer than `verifyWindow` (3 s) are not dropped without text.
     static let wakePartials: ParakeetPartialPolicy = {
         var policy = ParakeetPartialPolicy.standard
+        guard ProofName.way == .today else { return policy }
         policy.interval = .milliseconds(1_500)
         policy.pause = .seconds(10)
         return policy

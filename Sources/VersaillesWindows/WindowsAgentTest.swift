@@ -68,6 +68,8 @@ public struct WindowsAgentTest: Sendable {
             throw VersaillesError.unsupported("Windows has no voice of Apple: leave \(AgentTestOptions.voiceFlag) out, or ask for parakeet")
         }
         self.options = options
+        UserDefaults.standard.set(SpeechLanguage.portuguese.rawValue, forKey: SpeechLanguage.defaultsKey)
+        WindowsTrace.log("proof: way=\(ProofName.way.rawValue) opening=\(ProofName.opening.count) cores=\(ProcessInfo.processInfo.processorCount) threads=\(WindowsParakeet.threadCount())")
         recording = try options.audio.map { audio in
             // On the clock of the Windows microphone: what joins two openings compares both.
             AgentTestAudioInput(room: AgentTestRoom(recording: try AgentTestWAV.load(audio.file), hostTime: WindowsAudioInput.hostTimeNanos))
