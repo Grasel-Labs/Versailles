@@ -16,10 +16,11 @@ private final class MouseTestRouter: TurnRouter, @unchecked Sendable {
     func speculate(transcript: Transcript, context: RoutingContext) async -> PreparedRoute? { nil }
     func cancelSpeculation() async {}
     func route(transcript: Transcript, context: RoutingContext) async throws -> TurnRoute {
-        .local(steps: steps)
+        try await Task.sleep(for: .seconds(30))
+        return .local(steps: steps)
     }
     func route(transcript: Transcript, context: RoutingContext, preparedRoute: PreparedRoute?) async throws -> TurnRoute {
-        .local(steps: steps)
+        try await route(transcript: transcript, context: context)
     }
 }
 
@@ -117,6 +118,70 @@ struct WindowsMouseMoveInterruptTests {
             try? await Task.sleep(for: .milliseconds(20))
         }
         return false
+    }
+
+    private func oldWaitUntil(_ condition: @escaping @Sendable () async -> Bool) async -> Bool {
+        for _ in 0..<250 {
+            if await condition() { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return false
+    }
+
+    @Test("BEFORE, the test as on main", .timeLimit(.minutes(1)))
+    func oldSessionInterruptsOnRealMove() async throws {
+        let (assembly, dir) = try makeAssembly()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let waitStep = ActionStep(id: UUID(), action: .wait(milliseconds: 5_000), origin: .fastPath)
+        let secondStep = ActionStep(id: UUID(), action: .wait(milliseconds: 50), origin: .fastPath)
+        var hooks = WindowsSessionAssembly.TestHooks()
+        hooks.router = MouseTestRouter(steps: [waitStep, secondStep])
+        hooks.observer = NotepadInFront()
+        hooks.silent = true
+        assembly.use(hooks)
+
+        let events = await assembly.eventBus.subscribe()
+        let collected = OSAllocatedUnfairLock<[AgentEvent]>(initialState: [])
+        let collector = Task {
+            for await event in events {
+                collected.withLock { $0.append(event) }
+            }
+        }
+        defer { collector.cancel() }
+
+        await assembly.start()
+        defer { Task { await assembly.stop() } }
+
+        let runTask = Task { await assembly.submitText("executa passo") }
+        let acting = await oldWaitUntil {
+            collected.withLock { $0.contains { if case .stepProposed(waitStep) = $0 { true } else { false } } }
+        }
+        #expect(acting)
+
+        var filter = makeFilter(at: (300, 300))
+        func feed(_ x: Int32, _ y: Int32, flags: UInt32 = 0, extra: UInt = 0, at ms: Int64) {
+            let kind = versailles_win_hooks_classify_mouse(&filter, Self.move, x, y, flags, extra, ms, 96)
+            if kind >= 0 {
+                assembly.input.hub.deliver(kind: Int(kind), x: Double(x), y: Double(y), timestampMs: ms)
+            }
+        }
+
+        // Own app move, zero-displacement WM_MOUSEMOVE, and optical tremor must not interrupt.
+        feed(700, 450, flags: Self.injected, extra: Self.tag, at: 100)
+        feed(700, 450, at: 150)
+        feed(701, 451, at: 200)
+        feed(702, 449, at: 250)
+        try? await Task.sleep(for: .milliseconds(80))
+        #expect(await assembly.currentSession()?.state == .acting)
+
+        // Real user move past the deadzone interrupts with .userMouse and prevents the second step.
+        feed(720, 450, at: 300)
+        await runTask.value
+
+        let seen = collected.withLock { $0 }
+        #expect(seen.contains(.interrupted(.userMouse)))
+        #expect(!seen.contains { if case .stepProposed(secondStep) = $0 { true } else { false } })
     }
 
     // MARK: - Low-level mouse filter (hooks.cpp)
