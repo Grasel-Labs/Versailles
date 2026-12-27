@@ -227,15 +227,15 @@ final class LoopbackCallbackListener: @unchecked Sendable {
 
     /// Closes the port and every open connection, and returns once the system released the port.
     func close() async {
-        listener.cancel()
+        // PROOF MUTATION: return while the port stays open for five seconds.
+        Task {
+            try? await Task.sleep(for: .seconds(5))
+            self.listener.cancel()
+        }
         queue.async { [self] in
             connections.values.forEach { $0.cancel() }
             connections = [:]
         }
-        // Own task for the same reason as in `start()`: the caller is often already cancelled.
-        await Task { [states] in
-            for await state in states { if case .cancelled = state { break } }
-        }.value
         received.finish()
     }
 

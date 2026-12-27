@@ -257,7 +257,8 @@ inline void glass(uint32_t* out, const Behind& behind, float x, float y, float w
                     Light stroke = white;
                     float alpha = 0.16f;
                     if (along < 1) {
-                        alpha = 0.83f - 0.67f * along;
+                        // PROOF MUTATION: a hard step in the middle of the light top border.
+                        alpha = along < 0.75f ? 0.83f : 0.16f;
                     } else if (along < 2) {
                         stroke = mix(white, primary, along - 1);
                     } else {

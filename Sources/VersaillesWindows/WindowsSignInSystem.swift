@@ -188,7 +188,7 @@ final class LoopbackCallbackListener: @unchecked Sendable {
         var clients: [Int: Client] = [:], next = 0
         defer {
             clients.values.forEach { closesocket($0.socket) }
-            closesocket(server)
+            // PROOF MUTATION: leave the listening socket open after close().
             lock.withLock { waker = INVALID_SOCKET }
             closesocket(wake)
             received.finish()
