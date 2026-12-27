@@ -242,9 +242,13 @@ jobs:
         timeout-minutes: 10
         if: runner.os == 'Windows'
         run: scripts\build-windows.cmd test --build-system native --skip-build --event-stream-output-path events-providers.jsonl --filter VersaillesProvidersTests
+      # 8 at once, twice the cores: with the 64 of the job this step took up to 571 of its 600 seconds, and single
+      # tests stayed open for more than 5 minutes, long enough to hit their own time limits.
       - name: Test VersaillesRuntimeTests
-        timeout-minutes: 10
+        timeout-minutes: 15
         if: runner.os == 'Windows'
+        env:
+          SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 8
         run: scripts\build-windows.cmd test --build-system native --skip-build --event-stream-output-path events-runtime.jsonl --filter VersaillesRuntimeTests --skip wordsThatKeepChangingNeverPayForADraft
       - name: Test VersaillesWindowsTests, except the ones that open windows
         timeout-minutes: 10
