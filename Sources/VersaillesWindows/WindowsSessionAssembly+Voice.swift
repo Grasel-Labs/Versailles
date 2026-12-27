@@ -35,6 +35,8 @@ extension WindowsSessionAssembly {
         let assistantSpeakers: AssistantSpeakers
         /// Lowers the sound of the computer while the person speaks, and gives it back.
         let volume = ListeningVolume()
+        /// A request to the cloud that did not get there, remembered from one session to the next.
+        let network = NetworkLoss()
         let models: WindowsVoiceModels
 
         init(microphone: any AudioInput, models: WindowsVoiceModels) {
@@ -165,6 +167,7 @@ extension WindowsSessionAssembly {
         if let problem = error as? VoiceProblem {
             return problem.message(preferredLanguages: preferredLanguages, on: .windows)
         }
+        if let warning = OfflineSpeechToText.warning(for: error) { return warning }
         if let versailles = error as? VersaillesError {
             switch versailles {
             case .permissionDenied(.microphone):
@@ -213,13 +216,16 @@ extension WindowsSessionAssembly {
         let test = stateLock.withLock { self.test }
         let elsewhere = await registry.speechToTextProvider()
         let local = localSpeechToText(reserve: elsewhere)
-        let speechToText = test.recognizer ?? local?.request ?? (test.hearsOnThisComputer ? nil : elsewhere) ?? UnavailableSpeechToTextProvider()
+        let speechToText = test.recognizer ?? local?.request ?? (test.hearsOnThisComputer ? nil : onItsOwn(elsewhere)) ?? UnavailableSpeechToTextProvider()
         if install { VoiceInTheRoom.compareWords(with: speechToText) }
         // For the test as for the app: whoever may ask the internet hears only the request.
         let onlyHere: (any OnDeviceSpeechRecognizing)? = test.recognizer == nil ? local?.waiting : (test.recognizer as? WindowsParakeetProvider)?.onlyHere
         let here = WindowsParakeetProvider.knows(Self.speechLocale()) ? onlyHere : nil
         let chosenVoice = await registry.textToSpeechProvider()
-        let textToSpeech = test.textToSpeech ?? chosenVoice ?? WindowsTextToSpeechProvider()
+        let withWindowsBehind: (any TextToSpeechProvider)? = chosenVoice.map {
+            OfflineTextToSpeech($0, here: WindowsTextToSpeechProvider(), network: voice.network)
+        }
+        let textToSpeech = test.textToSpeech ?? withWindowsBehind ?? WindowsTextToSpeechProvider()
         let memory = voiceMemory ?? MicrophoneVoiceMemory()
         let called = CalledVoiceIO(VoicePipeline(dependencies: .init(
             audioInput: listening.requests,
@@ -275,10 +281,15 @@ extension WindowsSessionAssembly {
         if speech == nil {
             let test = stateLock.withLock { self.test }
             let elsewhere = await buildRegistry().speechToTextProvider()
-            speech = test.recognizer ?? localSpeechToText(reserve: elsewhere)?.request ?? (test.hearsOnThisComputer ? nil : elsewhere)
+            speech = test.recognizer ?? localSpeechToText(reserve: elsewhere)?.request ?? (test.hearsOnThisComputer ? nil : onItsOwn(elsewhere))
             if let speech { stateLock.withLock { voiceState.speechToText = speech } }
         }
         await (speech as? any SpeechPrewarming)?.prepareForListening(locale: Self.speechLocale())
+    }
+
+    /// The recognizer from Settings as the only one: with no network nobody is behind it, and the listening says so.
+    private func onItsOwn(_ cloud: (any SpeechToTextProvider)?) -> (any SpeechToTextProvider)? {
+        cloud.map { OfflineSpeechToText($0, here: { nil }, network: voice.network) }
     }
 
     /// The model chosen for this computer, in front of the recognizer from Settings if there is one. With none in use,

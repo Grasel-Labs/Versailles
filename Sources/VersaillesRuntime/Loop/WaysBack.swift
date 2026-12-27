@@ -26,6 +26,8 @@ struct WaysBack: Sendable {
         var frontBefore: AppRef?
     }
 
+    /// The transcript of the turn. One that ended before it began to act leaves here what the turn before it did.
+    var turn: UUID?
     var steps: [Step] = []
     var opening: Opening?
     /// The window in front was put in its place with no step (`WindowPlace.place`), and nobody kept where it was.

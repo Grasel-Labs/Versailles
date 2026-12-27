@@ -683,6 +683,8 @@ public actor SessionCoordinator {
             return isBack
         }, ways: waysBack)
     }
+    /// `TurnDone.takeBack` of the last turn, if it is one that ran one of `transcripts`.
+    public func takeBackTurn(of transcripts: [UUID]) async -> Bool { turnWaysBack.turn.map(transcripts.contains) == true ? await lastTurnDid.takeBack() : false }
     /// What the questions of this turn were about.
     private var turnAsked: [ItemAct?] = []
     /// How to go back from what this turn does.
@@ -1334,7 +1336,7 @@ public actor SessionCoordinator {
     public func handleVoiceFailure(_ error: VersaillesError) async {
         let generation = activeTurnGeneration
         guard !expiredTurnGenerations.contains(generation) else { return }
-        let specific = dependencies.voiceFailureMessage?(error)
+        let specific = dependencies.voiceFailureMessage?(error) ?? OfflineSpeechToText.warning(for: error)
         await publishFailure(
             error,
             detail: appText("A escuta foi interrompida.", "Listening was interrupted."),
@@ -3038,7 +3040,7 @@ public actor SessionCoordinator {
             turnJournalBaseline = await dependencies.journal.entries().last?.id
             turnStepsDoneWhileSpeaking = []
             turnLocalSteps = []
-            turnWaysBack = WaysBack(recent: dependencies.recentRequest.moment)
+            turnWaysBack = WaysBack(turn: transcript.id, recent: dependencies.recentRequest.moment)
             turnAsked = []
             turnWasOnMoney = false
             turnPageLookedAt = nil
@@ -4150,9 +4152,10 @@ public actor SessionCoordinator {
         let results = sum?.results
         var displaysBefore = 0
         let several = steps.first?.rationale == SeveralSums.rationale ? SeveralSums.read(transcript.text) : nil
+        let volumeDone = volumeDoneWhileSpeaking(of: steps)
         for (index, step) in steps.enumerated() {
             guard !Task.isCancelled, activeTurnGeneration == generation else { return nil }
-            if wasDoneWhileSpeaking(step) { continue }
+            if volumeDone.map({ index < $0 }) ?? wasDoneWhileSpeaking(step) { continue }
             let isTheSum = results != nil && index == steps.count - 1
             if isTheSum, let results, let screen = currentObservation?.snapshot { displaysBefore = SeenDone.displays(of: results, on: screen) }
             if [TabCommands.closeRationale, NamedClose.inFrontRationale].contains(step.rationale) {
@@ -5467,6 +5470,7 @@ public actor SessionCoordinator {
         // What the model ends with is held against what was seen: one new round for the whole request.
         var ends = EndCheck.Watch(request: transcript.text, copiesBefore: dependencies.clipboardChanges?(), after: turnEarlier.last, system: system,
                                   locale: transcript.locale)
+        var clocksForgiven = false
 
         while let stream = currentStream, !Task.isCancelled, activeTurnGeneration == generation {
             if timeSource.now() >= turnDeadline { return reachTimeLimit(generation: generation) }
@@ -5738,9 +5742,9 @@ public actor SessionCoordinator {
                                 draftScreenScored = true
                                 scoreScreenOfDraft(step)
                             }
-                            guard let carried = draftStepCarriedOver(
-                                step, routed: routedScreen, focusIsThePlanned: !draftMovedFocus
-                            ) else {
+                            guard let carried = PlannerRoundPolicy.forgivingClocksOnce(&clocksForgiven, {
+                                draftStepCarriedOver(step, routed: routedScreen, focusIsThePlanned: !draftMovedFocus, clocksForgiven: $0)
+                            }) else {
                                 diagnose("planner draft cut action=\(LoopDiagnostics.verb(of: step.action)): "
                                     + "it does not hold on the screen in front")
                                 shouldReplan = true
@@ -5751,7 +5755,9 @@ public actor SessionCoordinator {
                            PlannerRoundPolicy.pointsAtEarlierScreen(step.action) {
                             // M11: cut only when the change touched what the step points at (gone, moved, another
                             // role). A new value elsewhere (a calculator's display) leaves it as it was planned.
-                            guard let carried = plannerStepCarriedOver(step, written: writtenFields) else {
+                            guard let carried = PlannerRoundPolicy.forgivingClocksOnce(&clocksForgiven, {
+                                plannerStepCarriedOver(step, written: writtenFields, clocksForgiven: $0)
+                            }) else {
                                 diagnose("planner round=\(iteration) cut: step for the screen before the last change")
                                 pendingPlannerNote = PlannerRoundPolicy.joinedNotes(
                                     pendingPlannerNote, PlannerRoundPolicy.cutAnswerNote(ran: ranThisAnswer)
@@ -7109,6 +7115,9 @@ public actor SessionCoordinator {
             return .stopTurnLimitReached
         }
 
+        // Behind the lock, a system window or an unknown screen no step acts: a system setting, which never
+        // reaches the executor, would change the computer unseen, and a question would wait for nobody.
+        if let reason = dependencies.executor.outOfReach { return await stopOutOfReach(reason, generation: generation) }
         // The drawn cursor of the request before is a window of ours: the check below must not find it over the target.
         await dependencies.executor.pointerGone()
         guard !Task.isCancelled, activeTurnGeneration == generation else {
@@ -9179,13 +9188,13 @@ public actor SessionCoordinator {
 
     /// The step addressed to the screen as it is now, or nil when the change touched what it points at (or the
     /// screen it was planned on is no longer known): then the answer is cut there, as before.
-    private func plannerStepCarriedOver(_ step: ActionStep, written: [ScreenElement]) -> ActionStep? {
+    private func plannerStepCarriedOver(_ step: ActionStep, written: [ScreenElement], clocksForgiven: Bool) -> ActionStep? {
         guard let observation = currentObservation, let nowGeneration = observation.generation else { return nil }
         guard let planned = step.provenance?.snapshotGeneration, planned > 0 else { return nil }
         if planned == nowGeneration { return step }
         guard let earlier = recentScreens.last(where: { $0.generation == planned })?.snapshot else { return nil }
         return PlannerRoundPolicy.carriedOver(
-            step, plannedOn: earlier, now: observation.snapshot, nowGeneration: nowGeneration, written: written
+            step, plannedOn: earlier, now: observation.snapshot, nowGeneration: nowGeneration, written: written, clocksForgiven: clocksForgiven
         )
     }
 
@@ -9198,13 +9207,13 @@ public actor SessionCoordinator {
 
     /// `plannerStepCarriedOver` for a step of a plan drafted while the person spoke (`draftCarriedOver`).
     private func draftStepCarriedOver(
-        _ step: ActionStep, routed: AccessibilitySnapshot?, focusIsThePlanned: Bool
+        _ step: ActionStep, routed: AccessibilitySnapshot?, focusIsThePlanned: Bool, clocksForgiven: Bool
     ) -> ActionStep? {
         guard let routed, let observation = currentObservation, let nowGeneration = observation.generation,
               let earlier = plannedScreen(of: step) else { return nil }
         return PlannerRoundPolicy.draftCarriedOver(
             step, plannedOn: earlier, routed: routed, now: observation.snapshot, nowGeneration: nowGeneration,
-            focusIsThePlanned: focusIsThePlanned
+            focusIsThePlanned: focusIsThePlanned, clocksForgiven: clocksForgiven
         )
     }
 
@@ -9249,6 +9258,15 @@ public actor SessionCoordinator {
     /// The request's own local step that ran while the person was still speaking: never done twice.
     private func wasDoneWhileSpeaking(_ step: ActionStep) -> Bool {
         step.origin == .fastPath && turnStepsDoneWhileSpeaking.contains(step.action)
+    }
+
+    /// How many of `steps` were done while the person was still speaking, when all of them are one key that raises or lowers the volume. "Aumenta o
+    /// volume… bastante" is four, and two are done; "aumenta o volume… mais um pouco" is one more than what was done. Nil for anything else.
+    private func volumeDoneWhileSpeaking(of steps: [ActionStep]) -> Int? {
+        guard let step = steps.first, [ScreenIntentResolver.volumeUpKey, ScreenIntentResolver.volumeDownKey].contains(step.action),
+              steps.allSatisfy({ $0.action == step.action }) else { return nil }
+        let done = turnStepsDoneWhileSpeaking.count { $0 == step.action }
+        return done < steps.count ? done : 0
     }
 
     /// Logs how long after the end of speech (or the start of the turn, for typed text) a milestone came.
@@ -11294,8 +11312,12 @@ public actor SessionCoordinator {
                     }
                     await presentNotice(warning, generation: generation)
                 }
+                // The warning waited: the person may have left, or the system may be asking now. Checked again
+                // right before changing anything, and before falling back to the system's own page.
+                if let reason = dependencies.executor.outOfReach { return await stopOutOfReach(reason, generation: generation) }
                 // A stop said over the warning leaves it on.
                 result = canContinueGeneration(generation) ? await dependencies.controls.setWiFi(on) : .failed
+                if result == .failed, let reason = dependencies.executor.outOfReach { return await stopOutOfReach(reason, generation: generation) }
                 // A system that wants an administrator: the person can still do it on its own page.
                 if result == .failed, canContinueGeneration(generation) { openedSettings = await dependencies.controls.showWiFiSettings() }
             }

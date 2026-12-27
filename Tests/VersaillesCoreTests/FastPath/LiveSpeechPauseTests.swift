@@ -36,7 +36,7 @@ struct LiveSpeechPauseTests {
         requests.compactMap {
             switch $0.kind {
             case let .immediate(transcript), let .clauseTurn(transcript), let .stop(transcript): transcript.text
-            case .deferred, .finalTurn, .finalHandled, .corrected: nil
+            case .deferred, .finalTurn, .finalHandled, .corrected, .takeBack: nil
             }
         }
     }

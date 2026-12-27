@@ -13,6 +13,19 @@ public struct QuebraGalhoSignIn: Sendable {
 
     public enum Failure: Error, Equatable {
         case offline, denied, expired, unavailable, storage, revokeManually
+
+        public func message(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+            func say(_ portuguese: String, _ english: String) -> String { appText(portuguese, english, preferredLanguages: preferredLanguages) }
+            return switch self {
+            case .denied: say("O QuebraGalho não autorizou o acesso.", "QuebraGalho denied access.")
+            case .expired: say("O código venceu.", "The code expired.")
+            case .offline: say("Sem conexão com o QuebraGalho.", "Can’t reach QuebraGalho.")
+            case .unavailable: say("Não foi possível entrar no QuebraGalho.", "Couldn’t sign in to QuebraGalho.")
+            case .storage: say("Não foi possível salvar a chave. Ela foi revogada.", "Couldn’t save the key. It was revoked.")
+            case .revokeManually: say("Não foi possível salvar a chave. Revogue-a no painel do QuebraGalho.",
+                                      "Couldn’t save the key. Revoke it in the QuebraGalho dashboard.")
+            }
+        }
     }
 
     private struct Discovery: Decodable {
@@ -51,7 +64,7 @@ public struct QuebraGalhoSignIn: Sendable {
         let api_key: Key?
     }
 
-    private struct Grant {
+    struct Grant {
         let key: Secret
         let name: String
     }
@@ -71,10 +84,9 @@ public struct QuebraGalhoSignIn: Sendable {
     }
 
     private static func trusted(_ url: URL) -> Bool {
-        guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased(),
-              url.user == nil, url.password == nil, url.port == nil || url.port == 443,
-              url.fragment == nil, !host.contains("%") else { return false }
-        return host == "quebragalho.dev" || host.hasSuffix(".quebragalho.dev")
+        guard url.scheme?.lowercased() == "https", url.host?.lowercased() == QuebraGalhoAPI.loginHost,
+              url.user == nil, url.password == nil, url.port == nil || url.port == 443 else { return false }
+        return url.fragment == nil
     }
 
     private func send(_ url: URL, fields: [String: String]? = nil, key: Secret? = nil,
@@ -106,18 +118,17 @@ public struct QuebraGalhoSignIn: Sendable {
     }
 
     private func discover() async throws -> Discovery.Endpoints {
-        guard let url = URL(string: "https://app.quebragalho.dev/api/cli/v1/capabilities") else { throw Failure.unavailable }
+        guard let url = URL(string: "https://\(QuebraGalhoAPI.loginHost)/api/cli/v1/capabilities") else { throw Failure.unavailable }
         let response = try await send(url)
         guard response.statusCode == 200,
               let endpoints = Self.decode(Discovery.self, from: response)?.data,
-              endpoints.revoke_url.host?.lowercased() == "app.quebragalho.dev",
               [endpoints.device_flow.code_url, endpoints.device_flow.token_url, endpoints.device_flow.verification_uri,
                endpoints.revoke_url].allSatisfy(Self.trusted) else { throw Failure.unavailable }
         return endpoints
     }
 
     @MainActor
-    public func signIn<C: Clock>(clock: C, present: (Approval) -> Void) async throws -> String where C.Duration == Duration {
+    func signIn<C: Clock>(clock: C, present: (Approval) -> Void) async throws -> Grant where C.Duration == Duration {
         let endpoints = try await discover()
         let flow = endpoints.device_flow
         // A consumed grant gets a fresh code, never an unbounded sequence of browser windows.
@@ -136,19 +147,20 @@ public struct QuebraGalhoSignIn: Sendable {
             do {
                 try Task.checkCancellation()
                 try await secrets.setSecret(grant.key, for: Self.reference)
+                guard try await secrets.secret(for: Self.reference) == grant.key else { throw Failure.storage }
                 try Task.checkCancellation()
             } catch {
                 // In a task of its own: this one may be cancelled, and the key would stay valid with nobody holding it.
                 let cleaned = await Task {
-                    if (try? await secrets.secret(for: Self.reference)) == grant.key {
-                        if let before { try? await secrets.setSecret(before, for: Self.reference) }
-                        else { try? await secrets.removeSecret(for: Self.reference) }
-                    }
+                    let now = try? await secrets.secret(for: Self.reference)
+                    if let before, now == nil || now == grant.key { try? await secrets.setSecret(before, for: Self.reference) }
+                    else if now == grant.key { try? await secrets.removeSecret(for: Self.reference) }
                     return await revoke(grant.key, at: endpoints.revoke_url)
                 }.value
                 throw cleaned ? Failure.storage : Failure.revokeManually
             }
-            return grant.name
+            QuebraGalhoAPI.accept(grant.key)
+            return grant
         }
         throw Failure.expired
     }
@@ -191,9 +203,7 @@ public struct QuebraGalhoSignIn: Sendable {
                        await !Task(operation: { await revoke(Secret(stray), at: endpoints.revoke_url) }).value { throw Failure.revokeManually }
                     throw Failure.unavailable
                 }
-                let name = reply.api_key?.name ?? ""
-                let shown = !name.isEmpty && name.count <= 100 && !name.contains("qg-sk-")
-                return Grant(key: Secret(value), name: shown ? name : "Versailles · " + device)
+                return Grant(key: Secret(value), name: shownName(reply.api_key?.name))
             case (400, "authorization_pending"): continue
             case (400, "slow_down"):
                 interval = max(interval, min(60, reply?.interval ?? interval + 5))
@@ -207,23 +217,39 @@ public struct QuebraGalhoSignIn: Sendable {
         throw Failure.expired
     }
 
+    /// The service names a key after the device, with a number when there is another alike. Nothing else that comes in the
+    /// answer is shown or kept.
+    private func shownName(_ name: String?) -> String {
+        let own = "Versailles · " + device
+        guard let name, name.hasPrefix(own + " ") else { return own }
+        let number = name.dropFirst(own.count + 1)
+        return (1...3).contains(number.count) && number.allSatisfy { $0.isASCII && $0.isNumber } ? name : own
+    }
+
     func catalog() async -> ModelListResult {
         await ProviderConnectionTester(secretStore: secrets, transport: transport).catalog(for: .quebraGalho())
     }
 
     private func revoke(_ key: Secret, at url: URL) async -> Bool {
-        guard url.host?.lowercased() == "app.quebragalho.dev",
-              let response = try? await send(url, key: key) else { return false }
+        guard let response = try? await send(url, key: key) else { return false }
         return response.statusCode == 204 || response.statusCode == 401
     }
 
-    /// False means the local copy is gone but revocation still needs attention in the dashboard.
-    public func signOut() async throws -> Bool {
+    /// False means the local copy is gone but revocation still needs attention in the dashboard. A key that is not the one of
+    /// this login is left alone.
+    func signOut(isMine: @Sendable (Secret) -> Bool = { _ in true }) async throws -> Bool {
         do {
-            guard let key = try await secrets.secret(for: Self.reference) else { return true }
+            guard let key = try await secrets.secret(for: Self.reference), isMine(key) else { return true }
             let endpoints = try? await discover()
             let confirmed = if let endpoints { await revoke(key, at: endpoints.revoke_url) } else { false }
-            if try await secrets.secret(for: Self.reference) == key { try await secrets.removeSecret(for: Self.reference) }
+            // What was built with this key before may still be around: it does not send it again.
+            if confirmed { QuebraGalhoAPI.refuse(key) }
+            // The option that existed before may have left the same key.
+            for ref in SharedKeyService.quebraGalho.references.reversed() {
+                if try await secrets.secret(for: ref) == key { try await secrets.removeSecret(for: ref) }
+                guard try await secrets.secret(for: ref) != key else { throw Failure.storage }
+            }
+            QuebraGalhoAPI.refuse(key)
             return confirmed
         } catch { throw Failure.storage }
     }

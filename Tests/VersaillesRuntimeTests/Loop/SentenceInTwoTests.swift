@@ -36,6 +36,8 @@ private final class World: Observer, SoundLevelKeeping, MediaPlaybackProbing, Ap
     private let generation = Box(0)
     /// Which steps of the way back find nothing to press.
     let isStuck = Box(false)
+    /// Where the sound comes out.
+    let output = Box("speakers")
     /// Whether nothing it is told to open does.
     let opensNothing = Box(false)
     /// The applications the person closed and opened again: another process of the same one.
@@ -101,7 +103,7 @@ private final class World: Observer, SoundLevelKeeping, MediaPlaybackProbing, Ap
     }
 
     func level() async -> SoundLevel? {
-        return isStuck.value ? nil : SoundLevel(output: "speakers", volume: Float(state.value.volume) / 400, isMuted: state.value.isMuted)
+        isStuck.value ? nil : SoundLevel(output: output.value, volume: Float(state.value.volume) / 400, isMuted: state.value.isMuted)
     }
     func restore(_ level: SoundLevel, from left: SoundLevel) async -> Bool {
         guard await self.level() == left else { return false }
@@ -236,9 +238,9 @@ private struct Person {
         }
     }
 
-    func ask(_ text: String, continues: Bool = false, after last: SessionCoordinator.TurnDone? = nil) async -> SessionCoordinator.TurnDone {
+    func session() -> SessionCoordinator {
         let fastPath = world.fastPath
-        let session = SessionCoordinator(
+        return SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
                 router: Asking(engine: TurnRouterEngine(fastPath: fastPath, settings: [.volume]), world: world, asked: asked), controls: world.controls,
                 gate: gate, executor: FakeStepExecutor(customHandler: { [world] in world.run($0) }),
@@ -246,6 +248,10 @@ private struct Person {
                 diagnostics: { [notes] line in notes.update { $0.append(line) } }, mediaPlayback: world, sound: world, recentRequest: recent, applications: world),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(80)),
             applicationResolver: fastPath.appResolver, system: .mac, timeSource: waits.source)
+    }
+
+    func ask(_ text: String, continues: Bool = false, after last: SessionCoordinator.TurnDone? = nil) async -> SessionCoordinator.TurnDone {
+        let session = session()
         if let last { await session.goesOn(with: last) }
         var transcript = LoopTestFixtures.transcript(text)
         (transcript.origin, transcript.locale, transcript.continuesLastAction) = (.wakePhrase, locale, continues)
@@ -523,5 +529,73 @@ struct SentenceInTwoTests {
         #expect(before.tab == 3)
         #expect(!(await done.takeBack()))
         #expect(person.world.state.value == before)
+    }
+}
+
+/// With the shortcut held, "aumenta o volume" runs at the first pause and what is said next may take it back, in the same session (`LiveSpeechRequest.Kind.takeBack`).
+@Suite("A turn that is taken back leaves the sound as it was", .timeLimit(.minutes(10)))
+struct TurnTakenBackTests {
+    private static let beginnings = [(200, false), (200, true), (400, false), (400, true), (380, false), (0, false), (0, true), (20, true)]
+
+    private func run(_ text: String, in session: SessionCoordinator, goesOn: Bool = false) async -> UUID {
+        var transcript = LoopTestFixtures.transcript(text)
+        transcript.continuesLastAction = goesOn
+        await session.runTurn(transcript: transcript)
+        return transcript.id
+    }
+
+    @Test(arguments: ["aumenta o volume", "abaixa o volume", "aumenta um pouco o volume", "abaixa bastante o som"], beginnings)
+    func volumeAndMute(request: String, before: (volume: Int, isMuted: Bool)) async {
+        let state = World.State(volume: before.volume, isMuted: before.isMuted), person = Person(state), session = person.session()
+        let turn = await run(request, in: session), after = person.world.state.value
+        let isBack = await session.takeBackTurn(of: [turn])
+        #expect(isBack && person.world.state.value == state, "\(isBack), \(after.volume) and then \(person.world.state.value.volume), \(person.notes.value)")
+        await session.stop()
+    }
+
+    /// "Aumenta o volume" ran, and the person went on: what is asked for is counted from there, and all of it goes back together.
+    @Test(arguments: [
+        ("aumenta o volume", "aumenta o volume mais um pouco", 275), ("aumenta o volume", "aumenta o volume, mais um pouco", 275), ("aumenta o volume", "aumenta o volume bastante", 300),
+        ("aumenta o volume", "aumenta o volume em 20 por cento", 275), ("abaixa o volume", "abaixa o volume mais um pouco", 125), ("aumenta um pouco o volume", "aumenta um pouco o volume mais um pouco", 250),
+        ("muta o som", "muta o som", 200),
+    ])
+    func moreOfIt(said: (first: String, whole: String, volume: Int)) async {
+        let state = World.State(isMuted: said.first != "muta o som"), person = Person(state), session = person.session()
+        let first = await run(said.first, in: session), second = await run(said.whole, in: session, goesOn: true)
+        #expect(person.world.state.value == .init(volume: said.volume, isMuted: said.first == "muta o som") && person.asked.value.isEmpty, "\(person.world.state.value)")
+        #expect(await session.takeBackTurn(of: [first, second]) && person.world.state.value == state)
+        await session.stop()
+    }
+
+    /// The knob turned since is the person's, and an output that does not tell its level is left alone: no key the other way, which would unmute it.
+    @Test func whatIsNotKnownToBeOursStays() async {
+        let person = Person(.init(isMuted: true)), session = person.session()
+        let turn = await run("aumenta o volume", in: session)
+        await session.lastTurnDid.settled()
+        person.world.state.update { ($0.volume, $0.isMuted) = (100, true) }
+        #expect(await !session.takeBackTurn(of: [turn]) && person.world.state.value == .init(volume: 100, isMuted: true))
+        person.world.isStuck.value = true
+        let next = await run("abaixa o volume", in: session), after = person.world.state.value
+        #expect(await !session.takeBackTurn(of: [next]) && person.world.state.value == after)
+        // The headphones came in: they never had that level.
+        person.world.isStuck.value = false
+        let last = await run("aumenta o volume", in: session)
+        await session.lastTurnDid.settled()
+        let there = person.world.state.value
+        person.world.output.value = "headphones"
+        #expect(await !session.takeBackTurn(of: [last]) && person.world.state.value == there)
+        await session.stop()
+    }
+
+    @Test func onlyTheTurnThatIsNamedIsTakenBack() async {
+        let person = Person(), session = person.session()
+        let first = await run("aumenta o volume", in: session), after = person.world.state.value
+        #expect(await !session.takeBackTurn(of: [UUID()]) && person.world.state.value == after)
+        // A stop does nothing to go back from: the way back that is kept is still of the turn before it.
+        let stopped = await run("cancela", in: session)
+        #expect(await !session.takeBackTurn(of: [stopped]) && person.world.state.value == after)
+        _ = await run("próxima aba", in: session)
+        #expect(await !session.takeBackTurn(of: [first]) && person.world.state.value.volume == after.volume)
+        await session.stop()
     }
 }

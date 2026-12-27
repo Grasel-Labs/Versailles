@@ -218,10 +218,13 @@ public protocol HTTPTransport: Sendable {
     /// Opens a connection to `host` ahead of the first real request (TCP, TLS, HTTP/2), with no
     /// credentials, no body and no model usage. Wrappers forward it; the default does nothing.
     func warmUp(host: String, port: Int) async
+    /// Whether whoever is at `url` says anything to a request with no credentials and no body, within a few seconds.
+    func answers(_ url: URL) async -> Bool
 }
 
 public extension HTTPTransport {
     func warmUp(host: String, port: Int) async {}
+    func answers(_ url: URL) async -> Bool { false }
 }
 
 #if !os(Windows)
@@ -353,13 +356,22 @@ public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
         await live.check(.init(host: host, port: port))
     }
 
-    /// One HEAD with no credentials and no body. What it answers does not matter, only that it did and the connection it leaves open.
+    public func answers(_ url: URL) async -> Bool {
+        await Self.head(on: live.current, url: url)
+    }
+
+    /// What it answers does not matter, only that it did and the connection it leaves open.
     private static func answers(on session: Session, at endpoint: ConnectionKeepAlive.Endpoint) async -> Bool {
         var components = URLComponents()
         components.scheme = "https"
         components.host = endpoint.host
         components.port = endpoint.port
         guard !endpoint.host.isEmpty, let url = components.url else { return false }
+        return await head(on: session, url: url)
+    }
+
+    /// One HEAD with no credentials and no body. Any answer at all counts.
+    private static func head(on session: Session, url: URL) async -> Bool {
         #if os(Windows)
         return (try? await session.send(HTTPRequest(url: url, method: "HEAD", timeout: .seconds(3)))) != nil
         #else

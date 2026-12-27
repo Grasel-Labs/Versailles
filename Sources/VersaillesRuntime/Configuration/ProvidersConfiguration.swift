@@ -1,5 +1,6 @@
 import Foundation
 import VersaillesCore
+import VersaillesPlatform
 import VersaillesProviders
 
 /// Supported provider connector types persisted in `providers.json`.
@@ -620,16 +621,32 @@ extension ProvidersConfiguration {
     static let oldQuebraGalhoKey = SecretRef(name: "provider.quebragalho-anthropic.apiKey")
 
     /// Every entry that reads the key of a service from another address, now with a reference of its own.
-    func separatingBorrowedKeys() -> (Self, moved: [(service: SharedKeyService, own: SecretRef)]) {
-        var result = self, moved: [(service: SharedKeyService, own: SecretRef)] = []
+    func separatingBorrowedKeys() -> (Self, moved: [(service: SharedKeyService, from: SecretRef, own: SecretRef)]) {
+        var result = self, moved: [(service: SharedKeyService, from: SecretRef, own: SecretRef)] = []
         for index in providers.indices {
-            guard let service = providers[index].borrowedKey else { continue }
+            guard let service = providers[index].borrowedKey, let from = providers[index].secretRef else { continue }
             let id = Self.uniqueID(base: service.rawValue, in: result, avoidingSavedKeys: true, reserved: [service.rawValue])
             let own = SecretRef(name: "provider.\(id.rawValue).apiKey")
             result.providers[index].secretRef = own
-            moved.append((service, own))
+            moved.append((service, from, own))
         }
         return (result, moved)
+    }
+
+    /// Empties a reference of QuebraGalho when what it holds went with a provider of another address, and nobody reads it
+    /// there. Only a list already saved calls this. A vault that refuses is asked again on the next opening; a list that has
+    /// no such provider never asks it.
+    func clearMovedKey(in secrets: any SecretStore) async {
+        let owners = providers.filter { !SharedKeyService.quebraGalho.isOrigin(of: $0) }.compactMap(\.secretRef)
+            .filter { $0.name.hasPrefix("provider.\(SharedKeyService.quebraGalho.rawValue)-") }
+        for shared in SharedKeyService.quebraGalho.references where !owners.isEmpty {
+            guard !providers.contains(where: { $0.secretRef?.name.lowercased() == shared.name.lowercased() }),
+                  let key = try? await secrets.secret(for: shared), !key.reveal().hasPrefix("qg-sk-") else { continue }
+            for owner in owners where (try? await secrets.secret(for: owner)) == key {
+                try? await secrets.removeSecret(for: shared)
+                break
+            }
+        }
     }
 
     func upgradingQuebraGalho() -> Self {

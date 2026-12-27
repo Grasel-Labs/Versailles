@@ -137,7 +137,9 @@ struct AgentTestRoomTests {
     @MainActor private func run(_ surface: Surface, _ clock: RoomClock) async throws -> Bool {
         let options = AgentTestAudioOptions(file: URL(fileURLWithPath: "/tmp/a.wav"), mode: .wake)
         return try await AgentTestVoiceScript(options: options, input: surface.input) { @MainActor step in
-            for _ in 0..<5 { await Task.yield() }
+            // Only the microphone has anything to wait for. A yield at every step waits, on a busy machine, behind all that runs on the main
+            // actor: hundreds of steps took minutes.
+            while surface.opensMicrophone, !surface.input.hasStarted { await Task.yield() }
             clock.advance(by: step)
         }.run(on: surface)
     }

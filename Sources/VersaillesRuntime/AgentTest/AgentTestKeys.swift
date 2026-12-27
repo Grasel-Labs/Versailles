@@ -203,6 +203,11 @@ public final class PaidCallLimitedTransport: HTTPTransport, @unchecked Sendable 
         return base.stream(request)
     }
 
+    /// Nor does asking whether the service is there.
+    public func answers(_ url: URL) async -> Bool {
+        await base.answers(url)
+    }
+
     /// A warm-up carries no request to a model, so it never takes a paid-call slot.
     public func warmUp(host: String, port: Int) async {
         await base.warmUp(host: host, port: port)

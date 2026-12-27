@@ -328,7 +328,7 @@ public extension ProvidersConfiguration {
         var probe = ConfiguredProvider.quebraGalho()
         probe.baseURL = baseURL
         let id = uniqueID(base: base, in: configuration, avoidingSavedKeys: secretRef == nil,
-                          reserved: Set(SharedKeyService.allCases.filter { !$0.isOrigin(of: probe) }.map(\.rawValue)))
+                          reserved: Set(SharedKeyService.allCases.filter { !$0.isOrigin(of: probe) }.flatMap(\.reservedIDs)))
         let priority = nextReservePriority(in: .text, configuration: configuration)
         let resolvedRef = secretRef ?? SecretRef(name: "provider.\(id.rawValue).apiKey")
         switch type {

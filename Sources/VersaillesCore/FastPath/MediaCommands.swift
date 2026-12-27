@@ -331,7 +331,7 @@ enum MediaCommands {
     ]
     private static let volumeNouns: Set<String> = ["volume", "som", "audio", "sound"]
     private static let volumeAmounts: Set<String> = [
-        "um", "pouco", "pouquinho", "mais", "muito", "bastante", "bem", "a", "bit", "little", "lot",
+        "um", "pouco", "pouquinho", "mais", "muito", "bastante", "bem", "a", "bit", "little", "lot", "more",
     ]
     private static let belonging: Set<String> = ["do", "da", "no", "na", "de", "of", "on"]
 

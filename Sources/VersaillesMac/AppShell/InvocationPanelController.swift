@@ -743,7 +743,8 @@ public final class InvocationPanelController {
                 guard !Task.isCancelled else { break }
                 ShortcutTrace.log("listening error: \(ShortcutTrace.describe(error))", level: .error)
                 guard self?.isTyping != true else { continue }
-                self?.fail(appText("A escuta foi interrompida por um erro.", "An error interrupted listening."))
+                self?.fail(OfflineSpeechToText.warning(for: error)
+                    ?? appText("A escuta foi interrompida por um erro.", "An error interrupted listening."))
             }
         }
     }

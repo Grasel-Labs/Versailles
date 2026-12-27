@@ -80,7 +80,7 @@ struct ReadInPiecesTests {
             switch $0.kind {
             case let .immediate(order), let .clauseTurn(order), let .finalTurn(order), let .stop(order): order.text
             case let .corrected(_, final): "CORRECTED \(final)"
-            case .deferred, .finalHandled: nil
+            case .deferred, .finalHandled, .takeBack: nil
             }
         }
     }

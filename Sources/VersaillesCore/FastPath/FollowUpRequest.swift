@@ -78,6 +78,8 @@ public enum FollowUpRequest {
         "mais", "mais um pouco", "um pouco mais", "mais um pouquinho", "um pouquinho mais", "more", "a bit more", "a little more",
         "a little bit more", "some more", "little more",
     ]
+    /// "A little more" of it, and not as much again.
+    static let littleMore = more.subtracting(["mais", "more"])
     /// "One more", after what is counted: the next, the previous, undo, redo.
     private static let oneMore: Set<String> = ["mais uma", "mais um", "1 more", "another 1"]
     private static let some: Set<String> = [

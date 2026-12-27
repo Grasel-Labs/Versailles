@@ -41,6 +41,9 @@ public enum SharedKeyService: String, CaseIterable, Hashable, Sendable {
 
     public var displayName: String { self == .openCode ? "OpenCode" : "QuebraGalho" }
     public var secretRef: SecretRef { SecretRef(name: "provider.\(rawValue).apiKey") }
+    /// The ids whose references are for keys of this service alone: the current one, and the one of the option it had before.
+    var reservedIDs: [String] { self == .quebraGalho ? [rawValue, "quebragalho-anthropic"] : [rawValue] }
+    var references: [SecretRef] { reservedIDs.map { SecretRef(name: "provider.\($0).apiKey") } }
     /// The only host that receives the key.
     public var host: String { self == .openCode ? "opencode.ai" : QuebraGalhoAPI.host }
 
@@ -122,7 +125,7 @@ public extension ConfiguredProvider {
     /// The service whose saved key this entry would take to another server. Windows does not tell the capitals of a reference apart.
     internal var borrowedKey: SharedKeyService? {
         SharedKeyService.allCases.first { service in
-            secretRef?.name.lowercased() == service.secretRef.name.lowercased() && !service.isOrigin(of: self)
+            service.references.contains { $0.name.lowercased() == secretRef?.name.lowercased() } && !service.isOrigin(of: self)
         }
     }
 

@@ -76,8 +76,12 @@ public actor WindowsSettings {
         var showLevel: @Sendable (Int) -> Void = { WindowsSettings.showLevel($0) }
         /// Opens a known `https://` page (such as where to create an API key) in the default browser.
         var openURL: @Sendable (URL) -> Void = { _ in }
-        /// The ChatGPT sign-in page, in the person's browser. False when it did not open.
+        /// A sign-in page, of ChatGPT or of QuebraGalho, in the person's browser. False when it did not open.
         var openSignIn: @MainActor @Sendable (URL) -> Bool = { _ in false }
+        /// What the key of a login says it is for, in the panel of the service. Never the name of this computer.
+        var device = "PC com Windows"
+        /// What the wait for the answer to a sign-in goes by.
+        var signInClock: any Clock<Duration> = ContinuousClock()
         var failureLog: FailureLogStore?
         var removeTraceLogs: @Sendable () async -> Void = {}
         var reportEnvironment: @Sendable () async -> FailureReportEnvironment = {
@@ -127,6 +131,8 @@ public actor WindowsSettings {
     var permissions = PermissionsPageState(), general = GeneralPageState(), welcomeState = WelcomePageState()
     var chatGPT = ChatGPTPageState()
     var chatGPTModel: ChatGPTSignInModel?
+    var quebraGalho = QuebraGalhoAccount.State()
+    var quebraGalhoModel: QuebraGalhoAccount?
     var privacy = PrivacyPageState(), report = ReportPageState(), own = OwnPageState()
 
     /// True while step 6's spoken Calculator test owns the global shortcut. Safe to read on the keyboard thread.

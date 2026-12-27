@@ -254,7 +254,8 @@ private let withVoiceProcessing = AudioInputConfiguration(
 
     private func waitUntil(_ condition: () -> Bool) async throws {
         await pollWhile { !condition() }
-        #expect(condition())
+        // The test ends here: what follows may be waiting for what this did not see.
+        try #require(condition())
     }
 
     @Test func repliesStayOnTheirOwnEngineByDefault() {

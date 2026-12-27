@@ -1,4 +1,5 @@
 import Foundation
+import VersaillesProviders
 
 /// The public page where a person creates the API key of a provider.
 public enum ProviderKeyPage: Sendable {
@@ -9,7 +10,7 @@ public enum ProviderKeyPage: Sendable {
         "api.anthropic.com": "https://platform.claude.com/settings/keys",
         "api.openai.com": "https://platform.openai.com/api-keys",
         "openrouter.ai": "https://openrouter.ai/settings/keys",
-        "api.quebragalho.dev": "https://app.quebragalho.dev/api-keys",
+        QuebraGalhoAPI.host: "https://\(QuebraGalhoAPI.loginHost)/api-keys",
         "opencode.ai": "https://opencode.ai/console",
     ]
 

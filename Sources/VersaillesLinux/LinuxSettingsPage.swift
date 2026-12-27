@@ -5,8 +5,6 @@ import VersaillesRuntime
 
 /// What the pages shared with Windows and the Mac say, and how it is said here.
 let wordsOfLinux: [(theirs: String, here: String)] = [
-    ("Fica guardada no Gerenciador de Credenciais do Windows. Deixe em branco", "A chave fica no chaveiro do sistema. Deixe em branco"),
-    ("Kept in the Windows Credential Manager. Leave blank", "The key is kept in the system keyring. Leave this blank"),
     ("no Gerenciador de Credenciais do Windows", "no chaveiro do sistema"), ("in the Windows Credential Manager", "in the system keyring"),
     ("O Windows não confirmou a chave no Gerenciador de Credenciais.", "O chaveiro do sistema não confirmou a chave."),
     ("Windows could not confirm the key in Credential Manager.", "The system keyring could not confirm the key."),
@@ -15,6 +13,7 @@ let wordsOfLinux: [(theirs: String, here: String)] = [
     ("Windows did not store the key, and nothing was changed.", "The system keyring did not store the key, and nothing was changed. Save again and, if it asks for a password, type it."),
     ("é do Windows ou dos programas", "é do sistema ou dos programas"), ("belongs to Windows or to", "belongs to the system or to"),
     ("troca o idioma do teclado no Windows", "troca o idioma do teclado"), ("changes the keyboard language in Windows", "changes the keyboard language"),
+    ("PC com Windows", "Computador com Linux"),
     ("Pede ao Windows", "Pede ao sistema"), ("Asks Windows", "Asks the system"),
     ("Abrir Som no Windows", "Abrir Som nas Configurações"), ("Open Sound in Windows", "Open Sound in Settings"),
     ("Como o Windows", "Como o sistema"), ("Same as Windows", "Same as the system"),
@@ -36,7 +35,6 @@ let wordsOfLinux: [(theirs: String, here: String)] = [
     ("Microfone sem permissão", "Nenhum microfone encontrado"), ("Microphone not allowed", "No microphone found"),
     // The words of the Mac, where the pages of Windows have others.
     ("Voltar à lista", "Lista"), ("Back to list", "List"),
-    ("Chave salva. Deixe em branco para manter.", "Nova chave de API"), ("Key saved. Leave blank to keep it.", "New API key"),
     ("e programas que bloqueiam", "e apps que bloqueiam"), ("and programs that block", "and apps that block"),
     ("de uma vez, sem digitar", "de uma vez sem digitar"),
     ("Traz o programa para a frente", "Traz o app para a frente"), ("Brings the program to the front", "Brings the app to the front"),

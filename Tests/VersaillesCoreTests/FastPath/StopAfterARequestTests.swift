@@ -46,6 +46,7 @@ struct StopAfterARequestTests {
             case .finalHandled: "nothing left"
             case let .deferred(text): "waits: \(text)"
             case .corrected: "corrected"
+            case .takeBack: "taken back"
             }
         }
     }

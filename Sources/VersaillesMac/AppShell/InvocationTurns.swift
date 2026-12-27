@@ -60,12 +60,15 @@ public protocol InvocationTurnCoordinating: Sendable {
     func dropWhichOne() async
     /// A stop in a conversation that asked for nothing: what was asked elsewhere, as a typed request, stops. False when nothing was.
     func stopWhatWasAskedElsewhere() async -> Bool
+    /// What the last turn did is undone, with what it went on with, if it ran one of `transcripts`. False when nothing was, or not all of it.
+    func takeBackTurn(of transcripts: [UUID]) async -> Bool
 }
 
 extension InvocationTurnCoordinating {
     public var isAsking: Bool { get async { false } }
     public func dropWhichOne() async {}
     public func stopWhatWasAskedElsewhere() async -> Bool { false }
+    public func takeBackTurn(of transcripts: [UUID]) async -> Bool { false }
     public func speculate(partial: Transcript) async {}
     public func beginSpeech(handsOverPartials: Bool) async {}
     public func cancelSpeech() async {}
@@ -114,6 +117,7 @@ public struct InvocationCoordinatorAdapter: InvocationTurnCoordinating {
 
     public var isAsking: Bool { get async { await session.isAsking } }
     public func dropWhichOne() async { await session.dropWhichOne() }
+    public func takeBackTurn(of transcripts: [UUID]) async -> Bool { await session.takeBackTurn(of: transcripts) }
 
     public func stopWhatWasAskedElsewhere() async -> Bool {
         switch await session.state {

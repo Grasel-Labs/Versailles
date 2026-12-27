@@ -1022,17 +1022,57 @@ extension SettingsLine {
         // Inside Jev editor.
         await bench.take("provider.edit:jev\t")
         let jevLines = await Self.providerLines(bench)
-        #expect(jevLines.contains(.row("Onde pegar a chave", "https://console.typesafe.ai/keys")))
+        #expect(jevLines.contains(.button("provider.keyPage:jev", "Conseguir uma chave", .link)))
         await bench.take("provider.keyPage:jev\t", "provider.back\t")
         #expect(bench.asked.take() == ["url https://console.typesafe.ai/keys"])
 
         // Inside Anthropic editor (Haiku 5.5).
         await bench.take("provider.edit:anthropic\t")
         let antLines = await Self.providerLines(bench)
-        #expect(antLines.contains(.text("provider.edit.model", value: "claude-haiku-5-5", width: 260, hint: "Nome do modelo")))
-        #expect(antLines.contains(.row("Onde pegar a chave", "https://platform.claude.com/settings/keys")))
+        #expect(antLines.contains(.text("provider.edit.model", value: "claude-haiku-5-5", width: 260, hint: "Modelo", name: "Modelo")))
+        #expect(antLines.contains(.button("provider.keyPage:anthropic", "Conseguir uma chave", .link)))
         await bench.take("provider.keyPage:anthropic\t")
         #expect(bench.asked.take() == ["url https://platform.claude.com/settings/keys"])
+    }
+
+    /// As on the Mac: the way back, the name and the switch at the top of the one card, and what the page says of all providers still around it.
+    @Test(arguments: ["pt-BR", "en-US"]) func theEditorOfAProviderIsOneCard(_ language: String) async throws {
+        func say(_ pt: String, _ en: String) -> String { language == "pt-BR" ? pt : en }
+        let secrets = InMemorySecretStore()
+        try await secrets.setSecret(Secret("jev-key-exemplo-1234"), for: SecretRef(name: "provider.jev.apiKey"))
+        let bench = try Bench(languages: [language], saved: [.jev(), .anthropic(), .claudeCodeSubscription()], secrets: secrets)
+        defer { bench.end() }
+        await bench.settings.show(welcome: false)
+        await bench.take("provider.edit:jev\t")
+        let lines = await Self.providerLines(bench)
+        let top = try #require(lines.firstIndex(of: .row("Jev 1.16")))
+        #expect(Array(lines[top...].prefix(12)) == [
+            .row("Jev 1.16"), .button("provider.back", say("Lista", "List"), .back), .toggle("provider.edit.enabled", true, word: say("Ativo", "Enabled")),
+            .row("", on: .flow), .status(.key, say("Chave salva", "Key saved")),
+            .row("", "https://api.typesafe.ai/v1", on: .joined),
+            .row("", on: .joined), .secret("provider.edit.key", typed: false, hint: say("Nova chave de API", "New API key")),
+            .row("", Here.says(say("A chave fica no Gerenciador de Credenciais do Windows. Deixe em branco para manter a atual.",
+                                   "The key is kept in the Windows Credential Manager. Leave this blank to keep the current one.")), on: .joined),
+            .row("", on: .flow), .button("provider.keyPage:jev", say("Conseguir uma chave", "Get a key"), .link),
+            .row("", on: .joined),
+        ])
+        #expect(lines.first == lines.first { $0.id == "provider.tab" })
+        let whereItGoes = SettingsLine.row("", say("Provedores de decisão e geração podem receber seu comando, textos e imagens da tela.",
+                                                   "Decision and text providers may receive your command, text and images from your screen."), on: .bare)
+        #expect(lines.contains(whereItGoes))
+
+        // No row of any of the forms begins another card.
+        for way in ["provider.edit:jev", "provider.edit:anthropic", "provider.edit:claude-code"] + ["quebraGalho", "openCode", "openAI", "chatGPT", "claudeCode"].map({ "provider.addKind:\($0)" }) {
+            await bench.take("provider.back\t", "\(way)\t")
+            let form = await Self.providerLines(bench)
+            let back = try #require(form.firstIndex { $0.id == "provider.back" }, "\(way)")
+            #expect(!form[back...].prefix { $0 != whereItGoes }.contains {
+                switch $0 {
+                case .row(_, _, _, .card), .row(_, _, _, .bare), .row(_, _, _, .line), .note, .group: true
+                default: false
+                }
+            }, "\(way)")
+        }
     }
 
     @Test func decisionWarningDisappearsOnceADecisionKeyIsSaved() async throws {
@@ -1158,7 +1198,7 @@ extension SettingsLine {
 
         // Both uses saved: the editor says the key is shared.
         await bench.take("provider.edit:opencode\t")
-        #expect(await Self.providerLines(bench).contains(.note("A mesma chave também serve para decidir.")))
+        #expect(await Self.providerLines(bench).contains(.row("", "A mesma chave também serve para decidir.", on: .joined)))
     }
 
     @Test func openCodeKeyCanBeTestedBeforeSaving() async throws {
@@ -1169,8 +1209,8 @@ extension SettingsLine {
 
         var lines = await Self.providerLines(bench)
         #expect(lines.contains(.button("provider.new.testKey", "Testar chave", enabled: false)))
-        #expect(lines.contains(.row("Plano do OpenCode", "O Versailles descobre ao testar ou salvar a chave.")))
-        #expect(lines.contains { if case let .row(title, detail, _, _) = $0 { title == "Chave de API" && detail.contains("opencode.ai") } else { false } })
+        #expect(lines.contains(.row("Plano do OpenCode", "O Versailles descobre ao testar ou salvar a chave.", on: .joined)))
+        #expect(lines.contains { if case .secret("provider.new.key", _, "Chave de API") = $0 { true } else { false } } && lines.contains(.status(.small, "A chave só vai para opencode.ai.")))
 
         await bench.take("provider.new.key\topencode-chave-exemplo-1234", "provider.new.testKey\t")
         lines = await Self.providerLines(bench)
@@ -1219,7 +1259,7 @@ extension SettingsLine {
         #expect(lines.contains(.list("provider.edit.claudeModel", value: entry.model, width: 200,
                                      ClaudeCodeSubscriptionModel.suggestedModels.map { .init(value: $0, title: ClaudeCodeLabels.model($0)) })))
         #expect(lines.contains(.button("provider.edit.claudeNotice", "Ver aviso de novo", .link)))
-        #expect(lines.contains(.note("O teste usa o limite do seu plano.")))
+        #expect(lines.contains(.row("", "O teste usa o limite do seu plano.", on: .joined)))
 
         await bench.take("provider.edit.claudeNotice\t")
         #expect(asked.take() == ["notice"])
@@ -1283,7 +1323,7 @@ extension SettingsLine {
         #expect(try await bench.key("provider.meu-servidor.apiKey") == "meu-segredo-1234")
 
         // Add QuebraGalho for both decision and writing with one key.
-        await bench.take("provider.add\t", "provider.addKind:quebraGalho\t",
+        await bench.take("provider.add\t", "provider.addKind:quebraGalho\t", "provider.quebragalho.useKey\t",
                          "provider.new.key\tqg-segredo-5678", "provider.new.save\t")
         let all = try bench.store.load().providers
         #expect(all.contains { $0.id.rawValue == "jev" } && all.contains { $0.id.rawValue == "anthropic" })

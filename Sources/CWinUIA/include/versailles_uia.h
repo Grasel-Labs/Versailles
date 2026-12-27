@@ -56,8 +56,10 @@ char* versailles_uia_focused_element(void);
 char* versailles_uia_page_address(uintptr_t hwnd);
 // Where the password fields of a window are, wherever in it: x, y, width and height each. How many were written,
 // or -1 when they could not be checked (no answer, a page still to come, a failed read, an unusable position): the
-// caller covers the whole window then. Zero is a complete read that found none.
-int versailles_uia_password_rects(uintptr_t hwnd, double* rects, int capacity);
+// caller covers the whole window then. Zero is a complete read that found none. A window of a browser (`is_browser`)
+// is read only once its page is there, however long that takes; where only a notice of it is read, or a notice is told as
+// modal, the window around the notice comes back too, to be covered.
+int versailles_uia_password_rects(uintptr_t hwnd, double* rects, int capacity, int is_browser);
 // For tests: as if no program had been asked for its page. `patience_ms`: how long until one with none is taken to have none,
 // 0 for the usual.
 void versailles_uia_forget_pages(unsigned int patience_ms);

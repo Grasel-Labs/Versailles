@@ -145,7 +145,7 @@ public struct RequestAtAPause: Sendable {
         case .corrected?: .request(sentence, continues: false)
         case .immediate? where !left.isEmpty, .finalHandled? where !left.isEmpty: .request(left, continues: false)
         // A stop comes with the turn of what was said after it, and has nothing left to stop.
-        case .immediate?, .clauseTurn?, .deferred?, .finalHandled?, .stop?, nil: .nothing
+        case .immediate?, .clauseTurn?, .deferred?, .finalHandled?, .stop?, .takeBack?, nil: .nothing
         }
     }
 

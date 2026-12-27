@@ -96,7 +96,7 @@ private extension Bench {
         defer { bench.end() }
         await bench.settings.show(isNew: true)
         #expect(await isEditing(bench))
-        #expect(await bench.settings.lines.contains(.group(try #require(ConfiguredProvider.jev().displayName))))
+        #expect(await bench.settings.lines.contains(.row(try #require(ConfiguredProvider.jev().displayName))))
         await bench.take("provider.back\t")
         await bench.settings.show()
         #expect(await !isEditing(bench))

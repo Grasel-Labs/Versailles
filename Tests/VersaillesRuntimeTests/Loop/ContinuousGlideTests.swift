@@ -179,10 +179,20 @@ struct ContinuousGlideTests {
         })
         let turn = harness.start()
         let overlay = harness.overlay
-        #expect(await harness.run {
+        let ended = await harness.run {
             await overlay.states.contains { $0.0 == .acting && $0.1 == SpokenMessages.continuousScrollEnded(up: false) }
-        })
+        }
+        #expect(ended)
+        // On a machine too busy to get there in time, nobody moves the time any more, and the turn would wait for it for ever.
+        let time = harness.time
+        let clock = ended ? nil : Task {
+            while !Task.isCancelled {
+                time.advance(by: GlideHarness.tick)
+                try? await Task.sleep(for: .milliseconds(1))
+            }
+        }
         await turn.value
+        clock?.cancel()
         #expect(harness.time.elapsed < .seconds(10))
         #expect(await harness.coordinator.state == .idle)
         #expect(await !harness.listener.isOpen)

@@ -397,7 +397,8 @@ struct ChatGPTSignInFlowTests {
             )
             await model.load()
             model.signIn()
-            await pollWhile { await clock.pendingCount == 0 }
+            // With the time moved before anybody waits on it, the sign-in would wait for ever.
+            await waitWhile { await clock.pendingCount == 0 }
             await clock.advance(by: .seconds(300))
             await model.settle()
             #expect(model.phase == .signedOut(lastEmail: nil))

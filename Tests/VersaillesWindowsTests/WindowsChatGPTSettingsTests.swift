@@ -72,9 +72,9 @@ struct WindowsChatGPTSettingsTests {
         await settled(bench)
         lines = await bench.settings.lines
         let notice = say("Você está usando seu plano do ChatGPT", "You're using your ChatGPT plan")
-        #expect(lines.contains(.row(say("Conta do ChatGPT", "ChatGPT account"), "ana@example.com")))
+        #expect(lines.contains(.row(say("Conta do ChatGPT", "ChatGPT account"), "ana@example.com", on: .joined)))
         #expect(lines.contains(.status(.ok, say("Conectado", "Connected"))))
-        #expect(lines.contains(.note(notice)))
+        #expect(lines.contains(.row("", notice, on: .joined)))
         #expect(lines.button("provider.chatgpt.signOut")?.title == say("Sair", "Sign Out"))
         #expect(lines.button("provider.edit.test")?.enabled == true)
         #expect(lines.button("provider.edit.models")?.enabled == true)
@@ -88,7 +88,7 @@ struct WindowsChatGPTSettingsTests {
         #expect(lines.contains(.status(.ok, say("Conectado como ana@example.com", "Connected as ana@example.com"))))
         await bench.take("provider.edit:\(provider)\t")
         lines = await bench.settings.lines
-        #expect(!lines.contains(.note(notice)))
+        #expect(!SettingsLine.encode(lines).contains(notice))
 
         // Turning it off is not signing out.
         await bench.take("provider.back\t", "provider.edit:\(provider)\t", "provider.edit.enabled\t0", "provider.edit.save\t")

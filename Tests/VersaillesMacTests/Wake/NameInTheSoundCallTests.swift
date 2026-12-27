@@ -210,7 +210,8 @@ struct NameInTheSoundCallTests {
         bench.takes.value = .seconds(5)
         await bench.turnOn()
         async let done: Void = controller.called(call("Nessa abre o Safari", request: "abre o Safari"))
-        await pollWhile { bench.reads.value == 0 || bench.clock.pending(atLeast: .milliseconds(600)) < 2 }
+        // With the time moved before anybody waits on it, the call would wait for ever.
+        await waitWhile { bench.reads.value == 0 || bench.clock.pending(atLeast: .milliseconds(600)) < 2 }
         bench.clock.advance(by: .milliseconds(750))
         await done
         #expect(bench.opened.map(\.request) == ["abre o Safari"])

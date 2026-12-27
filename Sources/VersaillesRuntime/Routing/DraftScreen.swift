@@ -24,7 +24,7 @@ enum DraftScreen {
         for target: ScreenElement?, _ planned: AccessibilitySnapshot, now: AccessibilitySnapshot
     ) -> Bool {
         if let target, TargetIdentity.isRepeated(target, on: planned) {
-            return PlannerRoundPolicy.sameElement(as: target, on: planned, in: now) != nil
+            return PlannerRoundPolicy.sameElement(as: target, on: planned, in: now, clocksForgiven: true) != nil
         }
         return stillSays(planned, now, listsToo: true)
     }
@@ -82,14 +82,44 @@ enum DraftScreen {
         return texts
     }
 
-    /// "0:42", "Ends in 12 s", "Saved 1 min ago", "40%": what counts by itself. A bare number is not one: it may be what
-    /// names the page.
+    /// "0:42", "Ends in 12 s", "Saved 1 min ago", "40%": what counts by itself. So do a count ("3 de 10", "3/10",
+    /// "3 of 10") and progress ("faltam 2", "2 restantes"): they change on their own, and replanning on each change
+    /// costs a round for nothing. A bare number is not one: it may be what names the page or asks the question
+    /// ("Apagar 3 arquivos?"), and a price is not one either.
+    ///
+    /// A question is never a count or progress: a text with "?" only loses what it lost before (the clock), so
+    /// "Excluir 3 de 10 itens?" becoming "Excluir 9 de 10 itens?" is still a change. A date is not a count either:
+    /// the right side is never a year (19xx, 20xx), and a slash with another one glued to it ("3/10/2026") is a date.
+    ///
+    /// The order matters: a count is folded before a unit ("3 de 10 minutos" reads "# minutos", not "3 de #"), and
+    /// progress after a unit, so "faltam 3 dias" keeps "faltam" and folds only "3 dias".
     static func withoutClocks(_ text: String) -> String {
         guard text.utf8.contains(where: { (48...57).contains($0) }) else { return text }
-        return text.replacing(clock, with: "#")
+        if text.contains("?") { return text.replacing(clock, with: "#") }
+        return replaceCounting(in: text).replacing(clock, with: "#").replacing(progress, with: "#")
     }
+
+    /// A count of one thing over another: "3 de 10", "3/10", "3 of 10". Never a date: the right side is not a year,
+    /// and a slash with another one glued before or after ("03/10/2026", "1001/2026") is not a count.
+    ///
+    /// This one is an `NSRegularExpression` because it needs a lookbehind (no slash glued before), which the Swift
+    /// regex literal does not support; `clock` and `progress` stay Swift regex literals.
+    private static let counting: NSRegularExpression = {
+        try! NSRegularExpression(
+            pattern: #"\b\d+\s*(?:de|of)\s+(?!(?:19|20)\d{2}\b)\d+\b|(?<!/)\b\d+/(?!(?:19|20)\d{2}\b)\d+\b(?!/)"#,
+            options: [.caseInsensitive])
+    }()
 
     private nonisolated(unsafe) static let clock =
         /\b\d+(?::\d{2})+\b|\b\d+(?:[.,]\d+)?\s?(?:%|(?:ms|s|seg|segs|segundos?|sec|secs|seconds?|m|min|mins|minutos?|minutes?|h|hrs?|horas?|hours?|d|dias?|days?)\b)/
         .ignoresCase()
+
+    /// Progress said in words with a number: "faltam 2", "2 restantes", "2 left".
+    private nonisolated(unsafe) static let progress =
+        /\b(?:faltam|restam|faltando|restando|left|remaining)\s+\d+\b|\b\d+\s+(?:restantes?|left|remaining)\b/
+        .ignoresCase()
+
+    private static func replaceCounting(in text: String) -> String {
+        counting.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "#")
+    }
 }

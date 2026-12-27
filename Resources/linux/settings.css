@@ -148,6 +148,8 @@
 .versailles .strong-detail { color: var(--strong); font-size: var(--callout); }
 .versailles separator { min-height: 1px; background: var(--edge); }
 .versailles .editor .command.link { font-size: var(--callout); font-weight: calc(550 + var(--heavier)); }
+/* The code of a login: 26 points on the Mac, each letter as wide as the next. */
+.versailles .code { font-family: "Adwaita Mono", monospace; font-size: 1.7727rem; font-weight: 600; }
 .versailles .goes-on { margin-top: -6px; }
 .page-appearance .caption { margin-top: 4px; }
 /* `WordChip` */

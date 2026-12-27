@@ -313,6 +313,16 @@ public final class LocalHTTPServer: @unchecked Sendable {
                 status: canned.status, reason: "Scripted", body: canned.body,
                 contentType: canned.contentType, to: client
             )
+        } else if path.hasPrefix("/silent") {
+            // Takes the request and never answers, as a network that leads nowhere: until the client gives up. Nothing
+            // else is served meanwhile, so whatever else is asked goes unanswered too.
+            signal()
+            var byte: UInt8 = 0
+            #if os(Windows)
+            while recvBytes(client, &byte, 1) > 0 {}
+            #else
+            while recv(client, &byte, 1, 0) > 0 {}
+            #endif
         } else if path.hasPrefix("/redirect-same") || path.hasPrefix("/redirect-file") {
             sendRedirect(location: "/ok", to: client)
         } else if path.hasPrefix("/redirect-elsewhere") {
@@ -371,7 +381,8 @@ public final class LocalHTTPServer: @unchecked Sendable {
                 if data.count - end.upperBound >= length { break }
             }
         }
-        return String(data: data, encoding: .utf8)
+        // Only the headers are read as text: an upload carries sound, which is no UTF-8.
+        return String(decoding: data, as: UTF8.self)
     }
 
     private static func parseHeaders(_ request: String) -> [String: String] {

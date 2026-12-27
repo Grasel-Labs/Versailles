@@ -284,6 +284,26 @@ struct NameInTheSoundTests {
         await listener.shutdown()
     }
 
+    @Test("the last reading writes nothing: with the name in the sound, the words of the one before it are the name", arguments: [
+        ("Verse else.", 0.96, true), ("Versailles.", 0.96, true), ("Verse else.", 0.92, false), ("Verse else.", 0.5, false), ("", 0.96, false),
+        // Somebody else, or more than the name: what is asked is only what the last reading writes.
+        ("Rafael", 0.99, false), ("Nessa ficou cara", 0.99, false), ("Nessa abre o Safari", 0.99, false), ("sales, mute", 0.99, false),
+    ] as [(String, Float, Bool)])
+    func theLastReadingIsEmpty(before: String, score: Float, isCalled: Bool) {
+        var machine = WakeListeningMachine(settings: Self.settings, clock: clock, actsAtOnce: Self.done)
+        machine.asksTheSound = true
+        _ = machine.start()
+        _ = machine.handle(.voiceStarted)
+        _ = machine.handle(.transcript(before, isFinal: false))
+        _ = machine.handle(.voiceEnded)
+        _ = machine.handle(.nameScored(score))
+        let calls = machine.handle(.transcript("", isFinal: true)).compactMap { effect -> WakeActivation? in
+            if case .openVoiceMode(let call) = effect { call } else { nil }
+        }
+        #expect(calls.count == (isCalled ? 1 : 0))
+        #expect(calls.allSatisfy { $0.isByTheSound && $0.request == nil && $0.origin == .openMicrophone && $0.nameScore == score })
+    }
+
     @Test("the best of the three starts counts", arguments: 0..<3)
     func theBestOfThree(which: Int) async throws {
         (sound.score.value, sound.onlyAt.value) = (0.95, which)
