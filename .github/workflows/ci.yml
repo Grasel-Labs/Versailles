@@ -270,4 +270,7 @@ jobs:
       - name: Say which tests did not finish
         if: (failure() || cancelled()) && runner.os == 'Windows'
         shell: bash
-        run: sh .github/hung-tests.sh events-*.jsonl
+        # A step that ran out of time leaves its test process running, and Windows does not let its file be read.
+        run: |
+          powershell -NoProfile -Command "Get-Process | Where-Object Path -like '$GITHUB_WORKSPACE*' | Stop-Process -Force -PassThru | Wait-Process" || true
+          sh .github/hung-tests.sh events-*.jsonl
