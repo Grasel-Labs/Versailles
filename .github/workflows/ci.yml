@@ -1,6 +1,6 @@
 name: CI
 
-# Proof only: how Windows hears its name, in three ways. This branch is never merged.
+# Proof only: how Windows hears the forty calls of the Linux table. This branch is never merged.
 on:
   pull_request:
 
@@ -44,16 +44,16 @@ jobs:
           path: .build\dist\Versailles
           retention-days: 1
 
-  # Each machine plays its two recordings in the three ways.
+  # Each machine plays its eight recordings.
   name:
-    name: Name (${{ matrix.names }})
+    name: Calls ${{ matrix.part }}
     needs: app
     runs-on: windows-2022
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        names: ["faber-lhes,faber-ai", "jeff-lhes,edresson-lles", "edresson-lhes,edresson-ai"]
+        part: [0, 1, 2, 3, 4]
     steps:
       - name: Keep the line endings of the repository
         run: git config --global core.autocrlf false
@@ -72,7 +72,7 @@ jobs:
           Get-CimInstance Win32_Processor | Format-List Name, NumberOfCores, NumberOfLogicalProcessors
           Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - name: Call it
-        run: .\proof\name.ps1 -App "$env:RUNNER_TEMP\app\Versailles.exe" -Names ('${{ matrix.names }}' -split ',') -Out "$env:RUNNER_TEMP\calls"
+        run: .\proof\name.ps1 -App "$env:RUNNER_TEMP\app\Versailles.exe" -Part ${{ matrix.part }} -Out "$env:RUNNER_TEMP\calls"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
