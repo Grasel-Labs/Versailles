@@ -23,8 +23,10 @@ foreach ($turn in 1..$Times) { foreach ($name in $Names) { foreach ($shift in 0.
     $ends = @($lines | Select-String 'wake recognition (end=\S+).*(partials=\d+).*(finishMs=\S+)' | ForEach-Object { $_.Matches[0].Groups[1, 2, 3].Value -join ' ' })
     $reads = @($lines | Select-String 'proof: read (\d+) ms in (\d+) ms' | ForEach-Object { $_.Matches[0].Groups[1].Value + ':' + $_.Matches[0].Groups[2].Value })
     [pscustomobject]@{ name = $name; way = $way; turn = $turn; code = $code; opened = $said.openedPill; heard = $said.heard; finalMs = $said.finalMs; routeMs = $said.routeMs
-        actionMs = $said.firstActionMs; action = $said.action; reason = $said.reason; recognitions = $ends -join ' | '; reads = $reads -join ' ' } | Export-Csv $csv -Append -NoTypeInformation -Encoding utf8
+        actionMs = $said.firstActionMs; action = $said.action; reason = $said.reason; recognitions = $ends -join ' | '; reads = $reads -join ' ' } | Export-Csv $csv -Append -Encoding utf8
     "$name $way $turn code=$code opened=$($said.openedPill) heard='$($said.heard)' final=$($said.finalMs) route=$($said.routeMs) action=$($said.firstActionMs) $($ends -join ' | ') reads=$($reads -join ' ') $($said.reason)"
+    if (-not $said.openedPill) { $lines | Select-Object -Last 14 | ForEach-Object { "      $_" } }
+    if ($turn -eq 1 -and $shift -eq 2 -and $name -eq $Names[0] -and -not (Get-ChildItem $Out -Recurse -Filter result.json)) { throw 'the app wrote no report' }
     Get-ChildItem $report -Filter *.png -ErrorAction SilentlyContinue | Remove-Item
     # What the request opened goes, so the next one finds the same desktop.
     Get-Process CalculatorApp, win32calc, calc -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue

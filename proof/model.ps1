@@ -14,7 +14,8 @@ Get-Checked "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.37/$e
 $tar = "$env:SystemRoot\System32\tar.exe"; & $tar --version; "bzip2 here: $((Get-Command bzip2 -ErrorAction SilentlyContinue).Source)"
 Copy-Item "$env:RUNNER_TEMP\engine.tar.bz2" "$to\engine.tar.bz2"
 $parts = 'sherpa-onnx-c-api.dll', 'onnxruntime.dll'
-$run = Start-Process $tar -ArgumentList "-xf engine.tar.bz2 --strip-components 2 $(($parts | ForEach-Object { "`"$engine/lib/$_`"" }) -join ' ')" -WorkingDirectory $to -PassThru -NoNewWindow
+$inside = ($parts | ForEach-Object { '"{0}/lib/{1}"' -f $engine, $_ }) -join ' '
+$run = Start-Process $tar -ArgumentList "-xf engine.tar.bz2 --strip-components 2 $inside" -WorkingDirectory $to -PassThru -NoNewWindow
 [void]$run.Handle
 if ($run.WaitForExit(60000)) { "PROOF tar of the app: code $($run.ExitCode)" } else { taskkill /T /F /PID $run.Id | Out-Null; 'PROOF tar of the app: still going after 60 s' }
 Remove-Item "$to\engine.tar.bz2" -ErrorAction SilentlyContinue
