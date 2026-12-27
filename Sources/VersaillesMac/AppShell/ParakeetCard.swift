@@ -50,7 +50,8 @@ struct ParakeetCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Spacer()
+            // The text takes all the width the button leaves: a spacer would take a share of it and add lines.
+            .frame(maxWidth: .infinity, alignment: .leading)
             if preparing {
                 MareProgress()
                 Button(appText("Cancelar", "Cancel"), action: cancel).accessibilityLabel(appText("Cancelar preparação do Parakeet", "Cancel Parakeet preparation"))
@@ -75,9 +76,13 @@ struct ParakeetCard: View {
     }
 
     private var firstLoad: some View {
-        Text(appText("A primeira carga leva cerca de 20 s. Usa até ~1,3 GB de memória enquanto ativo; libera sozinho depois de cerca de 1 minuto sem falar.", "The first load takes about 20 seconds. Uses up to ~1.3 GB of memory while active, and frees it after about 1 minute without speech."))
+        Text(appText("A primeira carga leva ~20 s. Usa até 1,3 GB de memória ao falar; solta em ~1 minuto.",
+                     "The first load takes ~20 s. Uses up to 1.3 GB of memory as you speak, freed in ~1 minute."))
             .font(.caption).foregroundStyle(Color.setupSecondary).fixedSize(horizontal: false, vertical: true)
     }
+
+    /// The size of the download, to the nearest ten.
+    private var megabytes: Int64 { ((size + 5_000_000) / 10_000_000) * 10 }
 
     /// With two voices to explain, the wait shares the line: the page of the setup has no room for one more.
     private var ready: String {
@@ -105,9 +110,9 @@ struct ParakeetCard: View {
             Text(appText("Verificando o modelo…", "Checking the model…")).font(.callout)
         case .missing:
             if appleVoice {
-                Text(OnboardingStrings.bothVoicesCost(locale: locale)).font(.caption).foregroundStyle(Color.setupSecondary).fixedSize(horizontal: false, vertical: true)
+                Text(OnboardingStrings.bothVoicesCost(locale: locale, megabytes: megabytes)).font(.caption).foregroundStyle(Color.setupSecondary).fixedSize(horizontal: false, vertical: true)
             } else {
-                Text(Self.languages).font(.callout).foregroundStyle(Color.setupSecondary)
+                Text(Self.languages + " · \(megabytes) MB").font(.callout).foregroundStyle(Color.setupSecondary)
             }
         case .downloading(let fraction):
             if let fraction, fraction.isFinite {
@@ -131,7 +136,8 @@ struct ParakeetCard: View {
     @ViewBuilder private var controls: some View {
         switch status {
         case .unavailable, .missing, .failed:
-            Button(appText("Baixar", "Download") + " (\(((size + 5_000_000) / 10_000_000) * 10) MB)", action: download)
+            // The size is in the text: here it would take width from it, and the page of the setup has no height to spare.
+            Button(appText("Baixar", "Download"), action: download)
                 .disabled(status == .unavailable)
                 .help(appText("Baixar ou retomar o download do Parakeet Ultra", "Download Parakeet Ultra or resume the download"))
         case .downloading:

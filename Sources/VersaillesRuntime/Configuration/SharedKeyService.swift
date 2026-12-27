@@ -42,7 +42,7 @@ public enum SharedKeyService: String, CaseIterable, Hashable, Sendable {
     public var displayName: String { self == .openCode ? "OpenCode" : "QuebraGalho" }
     public var secretRef: SecretRef { SecretRef(name: "provider.\(rawValue).apiKey") }
     /// The only host that receives the key.
-    public var host: String { self == .openCode ? "opencode.ai" : "api.quebragalho.dev" }
+    public var host: String { self == .openCode ? "opencode.ai" : QuebraGalhoAPI.host }
 
     // Invariant: static compile-time URL literal.
     static let quebraGalhoAPI = URL(string: "https://api.quebragalho.dev/v1")!
@@ -53,6 +53,9 @@ public enum SharedKeyService: String, CaseIterable, Hashable, Sendable {
         case .quebraGalho: [Self.quebraGalhoAPI]
         }
     }
+
+    /// Whether `entry` is at the server of this service, whatever the path.
+    func isOrigin(of entry: ConfiguredProvider) -> Bool { entry.sharesOrigin(with: preset(.text)) }
 
     public func preset(_ use: Use) -> ConfiguredProvider {
         switch (self, use) {
@@ -113,6 +116,13 @@ public extension ConfiguredProvider {
         guard let address = baseURL.flatMap(ConfigurationValidator.normalizeBaseURL) else { return nil }
         return SharedKeyService.allCases.first { service in
             service.addresses.contains { ConfigurationValidator.normalizeBaseURL($0) == address }
+        }
+    }
+
+    /// The service whose saved key this entry would take to another server. Windows does not tell the capitals of a reference apart.
+    internal var borrowedKey: SharedKeyService? {
+        SharedKeyService.allCases.first { service in
+            secretRef?.name.lowercased() == service.secretRef.name.lowercased() && !service.isOrigin(of: self)
         }
     }
 

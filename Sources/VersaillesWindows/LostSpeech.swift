@@ -37,9 +37,9 @@ struct LostSpeech {
         sure = min(-0.5, logs.reduce(0, +) / Float(max(1, logs.count)) - 0.3)
     }
 
-    /// Where there are 0.6 s of sound and no word. None when the engine does not say when the words were.
+    /// Where there are 0.6 s of sound and no word: a full stop alone is none. No gap when the engine does not say when the words were.
     private var gaps: [Range<Int>] {
-        guard whole.text.isEmpty || !words.isEmpty else { return [] }
+        guard !words.isEmpty || !whole.text.contains(where: { $0.isLetter || $0.isNumber }) else { return [] }
         return zip([0] + words.map(\.samples.upperBound), words.map(\.samples.lowerBound) + [count])
             .filter { $0 < $1 }.map { $0..<$1 }.filter { sound(in: $0) >= seconds(0.6) }
     }

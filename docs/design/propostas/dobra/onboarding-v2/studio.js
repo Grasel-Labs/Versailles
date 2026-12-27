@@ -354,7 +354,7 @@ function directory(story,art){
  art.innerHTML='<div class="options"><div class="rail">'+roles.map((r,i)=>'<button aria-pressed="'+(i===role)+'">'+r+'</button>').join('')+'</div><button class="circle" aria-label="Adicionar provedor">+</button></div><div id="list"></div>'
  all('.rail button').forEach((b,i)=>b.onclick=()=>{role=i;directory(story,art);all('.rail button')[i].focus();ripple()})
  $('.options .circle').onclick=()=>{
-  const names=['QuebraGalho','QuebraGalho (Anthropic)','Compatível com OpenAI','Compatível com Anthropic']
+  const names=['QuebraGalho','Compatível com OpenAI','Compatível com Anthropic']
   $('#list').innerHTML='<div class="catalog">'+names.map(n=>'<button>'+n+'</button>').join('')+'<button class="link">Cancelar</button></div>'
   $('.catalog button').focus()
   all('.catalog button').forEach((b,i)=>b.onclick=()=>{

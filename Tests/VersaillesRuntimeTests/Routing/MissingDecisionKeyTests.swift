@@ -51,7 +51,7 @@ struct MissingDecisionKeyTests {
 
     @Test func everyProviderWithAKeyHasAPageAndNoOtherDoes() {
         let presets = ProvidersConfiguration.defaults.providers
-            + [.openAISpeechToText(), .openAITextToSpeech(), .quebraGalho(), .quebraGalhoAnthropic()]
+            + [.openAISpeechToText(), .openAITextToSpeech(), .quebraGalho()]
         for entry in presets {
             let page = ProviderKeyPage.url(for: entry)
             #expect((page != nil) == (entry.secretRef != nil), "\(entry.id.rawValue)")

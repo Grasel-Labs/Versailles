@@ -410,8 +410,11 @@ public enum OnboardingStrings: Sendable {
         }
     }
 
-    public static func bothVoicesCost(locale: OnboardingLocale) -> String {
-        (locale == .ptBR ? "Baixa o Parakeet uma vez. " : "Downloads Parakeet once. ") + bothVoicesMemory(locale: locale)
+    /// `megabytes` is for a card whose button has no room to say the size of the download.
+    public static func bothVoicesCost(locale: OnboardingLocale, megabytes: Int64? = nil) -> String {
+        let size = megabytes.map { " (\($0) MB)" } ?? ""
+        let download = locale == .ptBR ? "Baixa o Parakeet uma vez\(size). " : "Downloads Parakeet once\(size). "
+        return download + bothVoicesMemory(locale: locale)
     }
 
     public static func speechOptionSummary(_ option: SpeechEngineOption, appleVoice: Bool, locale: OnboardingLocale,

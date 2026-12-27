@@ -648,6 +648,9 @@ public struct WakeListeningMachine: Sendable {
             return effects
         }
         recognition.pause = .read
+        // Read again with the rest of the sentence, the same name may be written as something else ("Versailles." and then "Versaíris,
+        // abre"): it was said, and what follows it decides, as when the sound has it.
+        if recognition.heardPhrase, !recognition.inFollowUp { recognition.sound = .scored(1) }
         phase = .recognizing(recognition)
         return []
     }

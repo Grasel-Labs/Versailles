@@ -56,6 +56,7 @@ struct ProviderConnectionTesterTests {
     private func quebraEntry(baseURL: URL? = URL(string: "https://api.quebragalho.dev/v1")) -> ConfiguredProvider {
         var entry = ConfiguredProvider.quebraGalho()
         entry.baseURL = baseURL
+        if baseURL?.host == "127.0.0.1" || baseURL?.host == "localhost" { entry.secretRef = nil }
         return entry
     }
 
@@ -101,7 +102,7 @@ struct ProviderConnectionTesterTests {
             #expect(report.isSuccess == false)
             #expect(report.failure == .rejectedKey)
             #expect(report.httpStatus == status)
-            #expect(report.messagePtBR.contains(appText("recusada", "rejected")))
+            #expect(report.messagePtBR.contains(status == 401 ? appText("conectar novamente", "reconnect") : appText("recusada", "rejected")))
             try assertReportHasNoKey(report)
         }
     }
@@ -284,7 +285,6 @@ struct ProviderConnectionTesterTests {
             (ConfiguredProvider.ollama(), "http://localhost:11434/v1/models"),
             (ConfiguredProvider.lmStudio(), "http://localhost:1234/v1/models"),
             (ConfiguredProvider.quebraGalho(), "https://api.quebragalho.dev/v1/models"),
-            (ConfiguredProvider.quebraGalhoAnthropic(), "https://api.quebragalho.dev/v1/models"),
             (ConfiguredProvider.openAISpeechToText(), "https://api.openai.com/v1/models"),
             (ConfiguredProvider.openAITextToSpeech(), "https://api.openai.com/v1/models"),
             (ConfiguredProvider.appleSpeech(), nil),

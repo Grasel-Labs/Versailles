@@ -460,6 +460,37 @@ struct SharedMicrophoneTests {
         #expect(await eventually { device.opens == ["open", "close"] }, "then nobody needs it")
     }
 
+    /// The shortcut goes down while the next one still waits for the sound of this microphone: each of the two needs it open.
+    @Test func withTheShortcutDownTooTheSoundOfTheNextOneIsLookedAtFirst() async throws {
+        tail.keep(true)
+        let waits = Box<[Duration]>([]), handover = SharedMicrophone.HandoverLimits().handover, ahead = SharedMicrophone.HandoverLimits().ahead
+        let shared = SharedMicrophone(device, tail: tail, sleep: { [stream = limits.stream] limit in
+            waits.update { $0.append(limit) }
+            for await _ in stream { return }
+            throw CancellationError()
+        })
+        let request = Ear(try await shared.requests.start(configuration))
+        device.hear(0, 80)
+        #expect(await eventually { request.heard == all(0, 80) })
+        await shared.requests.stop(leavingItFor: .nextRequest)
+        tail.opening(.wake)
+        #expect(tail.take(room(480, 560), level: 0.1, from: .wake, keeps: true).isEmpty)
+        shared.holdBegins()
+        #expect(tail.waits(for: .request))
+        limits.continuation.yield()
+        #expect(await eventually { waits.value.count == 2 || device.opens.count == 2 })
+        #expect(waits.value == [handover, handover], "looked at again soon: the wait of the shortcut is much longer")
+        device.hear(80, 480)
+        #expect(await eventually { !tail.waits(for: .request) })
+        limits.continuation.yield()
+        #expect(await eventually { waits.value.count == 3 || device.opens.count == 2 })
+        #expect(waits.value.last == ahead, "then only the shortcut needs it")
+        #expect(device.opens == ["open"])
+        shared.dropTheHold()
+        limits.continuation.yield()
+        #expect(await eventually { device.opens == ["open", "close"] })
+    }
+
     /// Both went silent: nothing will ever say that the sound arrived.
     @Test func itIsNotLeftOpenForASoundThatNeverComes() async throws {
         tail.keep(true)

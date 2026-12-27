@@ -454,7 +454,7 @@ final class WindowsParakeet: @unchecked Sendable {
         for sound in sounds where speech.isMissing && !Task.isCancelled {
             let second = if let open = progress.pieces.second { open } else { await openSecond(for: progress.pieces.dictation ?? Dictation(in: folder)) }
             progress.pieces.second = second
-            guard second.handle != nil, let again = try? await readOnce(Array(samples[sound]), sampleRate: sampleRate, with: second) else { break }
+            guard second.handle != nil, !Task.isCancelled, let again = try? await readOnce(Array(samples[sound]), sampleRate: sampleRate, with: second) else { break }
             speech.add(again, from: sound.lowerBound - piece.lowerBound)
         }
         return speech.whole

@@ -154,7 +154,6 @@ struct SharedKeyServiceTests {
         }
         #expect(ConfiguredProvider.jev().fitted() == .jev())
         #expect(ConfiguredProvider.quebraGalho().fitted() == .quebraGalho())
-        #expect(ConfiguredProvider.quebraGalhoAnthropic().sharedKeyService == nil)
     }
 
     // MARK: One key
@@ -183,12 +182,12 @@ struct SharedKeyServiceTests {
 
     @Test func aKeyNeverGoesToAnotherHost() throws {
         let elsewhere = try #require(URL(string: "https://proxy.example.com/v1"))
-        // A provider the person had named like the service owns that reference.
+        // A provider the person named like the service gets a reference of its own.
         var configuration = ProvidersConfiguration()
         let own = try configuration.addOpenAICompatible(displayName: "OpenCode", baseURL: elsewhere, model: "m")
-        #expect(own.secretRef == SharedKeyService.openCode.secretRef)
+        #expect(own.secretRef != SharedKeyService.openCode.secretRef)
         let decision = try configuration.add(configuration.entry(turningOn: .decision, of: .openCode))
-        #expect(decision.secretRef != own.secretRef)
+        #expect(decision.secretRef == SharedKeyService.openCode.secretRef)
         #expect(!configuration.mayUseSavedKey(own.withBaseURL(decision.baseURL)))
         let text = configuration.entry(turningOn: .text, of: .openCode)
         #expect(text.secretRef == decision.secretRef && text.id != own.id)

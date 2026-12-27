@@ -511,6 +511,8 @@ extension WindowsPillTests {
         let voice = CalledVoiceIO(pipeline)
         assembly.stateLock.withLock { assembly.voiceState.called = voice }
         let events = voice.events
+        // As the app does: what the shortcut heard is given to nobody else.
+        assembly.listening.theHoldIsNext()
         voice.press(held: true)
         try await voice.startListening(locale: "pt-BR", format: try #require(WindowsHoldToTalk.inputOfARequest.format))
         hold.opened()

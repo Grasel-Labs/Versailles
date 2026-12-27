@@ -851,12 +851,17 @@ private struct ProviderRow: View {
 private struct ProviderEditor: View {
     let model: ShellModel
     @State var draft: ProviderDraft
+    @State private var manual = false
     let done: () -> Void
 
     var body: some View {
         @Bindable var fields = draft
         let entry = draft.entry
-        let canConnect = entry.type != .chatGPTSubscription || model.chatGPT.isConnected
+        let shared = entry.sharedKeyService == .quebraGalho && entry.secretRef == SharedKeyService.quebraGalho.secretRef
+        let signedIn = shared && model.quebraGalho.connected
+        let canConnect = (entry.type != .chatGPTSubscription || model.chatGPT.isConnected)
+            && (!signedIn || model.quebraGalho.allows(entry))
+            && (!shared || model.quebraGalho.isIdle || signedIn || manual)
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Button(action: done) { Label(appText("Lista", "List"), systemImage: "arrow.left").labelStyle(DobraLabel()) }
@@ -879,7 +884,12 @@ private struct ProviderEditor: View {
                 if let url = entry.baseURL {
                     Text(verbatim: url.absoluteString).font(.caption).foregroundStyle(Color.setupSecondary)
                 }
-                if entry.secretRef != nil {
+                if shared {
+                    QuebraGalhoSignInControl(account: model.quebraGalho, manual: $manual)
+                        .onChange(of: manual) { _, enabled in if !enabled { draft.key = "" } }
+                    if !manual { SharedKeyNotes(model: model, entry: entry) }
+                }
+                if entry.secretRef != nil && (!shared || manual) {
                     SecureField(appText("Nova chave de API", "New API key"), text: $fields.key).privacySensitive()
                         .onSubmit { submit(.save) }
                     Text(appText("A chave fica nas Chaves do macOS. Deixe em branco para manter a atual.", "The key is kept in the macOS keychain. Leave this blank to keep the current one."))
@@ -892,12 +902,16 @@ private struct ProviderEditor: View {
             if let plan = entry.openCodePlan {
                 OpenCodePlanField(plan: plan) { draft.entry = draft.entry.paid(by: $0) }
             }
-            ProviderModelField(model: model, name: $fields.entry.model, canList: entry.type != .apple && (entry.type != .jev || entry.sharedKeyService != nil),
-                               listingEnabled: canConnect, providerID: entry.id) {
-                (fields.entry, draft.draftKey)
+            if signedIn {
+                QuebraGalhoModelPicker(account: model.quebraGalho, entry: entry, name: $fields.entry.model)
+            } else {
+                ProviderModelField(model: model, name: $fields.entry.model, canList: entry.type != .apple && (entry.type != .jev || entry.sharedKeyService != nil),
+                                   listingEnabled: canConnect, providerID: entry.id) {
+                    (fields.entry, draft.draftKey)
+                }
             }
             HStack {
-                Button(appText("Salvar", "Save")) { submit(.save) }.buttonStyle(SetupButtonStyle(prominent: true))
+                Button(appText("Salvar", "Save")) { submit(.save) }.buttonStyle(SetupButtonStyle(prominent: true)).disabled(shared && !canConnect)
                 Button(entry.needsPaidTest ? appText("Testar localmente", "Test Locally") : OnboardingStrings.testConnectionLabel(locale: model.state.locale)) {
                     submit(.test)
                 }.disabled(!entry.enabled || !canConnect)

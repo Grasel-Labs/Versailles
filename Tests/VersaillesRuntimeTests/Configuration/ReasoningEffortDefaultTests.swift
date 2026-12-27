@@ -40,7 +40,6 @@ struct ReasoningEffortDefaultTests {
             model: "x", secretRef: SecretRef(name: "provider.meu.apiKey"), priority: 50
         )
         #expect(try await builtGenerator(custom).configuration.reasoningEffort == nil)
-        #expect(ConfiguredProvider.quebraGalhoAnthropic().defaultReasoningEffort == nil)
     }
 
     @Test func chatGPTSubscriptionRemembersRefusedEffortsAcrossTenFactoryBuilds() async throws {
