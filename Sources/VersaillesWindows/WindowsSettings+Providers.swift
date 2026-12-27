@@ -244,7 +244,7 @@ extension WindowsSettings {
 
     func readProvider() async {
         do {
-            let loaded = try store.loadIfPresent()
+            let loaded = try await store.loadIfPresent(migratingKeysIn: secrets)
             provider.isUnreadable = false
             provider.hasSavedFile = loaded != nil
             provider.configuration = loaded ?? .defaults(on: .current)
@@ -1609,8 +1609,6 @@ extension WindowsSettings {
             return text("Uma chave para decidir e escrever (Saldo da API ou Plano Go).", "One key for deciding and writing (API Balance or Go Plan).")
         case .quebraGalho:
             return text("Uma chave para decidir e escrever (formato OpenAI).", "One key for deciding and writing (OpenAI format).")
-        case .quebraGalhoAnthropic:
-            return text("Escreve respostas no formato Anthropic.", "Writes answers in Anthropic format.")
         case .claudeCode:
             return text("Usa a sua assinatura do Claude instalada neste computador.", "Uses your Claude subscription installed on this computer.")
         case .openAI:

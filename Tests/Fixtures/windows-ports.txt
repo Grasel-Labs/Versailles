@@ -33,6 +33,8 @@ FailureReportVoice.appleModel: Windows has no Apple speech model; the report omi
 ShortcutKeyPresses: #969, the keys drawn on the shortcut page go down one by one.
 
 [10a providers and accounts]
+QuebraGalhoAccount: new
+QuebraGalhoSignIn: new
 
 [10b voice, permissions and the welcome]
 

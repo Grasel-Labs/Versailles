@@ -202,7 +202,7 @@ public struct ProviderConnectionTester: Sendable {
                     checkedEndpoint: endpoint.path
                 )
             case let .failure(report):
-                return await explainingChatGPT(report, for: entry, token: secret)
+                return await explainingSignIn(report, for: entry, token: secret)
             }
         }
     }
@@ -266,7 +266,7 @@ public struct ProviderConnectionTester: Sendable {
                 }
                 failed.mayCostMoney = true
                 failed.performedPaidCall = attempted
-                return failed
+                return await explainingSignIn(failed, for: entry, token: secret)
             }
         }
     }
@@ -277,6 +277,8 @@ public struct ProviderConnectionTester: Sendable {
         of id: ProviderID, at baseURL: URL, model: String, key: Secret?
     ) async -> (Result<DecisionResponse, any Error>, RecordingTransport) {
         let recorder = RecordingTransport(wrapping: transport)
+        // The person asked for this call: a refusal of before does not answer it.
+        QuebraGalhoAPI.accept(key)
         let provider = JevDecisionProvider(
             configuration: JevDecisionProvider.Configuration(
                 id: id, baseURL: baseURL, model: model, apiKey: key, timeout: timeout
@@ -419,7 +421,8 @@ public struct ProviderConnectionTester: Sendable {
     /// `result` without the models that cannot serve `entry` (`ProviderModelInfo.serves`).
     public static func useful(_ result: ModelListResult, for entry: ConfiguredProvider) -> ModelListResult {
         guard case let .loaded(models) = result else { return result }
-        let useful = models.filter { $0.serves(entry) }
+        let matching = models.filter { $0.serves(entry) }
+        let useful = entry.sharedKeyService == .quebraGalho ? normalized(matching) : matching
         guard useful.isEmpty else { return .loaded(useful) }
         return .unavailable(report(
             providerID: entry.id, failure: .decoding,
@@ -511,7 +514,7 @@ public struct ProviderConnectionTester: Sendable {
             case let .failure(report):
                 if cursor != nil, !collected.isEmpty {
                     // A later page failed: keep what was already loaded rather than lose it.
-                    return .loaded(Self.normalized(collected, keepingOrder: entry.type == .chatGPTSubscription))
+                    return .loaded(Self.normalized(collected, keepingOrder: entry.type == .chatGPTSubscription || entry.sharedKeyService == .quebraGalho))
                 }
                 if report.httpStatus == 404, !triedOllamaFallback, collected.isEmpty,
                    let native = Self.ollamaNativeEndpoint(for: entry) {
@@ -519,11 +522,11 @@ public struct ProviderConnectionTester: Sendable {
                     currentEndpoint = native
                     continue
                 }
-                return .unavailable(await explainingChatGPT(report, for: entry, token: secret))
+                return .unavailable(await explainingSignIn(report, for: entry, token: secret))
             case .success(response: let response):
                 lastStatus = response.statusCode
                 guard let page = Self.parseModelPage(from: response.body, type: entry.type) else {
-                    if !collected.isEmpty { return .loaded(Self.normalized(collected, keepingOrder: entry.type == .chatGPTSubscription)) }
+                    if !collected.isEmpty { return .loaded(Self.normalized(collected, keepingOrder: entry.type == .chatGPTSubscription || entry.sharedKeyService == .quebraGalho)) }
                     return .unavailable(Self.report(
                         providerID: entry.id, failure: .decoding,
                         message: Self.unexpectedBodyMessage(for: response.body),
@@ -544,7 +547,7 @@ public struct ProviderConnectionTester: Sendable {
     private func finish(
         _ models: [ProviderModelInfo], entry: ConfiguredProvider, endpoint: URL, status: Int?
     ) -> ModelListResult {
-        let result = Self.normalized(models, keepingOrder: entry.type == .chatGPTSubscription)
+        let result = Self.normalized(models, keepingOrder: entry.type == .chatGPTSubscription || entry.sharedKeyService == .quebraGalho)
         if result.isEmpty {
             // Everything can be turned off in the account, and the person needs to hear that.
             if entry.openCodePlan == .go { return .loaded([]) }
@@ -559,7 +562,7 @@ public struct ProviderConnectionTester: Sendable {
     }
 
     /// Drops repeated ids, keeping the first, and sorts by id (case-insensitive, then exact).
-    /// The ChatGPT catalog keeps the server's order, as OpenAI asks.
+    /// ChatGPT keeps the server's order. QuebraGalho uses it to find the first model the key allows.
     static func normalized(
         _ models: [ProviderModelInfo], keepingOrder: Bool = false
     ) -> [ProviderModelInfo] {
@@ -638,6 +641,7 @@ public struct ProviderConnectionTester: Sendable {
 
     private func makeModelsRequest(endpoint: URL, entry: ConfiguredProvider, secret: Secret?) -> HTTPRequest {
         var headers: [String: String] = ["Accept": "application/json"]
+        if entry.sharedKeyService == .quebraGalho { headers["User-Agent"] = QuebraGalhoAPI.userAgent }
         switch entry.sharedKeyService == .openCode ? .openAICompatible : entry.type {
         case .anthropic:
             if let secret, !secret.reveal().isEmpty {
@@ -730,9 +734,14 @@ public struct ProviderConnectionTester: Sendable {
 
     /// For the ChatGPT plan, words a refusal in terms of the account and, on a 401, records that
     /// the person has to sign in again. Other providers pass through.
-    private func explainingChatGPT(
+    private func explainingSignIn(
         _ report: ProviderConnectionReport, for entry: ConfiguredProvider, token: Secret?
     ) async -> ProviderConnectionReport {
+        if entry.sharedKeyService == .quebraGalho, report.httpStatus == 401 {
+            var result = report
+            result.messagePtBR = SpokenMessages.reconnectQuebraGalho()
+            return result
+        }
         guard entry.type == .chatGPTSubscription else { return report }
         if report.httpStatus == 401, let token {
             await ChatGPTSession(secretStore: secretStore, transport: transport, gate: chatGPTGate).reject(token)
@@ -823,6 +832,7 @@ public struct ProviderConnectionTester: Sendable {
             ) {
                 return .failure(Self.report(refusal, providerID: providerID, status: response.statusCode, endpoint: request.url.path))
             }
+            if response.statusCode == 200, request.url.host?.lowercased() == QuebraGalhoAPI.host { QuebraGalhoAPI.accept(secret) }
             return mapStatus(response, checkedEndpoint: request.url.path, providerID: providerID, secret: secret)
         } catch {
             return .failure(mapError(error, providerID: providerID, checkedEndpoint: request.url.path))

@@ -331,7 +331,7 @@ import VersaillesTestSupport
         #expect(models.map(\.id) == ["qwen3-8b-instruct", "text-embedding-nomic-embed-text-v1.5"])
     }
 
-    // MARK: - QuebraGalho (OpenAI and Anthropic formats)
+    // MARK: - QuebraGalho
 
     @Test func quebraGalhoOpenAIFormatUsesBearerAndLeavesMediaKindsOut() async throws {
         let body = """
@@ -349,22 +349,6 @@ import VersaillesTestSupport
         let request = try #require(transport.recordedRequests().first)
         #expect(request.url.absoluteString == "https://api.quebragalho.dev/v1/models")
         #expect(request.headers["Authorization"] == "Bearer test-key-1234567890")
-    }
-
-    @Test func quebraGalhoAnthropicFormatSendsXAPIKeyAndToleratesMissingPaginationFields() async throws {
-        // The QuebraGalho catalog answers the same OpenAI-shaped body without has_more/last_id.
-        let body = """
-        {"object":"list","data":[{"id":"claude-sonnet-5.5","object":"model","context_length":1000000},{"id":"glm-5.4"}]}
-        """
-        let transport = StubTransport { [self] _ in json(body) }
-        let entry = ConfiguredProvider.quebraGalhoAnthropic()
-        let models = loaded(try await tester(for: entry, transport: transport).listModels(for: entry))
-        #expect(models.map(\.id) == ["claude-sonnet-5.5", "glm-5.4"])
-        #expect(transport.recordedRequests().count == 1)
-        let request = try #require(transport.recordedRequests().first)
-        #expect(request.url.path == "/v1/models")
-        #expect(request.headers["x-api-key"] == "test-key-1234567890")
-        #expect(request.headers["anthropic-version"] != nil)
     }
 
     // MARK: - No silent results

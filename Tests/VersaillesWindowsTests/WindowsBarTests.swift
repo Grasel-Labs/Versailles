@@ -37,6 +37,20 @@ private final class HiddenBar: @unchecked Sendable {
     }
 }
 
+/// Enter sends only with the keyboard in the field, and another window of the desktop may take it meanwhile.
+private func giveKeyboard(to field: HWND, in window: HWND) async -> Bool {
+    for _ in 0..<250 {
+        var thread = GUITHREADINFO()
+        thread.cbSize = DWORD(MemoryLayout<GUITHREADINFO>.size)
+        GetGUIThreadInfo(GetWindowThreadProcessId(window, nil), &thread)
+        if thread.hwndFocus == field { return true }
+        SetForegroundWindow(window)
+        SendMessageW(window, UINT(WM_SETFOCUS), 0, 0)
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+    return false
+}
+
 extension WindowsPillTests {
     /// Over 2,047 characters it went out cut in the middle of a word, and nobody was told.
     @Test func aLongRequestGoesWhole() async throws {
@@ -51,9 +65,9 @@ extension WindowsPillTests {
             try? await Task.sleep(for: .milliseconds(20))
         }
         #expect(IsWindowVisible(window))
-        SendMessageW(window, UINT(WM_SETFOCUS), 0, 0)
-        _ = bar.heard()
         _ = request.withCString(encodedAs: UTF16.self) { SetWindowTextW(field, $0) }
+        try #require(await giveKeyboard(to: field, in: window), "the field never had the keyboard")
+        _ = bar.heard()
         SendMessageW(field, UINT(WM_KEYDOWN), WPARAM(VK_RETURN), 0)
         #expect(bar.heard() == [.invocationTextSubmitted(request)])
     }
@@ -376,9 +390,9 @@ extension WindowsPillTests {
         #expect(h10 >= h4)
         #expect(h10 <= h1 + 100 * dpi / 96, "growth caps near the 112 pt field limit")
 
-        SendMessageW(window, UINT(WM_SETFOCUS), 0, 0)
-        _ = bar.heard()
         _ = fourLines.withCString(encodedAs: UTF16.self) { SetWindowTextW(field, $0) }
+        try #require(await giveKeyboard(to: field, in: window), "the field never had the keyboard")
+        _ = bar.heard()
         SendMessageW(field, UINT(WM_KEYDOWN), WPARAM(VK_RETURN), 0)
         #expect(bar.heard() == [.invocationTextSubmitted("linha um\nlinha dois\nlinha três\nlinha quatro")])
     }

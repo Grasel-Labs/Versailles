@@ -295,15 +295,21 @@ import VersaillesRuntime
 
     private static let second = 16_000
 
-    /// As loud as a voice, the same every time, with nearly nothing for 0.4 s from each of the seconds in `pauses`.
-    private static func voice(seconds: Double, pauses: [Double] = [], rate: Int = second) -> [Float] {
+    /// Made once: sample by sample, it is most of what these tests cost.
+    private static let noise: [Float] = {
         var state: UInt64 = 88_172_645_463_325_252
-        var samples = (0..<Int(seconds * Double(rate))).map { _ in
+        return (0..<longest * second).map { _ in
             state ^= state << 13
             state ^= state >> 7
             state ^= state << 17
             return (Float(state % 2_001) / 1_000 - 1) * 0.2
         }
+    }()
+    private static let longest = 212
+
+    /// As loud as a voice, the same every time, with nearly nothing for 0.4 s from each of the seconds in `pauses`.
+    private static func voice(seconds: Double, pauses: [Double] = [], rate: Int = second) -> [Float] {
+        var samples = Array(noise.prefix(Int(seconds * Double(rate))))
         for pause in pauses where pause + 0.4 < seconds {
             for index in Int(pause * Double(rate))..<Int((pause + 0.4) * Double(rate)) { samples[index] *= 0.01 }
         }
@@ -355,10 +361,11 @@ import VersaillesRuntime
 
     /// Until `came`; meanwhile the session looks again at what is due. An empty chunk also says when the audio so far ended: `said` samples.
     private static func wait(_ session: any SpeechToTextSession, said: Int, until came: () -> Bool) async throws {
-        for turn in 0..<20_000 where turn == 0 || !came() {
+        let deadline = ContinuousClock.now.advanced(by: TestEnvironment.signalWaitLimit)
+        repeat {
             try await session.append(AudioChunk(format: floats, data: Data(), hostTimeNanos: UInt64(said) * 62_500))
             try await Task.sleep(for: .milliseconds(1))
-        }
+        } while !came() && ContinuousClock.now < deadline
         try #require(came())
     }
 
@@ -382,6 +389,12 @@ import VersaillesRuntime
         #expect(given.value == [audio] && state.secondLoads == 0)
         let final = try #require(try await Self.finals(session).first)
         #expect(final.text == "um  dois" && final.confidence == 0.7 && final.wordTimes == [8, 16, 24].map { $0 * 62_500 })
+    }
+
+    @Test func oneSamplePastThreeMinutesItIsReadInPieces() async throws {
+        let given = Locked<[[Float]]>([]), audio = Self.voice(seconds: 180) + [0]
+        _ = try await Self.engine(given, wholeSeconds: nil).read(audio)
+        #expect(given.value.count > 1 && Array(given.value.joined()) == audio)
     }
 
     @Test func pastThreeMinutesThePiecesAreReadFromTheStartWhileThePersonSpeaks() async throws {
@@ -618,8 +631,9 @@ import VersaillesRuntime
     /// 40 s with speech in 0–4, 14–18 and 24.4–40 and, when `lost`, in 10–14.
     private static func speech(lost: Bool = true) -> [Float] {
         var audio = voice(seconds: 40)
-        let spoken = [0..<4, 14..<18, 24..<40] + (lost ? [10..<14] : [])
-        for index in audio.indices where !spoken.contains(where: { $0.contains(index / second) }) { audio[index] *= 0.01 }
+        for quiet in [4..<10, 18..<24] + (lost ? [] : [10..<14]) {
+            for index in quiet.lowerBound * second..<quiet.upperBound * second { audio[index] *= 0.01 }
+        }
         return audio
     }
 
@@ -630,6 +644,19 @@ import VersaillesRuntime
         }
         #expect(text == "\(Self.before) \(Self.lost) \(Self.after) fim")
         #expect(given.value.count == 3 && given.value[1] == given.value[0] && state.secondLoads == 1)
+    }
+
+    /// Punctuation has no time of its own: the engine gives the text and no mark.
+    @Test func aPieceThatCameBackAsAFullStopIsReadByTheSecondEngine() async throws {
+        let given = Locked<[[Float]]>([]), readings = Locked(0)
+        let text = try await Self.engine(given, answer: { reading, samples in
+            reading == 0 ? .init(text: ".", confidence: 0.4, wordMarks: [], wordMinLogProbs: nil)
+                : Self.words([("fim", 0)], end: Double(samples.count) / Double(Self.second))
+        }, second: { _, _ in
+            readings.update { $0 += 1 }
+            return Self.words(Self.said(Self.lost, from: 10), end: 14)
+        }).read(Self.speech()).text
+        #expect(text == "\(Self.lost) fim" && readings.value > 0)
     }
 
     @Test func whatIsStillMissingIsReadWithTheSoundAroundThePiece() async throws {
@@ -818,6 +845,7 @@ import VersaillesRuntime
         for _ in 0..<4 { gate.signal() }
         await pollWhile { state.secondUnloads == 0 }
         #expect(state.secondLoads == 1 && state.secondUnloads == 1)
+        #expect(reads.value == (opening ? 0 : 1), "nobody waits for what it would read")
     }
 
     @Test func anErrorInTheLastReadingClosesTheSecondEngine() async throws {

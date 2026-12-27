@@ -124,6 +124,7 @@ public extension ProviderConnectionStatus {
 
     /// Tooltip text for `entry`, with the same substitution.
     func detailPtBR(for entry: ConfiguredProvider) -> String? {
+        if entry.sharedKeyService == .quebraGalho, code == "rejected_key" { return SpokenMessages.reconnectQuebraGalho() }
         guard entry.type == .chatGPTSubscription else { return detailPtBR }
         switch (state, code) {
         case (.keySaved, _): return appText("Login feito, mas a conexão ainda não foi testada.", "You're signed in, but the connection hasn't been tested yet.")

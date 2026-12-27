@@ -112,7 +112,10 @@ struct WindowsAccessibilityStreamTests {
         #expect(passwordRects(of: window) == [whole], "it may still come")
         #expect(clock.now - start < .milliseconds(1_500), "the wait of two seconds is made once")
         browser.showItsPage()
-        #expect(passwordRects(of: window) == [], "it came, and has no password field")
+        // One look may get no answer on a busy computer: looked for again, as each picture does, for a minute.
+        var cover = passwordRects(of: window)
+        for _ in 0..<200 where cover == [whole] { Sleep(50); cover = passwordRects(of: window) }
+        #expect(cover == [], "it came, and has no password field")
     }
 
     /// Some programs are made with a browser and never tell of a page: covered for ever, nothing could be done in them.

@@ -59,6 +59,7 @@ public struct SharedKeyForm: Equatable, Sendable {
     }
 
     public mutating func savedKeyWasFound() { keySaved = true }
+    public mutating func savedKeyWasRemoved() { keySaved = false }
 
     public mutating func useAnotherKey(_ another: Bool) {
         ownKey = another
