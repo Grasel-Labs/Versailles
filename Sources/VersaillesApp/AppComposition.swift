@@ -276,7 +276,16 @@ final class AppComposition {
             case .openInstead:
                 ShortcutTrace.log("hold pressed: stopping the request and listening in its place")
                 listenInsteadOfTheRequest()
-            case .reopen where opening.replacesARequest: keepWhatIsSaid()
+            case .reopen:
+                ShortcutTrace.log("hold pressed again: what still opens listens to this one")
+                if opening.replacesARequest || assembly.listening.keepsTheHold {
+                    keepWhatIsSaid(again: true)
+                } else {
+                    // The release of the press before ended the sound there.
+                    assembly.tail.beginAtThePress()
+                }
+                if practice { model.spokenTest.pressed() }
+                if !opening.replacesTyping { lowerTheSound(after: ShortcutHold.tapLimit) }
             case .follow:
                 ShortcutTrace.log("hold pressed again: going on with what was said before")
                 keepWhatIsSaid(follows: true)
@@ -973,9 +982,9 @@ final class AppComposition {
         })
     }
 
-    private func keepWhatIsSaid(follows: Bool = false) {
+    private func keepWhatIsSaid(follows: Bool = false, again: Bool = false) {
         assembly.tail.beginAtThePress()
-        assembly.listening.holdBegins(follows: follows)
+        assembly.listening.holdBegins(follows: follows, again: again)
         guard !recordedMicrophone || voiceTest?.room != nil else { return }
         microphoneAhead = Task { [assembly] in await assembly.openMicrophoneAhead() }
     }

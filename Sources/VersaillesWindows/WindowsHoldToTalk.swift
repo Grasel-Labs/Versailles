@@ -114,7 +114,7 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
                                         requestWaits: there.requestWaits, answerWaits: there.answerWaits,
                                         requestGoesOn: there.requestGoesOn, isListening: there.isListening,
                                         speechIsKept: microphone.keepsTheHold)
-                if [.open, .openInstead, .reopen, .follow].contains(action) { listens(from: moment, follows: action == .follow) }
+                if [.open, .openInstead, .reopen, .follow].contains(action) { listens(from: moment, follows: action == .follow, again: action == .reopen) }
                 return action
             }
             apply(action)
@@ -217,9 +217,9 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
     }
 
     /// With the lock held: the shortcut went down at `moment`, and what is heard from then on is kept.
-    private func listens(from moment: UInt64, follows: Bool = false) {
+    private func listens(from moment: UInt64, follows: Bool = false, again: Bool = false) {
         tail.beginAtThePress(at: moment)
-        microphone.holdBegins(follows: follows)
+        microphone.holdBegins(follows: follows, again: again)
         let prepare = self.prepare
         Task { await prepare() }
         opening = Task { [microphone, configuration, closing] in

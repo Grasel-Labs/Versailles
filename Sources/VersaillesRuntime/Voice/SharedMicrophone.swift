@@ -286,7 +286,10 @@ public actor SharedMicrophone {
     /// The shortcut went down: all that is heard from now on is kept for ``theHoldIsNext()``, whatever happens meanwhile. After
     /// ``MicrophoneTail/beginAtThePress(at:)``.
     /// `follows`: what the press before left waiting is said first, and this goes on with it.
-    public nonisolated func holdBegins(follows: Bool = false) { held.begin(follows: follows) { tail.sinceThePress() } }
+    /// `again`: the press before said nothing, and who comes to listen to it listens to this one.
+    public nonisolated func holdBegins(follows: Bool = false, again: Bool = false) {
+        held.begin(follows: follows, again: again) { tail.sinceThePress() }
+    }
     /// That press was for something else: only what was said before still waits.
     public nonisolated func holdGoesBack() { held.goBack() }
     /// What was said waited so long for its turn that it is asked about before it is done (``LateRequest``).

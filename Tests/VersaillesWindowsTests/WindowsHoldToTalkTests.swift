@@ -168,6 +168,24 @@ import WinSDK
         #expect(bench.device.references == 0)
     }
 
+    /// A tap and then a hold, with the bar still opening. `announced`: the recognizer was already getting ready for the first press.
+    @Test("a hold right after a tap is heard from its press on", arguments: [false, true])
+    func aHoldAfterATapWhileTheBarOpens(announced: Bool) async throws {
+        let bench = Bench(), said = (1...90).map(Int16.init)
+        bench.shortcut(.pressed, at: 0)
+        try await bench.isListenedTo()
+        bench.shortcut(.released, at: 100)
+        if announced { bench.microphone.theHoldIsNext() }
+        bench.shortcut(.pressed, at: 200)
+        bench.say(said)
+        try await bench.isKept(until: 900)
+        bench.shortcut(.released, at: 900)
+        if !announced { bench.microphone.theHoldIsNext() }
+        #expect(try await bench.heard() == Array(said.dropFirst(5)), "from 150 ms before the second press")
+        bench.hold.opened()
+        #expect(bench.acted() == [.open, .reopen, .end(.talk)])
+    }
+
     @Test func anotherKeyClosesItAndTheReleaseSaysNothing() async throws {
         let bench = Bench()
         bench.shortcut(.pressed, at: 0)

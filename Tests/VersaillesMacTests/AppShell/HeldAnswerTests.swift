@@ -14,7 +14,8 @@ struct HeldAnswerTests {
     private actor Voice: InvocationVoiceControlling {
         nonisolated let events: AsyncStream<VoiceEvent>
         private let continuation: AsyncStream<VoiceEvent>.Continuation
-        nonisolated let errors = AsyncStream<VersaillesError> { _ in }
+        nonisolated let errors: AsyncStream<VersaillesError>
+        private let failure: AsyncStream<VersaillesError>.Continuation
         nonisolated let level = AsyncStream<Float> { _ in }
         private(set) var starts = 0, stops = 0, finishes = 0
         var microphoneIsClosed: Bool { stops >= starts }
@@ -29,7 +30,10 @@ struct HeldAnswerTests {
             self.said = said
             self.fails = fails
             (events, continuation) = AsyncStream.makeStream(of: VoiceEvent.self)
+            (errors, failure) = AsyncStream.makeStream(of: VersaillesError.self)
         }
+        /// The microphone went away.
+        nonisolated func breaks() { failure.yield(.providerUnavailable("no microphone")) }
         func startListening(locale: String, format: AudioFormat) async throws {
             if fails { throw VersaillesError.providerUnavailable("no microphone") }
             starts += 1
@@ -534,6 +538,51 @@ struct HeldAnswerTests {
         await bench.end()
     }
 
+    /// Whoever is at the locked Mac did not ask for it, and the words may come long after the lock.
+    @Test("locking the screen in the middle of the answer buys nothing", arguments: [
+        ("typed", "sim", true), ("typed", "pode pagar", true), ("in a conversation", "pode pagar", true),
+        ("with an error on the pill", "pode pagar", true), ("typed", "pode pagar", false),
+    ])
+    func lockingWhileAnswering(how: String, words: String, locks: Bool) async {
+        let bench = await Bench(.purchase, asks: how == "typed"), system = NotificationCenter()
+        var controller = bench.controller
+        if how != "typed" {
+            let (conversing, microphone) = await conversation(bench, dismiss: { [seen = bench.seen, session = bench.session] in
+                // As the app does when the pill closes.
+                Task { @MainActor in
+                    await seen.answer?.settle()
+                    await session.stop()
+                }
+            })
+            controller = conversing
+            if how == "with an error on the pill" {
+                microphone.breaks()
+                await Self.until { conversing.isShowingFailure }
+            }
+        }
+        #expect(bench.overlay.isAsking)
+        let end = ConversationEnd(
+            of: RecentConversation(),
+            presence: SessionPresence(workspace: system, distributed: system, read: { .init(locked: false, onScreen: true) }),
+            defaults: UserDefaults(), personLeft: { controller.personLeft() })
+        end.start()
+        let voice = Voice(nil, isSlow: true)
+        controller.answerBegan()
+        let answer = bench.press(voice)
+        await Self.until { await voice.starts == 1 }
+        voice.hear(words)
+        await Self.until { bench.overlay.presentedHint == words }
+        if locks { system.post(name: SessionPresence.screenLocked, object: nil) }
+        answer.release()
+        voice.write(words)
+        await Self.until { bench.seen.ending != nil }
+        await answer.settle()
+        await Self.until { !bench.overlay.isAsking }
+        #expect(await bench.executor.steps == (locks ? 0 : 1))
+        #expect(await bench.router.requests.count == 1, "nor is it a request")
+        await bench.end()
+    }
+
     @Test("a tap closes the request, as before, and leaves no microphone open")
     func tapping() async {
         let bench = await Bench()
@@ -579,16 +628,16 @@ struct HeldAnswerTests {
     private func conversation(
         _ bench: Bench, asks: Bool = true, first: String? = "fecha o documento por favor e avisa", speechTime: SpeechTime = SpeechTime(),
         playing: @escaping () -> Bool = { false }, measured: @escaping () -> MeasuredVoice? = { nil }, isRequest: @escaping (String) -> Bool = { _ in true },
-        saidByName: @escaping (String) -> String? = { _ in nil }
+        saidByName: @escaping (String) -> String? = { _ in nil }, dismiss: @escaping () -> Void = {}
     ) async -> (InvocationPanelController, Voice) {
         let voice = Voice(nil)
         let controller = InvocationPanelController(
             model: InvocationPanelModel(), voice: voice, coordinator: InvocationCoordinatorAdapter(session: bench.session),
             // On the real clock a stalled machine took longer than the microphone's limit: the pill failed, and no words were taken.
-            idleTimeout: UnexercisedClocks.idleTimeout, voiceLimit: UnexercisedClocks.voiceLimit,
+            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: UnexercisedClocks.failureHold, voiceLimit: UnexercisedClocks.voiceLimit,
             watchdogSleep: UnexercisedClocks.watchdogSleep, speechTime: speechTime,
             // The app in front is the test's, not the one somebody is using on this Mac.
-            present: {}, dismiss: {}, announce: { _ in }, frontmostApplication: { "com.apple.finder" },
+            present: {}, dismiss: dismiss, announce: { _ in }, frontmostApplication: { "com.apple.finder" },
             frontmostLimit: UnexercisedClocks.frontmostLimit)
         let fastPath = RoutingServices(registry: ProviderRegistry(), applications: InstalledAppsCatalog(initialApps: [])).fastPath
         controller.configureLiveSpeech(fastPath: fastPath)

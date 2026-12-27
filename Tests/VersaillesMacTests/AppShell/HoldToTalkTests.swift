@@ -14,6 +14,7 @@ import AppKit
 @Suite("Hold to talk", .timeLimit(.minutes(5))) @MainActor
 struct HoldToTalkTests {
     private let t0 = ContinuousClock.now
+    private func ms(_ milliseconds: Int) -> ContinuousClock.Instant { t0 + .milliseconds(milliseconds) }
 
     // MARK: - Tap or hold
 
@@ -44,6 +45,35 @@ struct HoldToTalkTests {
         #expect(hold.release(at: t0 + .seconds(2)) == .none)
         #expect(hold.opened() == .end(.talk))
         #expect(!hold.isHolding)
+    }
+
+    /// A tap and then a hold, before the pill is there: the last press says whether the person talks.
+    @Test("a hold right after a tap is heard, wherever the opening ends", arguments: ["after both", "in the middle of the second"])
+    func aHoldAfterATapWhileItOpens(ends: String) {
+        var hold = ShortcutHold()
+        #expect(hold.press(at: ms(0), canHold: true) == .open)
+        #expect(hold.release(at: ms(100)) == .none)
+        #expect(hold.press(at: ms(180), canHold: false) == .reopen)
+        #expect(hold.isSpeech)
+        if ends == "after both" {
+            #expect(hold.release(at: ms(2_180)) == .none)
+            #expect(hold.opened() == .end(.talk))
+        } else {
+            #expect(hold.opened() == .none)
+            #expect(hold.heldFor(at: ms(1_180)) == .seconds(1), "counted from the second press")
+            #expect(hold.release(at: ms(2_180)) == .end(.talk))
+        }
+        #expect(!hold.isHolding)
+    }
+
+    @Test("two taps are a tap, and another key with the second calls it off", arguments: [false, true])
+    func anotherPressAfterATapIsOnItsOwn(anotherKey: Bool) {
+        var hold = ShortcutHold()
+        _ = hold.press(at: ms(0), canHold: true)
+        _ = hold.release(at: ms(100))
+        _ = hold.press(at: ms(180), canHold: false)
+        #expect((anotherKey ? hold.cancel() : hold.release(at: ms(290))) == .none)
+        #expect(hold.opened() == (anotherKey ? .cancel : .end(.tap)))
     }
 
     @Test func escapeDuringTheHoldKeepsTheReleaseFromOpeningAnything() {

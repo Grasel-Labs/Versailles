@@ -23,6 +23,7 @@ public enum ShortcutPhase: Equatable, Sendable {
 /// - Pressed again while what was said before still becomes text, it cancels nothing: a request leaves the press without
 ///   effect, an answer lets the next one wait for it.
 /// - Pressed again while what was said before is kept, for a request to end or for the pill to open, it listens too: both are one request.
+/// - Pressed again after a tap, with the pill still opening, the tap is forgotten: the last press says whether the person talks or types.
 ///
 /// Opening takes a moment (permissions, recognizer, session), and the keys can come up before the pill is open:
 /// the release is kept and applied when it opens. A press that began a hold also owns its release when the pill
@@ -38,7 +39,8 @@ public struct ShortcutHold: Sendable {
         case open
         /// Stop the request that goes on, at once, and then as ``open``.
         case openInstead
-        /// Called off before it was open, and pressed again: what still opens is for this press.
+        /// Called off before it was open, or only a tap, and pressed again: what still opens is for this press, and so is the sound from
+        /// now on.
         case reopen
         /// What was said before is still kept: what is said from now on goes after it, and both are one request.
         case follow
@@ -114,9 +116,11 @@ public struct ShortcutHold: Sendable {
         if case let .opening(pressedAt, .end(.talk), _) = phase {
             phase = .opening(pressedAt: pressedAt, pending: .end(.talk), again: true)
         }
-        if case .opening(_, .cancel, _) = phase {
+        switch phase {
+        case .opening(_, .cancel, _), .opening(_, .end(.tap), _):
             phase = .opening(pressedAt: now, pending: .none)
             return .reopen
+        default: break
         }
         // A repeated press (a hot key repeating) belongs to the hold already going.
         guard !isHolding else { return .none }

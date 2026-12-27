@@ -545,9 +545,9 @@ public final class InvocationPanelController {
     }
 
     /// Nobody is at this Mac any more: what runs stops, what waits for it never starts, and nothing more is heard. What is only being
-    /// typed was asked of nobody yet, and stays.
+    /// typed was asked of nobody yet, and stays. An error on the pill does not end the request behind it, nor its question: closing does.
     public func personLeft() {
-        guard isOpen, failureTask == nil, session?.state != .text || live.hasRequestRunning else { return }
+        guard isOpen, failureTask != nil || session?.state != .text || live.hasRequestRunning else { return }
         cancel()
     }
 

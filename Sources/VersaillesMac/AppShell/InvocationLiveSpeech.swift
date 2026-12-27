@@ -76,6 +76,10 @@ final class InvocationLiveSpeech {
     var takeover: (words: Transcript, turn: Task<Task<Void, Never>?, Never>)?
     /// A stop said in the middle of the speech, on its way to the session. Nothing queued starts before it arrives.
     private(set) var stopTask: Task<Void, Never>?
+    /// The last stop of everything: when the speech it came in began, and when it was said.
+    private var lastStop: (began: Date, said: Date)?
+    /// When the first words of this utterance began.
+    private var utteranceBegan: Date?
     /// Left the queue, and the one before it still ends. Nil by then: it was given up.
     private(set) var starting: LiveSpeechRequest?
     /// The session ignored a clause said while holding: the end says so instead of closing as done.
@@ -98,6 +102,7 @@ final class InvocationLiveSpeech {
 
     func configure(_ grammar: Grammar) {
         self.grammar = grammar
+        utteranceBegan = nil
         speech = LiveSpeechCoordinator(fastPath: grammar.fastPath, applicationNames: grammar.names, recentLine: grammar.recentLine,
                                        now: speechTime.now)
     }
@@ -116,6 +121,7 @@ final class InvocationLiveSpeech {
         ignoredRequest = nil
         setAsideOverSound = nil
         utteranceEnded = false
+        lastStop = nil
     }
 
     /// Replaced only when the next words come: until then a request still running may hand its clauses back.
@@ -127,6 +133,7 @@ final class InvocationLiveSpeech {
 
     func endUtterance() {
         utteranceEnded = true
+        utteranceBegan = nil
         stopSpeculation()
         stopWaitingForStability()
         hadEarlyAction = false
@@ -170,6 +177,7 @@ final class InvocationLiveSpeech {
         guard let host, host.actsOnPartials || transcript.isFinal, speech != nil else { return }
         // Sizes and kinds only: never what the person said.
         if !transcript.isFinal { ShortcutTrace.log("live: partial chars=\(transcript.text.count) stable=false", level: .debug) }
+        utteranceBegan = utteranceBegan ?? transcript.startedAt
         speech?.hasRequestRunning = hasRequestRunning
         let requests = speech?.ingest(transcript) ?? []
         if transcript.isFinal { logFinal(requests, finalCharacters: transcript.text.count) }
@@ -304,9 +312,16 @@ final class InvocationLiveSpeech {
 
     /// Nothing that was said until then and did not start yet ever does.
     func dropWhatWaits(saidUntil stop: Date = .distantFuture) {
-        func isDropped(_ request: LiveSpeechRequest) -> Bool { Self.said(request).map { $0 <= stop } == true }
+        func isDropped(_ request: LiveSpeechRequest) -> Bool { Self.words(of: request).map { $0.updatedAt <= stop } == true }
         if starting.map(isDropped) == true { starting = nil }
         queue.removeAll(where: isDropped)
+    }
+
+    /// Said before the last stop: that was for it too, whoever brings it here and however late. What comes in the same speech as the stop
+    /// is what was said after it, though the whole speech began before.
+    private func isStopped(_ request: LiveSpeechRequest) -> Bool {
+        guard let lastStop, let words = Self.words(of: request) else { return false }
+        return words.startedAt < lastStop.began && words.updatedAt < lastStop.said
     }
 
     /// Stopped by the hand, or by a word that did not come through here: who stops it wants everything quiet. What was said after the
@@ -357,6 +372,7 @@ final class InvocationLiveSpeech {
                 incoming.append(request)
             }
         }
+        incoming.removeAll(where: isStopped)
         guard !incoming.isEmpty else { return }
         queue.append(contentsOf: incoming)
         guard queueTask == nil else { return }
@@ -537,7 +553,12 @@ final class InvocationLiveSpeech {
     /// stop is a new request that runs in order. `all`: whole requests said before it too.
     func stop(_ said: Transcript, all: Bool = true) {
         let waiting = queue.count
-        if all { dropWhatWaits() } else { queue.removeAll(where: Self.isEarlyClause) }
+        if all {
+            lastStop = (min(said.startedAt, utteranceBegan ?? said.startedAt), said.updatedAt)
+            dropWhatWaits()
+        } else {
+            queue.removeAll(where: Self.isEarlyClause)
+        }
         ShortcutTrace.log("live: stop said running=\(isTurnRunning) dropped=\(waiting - queue.count)")
         hadEarlyAction = true
         needsFinalTurn = true
@@ -610,10 +631,10 @@ final class InvocationLiveSpeech {
         if case .finalTurn = request.kind { true } else { false }
     }
 
-    /// When the words of a request that runs in its turn came. Nil for what only marks the end of the speech.
-    private nonisolated static func said(_ request: LiveSpeechRequest) -> Date? {
+    /// The words of a request that runs in its turn. Nil for what only marks the end of the speech.
+    private nonisolated static func words(of request: LiveSpeechRequest) -> Transcript? {
         switch request.kind {
-        case let .immediate(words), let .clauseTurn(words), let .finalTurn(words): words.updatedAt
+        case let .immediate(words), let .clauseTurn(words), let .finalTurn(words): words
         case .stop, .finalHandled, .deferred, .corrected: nil
         }
     }

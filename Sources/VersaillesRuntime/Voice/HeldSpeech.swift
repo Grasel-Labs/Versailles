@@ -47,13 +47,15 @@ final class HeldSpeech: @unchecked Sendable {
     private var isLost = false
 
     /// `before`: what was heard since the press, or just before it. Read with nothing else being heard.
-    /// `follows`: what the press before left waiting stays, and this goes after it.
-    func begin(follows: Bool = false, _ before: () -> (from: UInt64, heard: [MicrophoneTail.Heard])) {
+    /// `follows`: what the press before left waiting stays, and this goes after it. `again`: nothing of it stays, but whoever was already
+    /// told to listen to it comes for this one.
+    func begin(follows: Bool = false, again: Bool = false, _ before: () -> (from: UInt64, heard: [MicrophoneTail.Heard])) {
         lock.withLock {
             // Its beginning is gone: the rest alone would be another request.
             if follows, isLost { return }
             let (from, pieces) = before()
             var now = State(from: from)
+            now.isNext = again && state?.isNext == true
             if follows, let first = state, let ends = first.ends {
                 now = first
                 // A quick second press reaches back over the end of the first.
