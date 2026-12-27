@@ -382,3 +382,57 @@ extension WindowsPillTests {
         try await shot("23-barra-marcada", bar)
     }
 }
+
+// ---- Só da sessão de tela (não vai para o PR) ----
+
+extension WindowsPillTests {
+    /// The Settings window with what is around it, as the screen has it: its shadow is drawn by Windows, and no picture of the window has it.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VERSAILLES_PICTURES"] != nil)) func sessaoSombras() throws {
+        let folder = URL(fileURLWithPath: (ProcessInfo.processInfo.environment["VERSAILLES_PICTURES"] ?? "") + "/")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for light in [true, false] {
+            try withWindows(light: light) {
+                for (paper, color) in [("branco", COLORREF(0xffffff)), ("cinza", COLORREF(0x808080))] {
+                    let host = WindowsUIHost()
+                    defer { host.stop() }
+                    let backdrop = Backdrop(color, lines: false)
+                    defer { backdrop.close() }
+                    host.openSettings(SettingsLine.encode([.page(.general, title: "Geral"), .row("Versão")]), section: .general, hidden: false)
+                    while ContinuousClock().measure({ _ = host.invocationGivesWay() }) >= .seconds(1) {}
+                    let window = try #require(ownWindow("VersaillesSettingsWindow"))
+                    SetWindowPos(window, HWND(bitPattern: -1), 70, 24, 760, 520, 0)
+                    backdrop.goBehind(window)
+                    Thread.sleep(forTimeInterval: 0.6)
+                    var r = RECT()
+                    GetWindowRect(window, &r)
+                    let (width, height) = (r.right - r.left + 120, r.bottom + 60)
+                    let screen = GetDC(nil), dc = CreateCompatibleDC(screen), bitmap = CreateCompatibleBitmap(screen, width, height)
+                    defer { DeleteDC(dc); DeleteObject(bitmap); ReleaseDC(nil, screen) }
+                    let old = SelectObject(dc, bitmap)
+                    #expect(BitBlt(dc, 0, 0, width, height, screen, r.left - 60, 0, DWORD(SRCCOPY)))
+                    SelectObject(dc, old)
+                    var info = BITMAPINFO(), pixels = [UInt8](repeating: 0, count: Int(width * height) * 4)
+                    info.bmiHeader = BITMAPINFOHEADER(biSize: DWORD(MemoryLayout<BITMAPINFOHEADER>.size), biWidth: width, biHeight: -height, biPlanes: 1, biBitCount: 32,
+                                                      biCompression: DWORD(BI_RGB), biSizeImage: 0, biXPelsPerMeter: 0, biYPelsPerMeter: 0, biClrUsed: 0, biClrImportant: 0)
+                    #expect(GetDIBits(dc, bitmap, 0, UINT(height), &pixels, &info, UINT(DIB_RGB_COLORS)) == height)
+                    for at in stride(from: 0, to: pixels.count, by: 4) { (pixels[at], pixels[at + 2], pixels[at + 3]) = (pixels[at + 2], pixels[at], 255) }
+                    var bytes: UnsafeMutablePointer<UInt8>?, count = 0
+                    #expect(versailles_win_encode_image(pixels, width, height, 0, 0, &bytes, &count) == 0)
+                    defer { versailles_win_free(bytes) }
+                    try Data(bytes: try #require(bytes), count: count).write(to: folder.appendingPathComponent("sombra-ajustes-\(light ? "claro" : "escuro")-\(paper).png"))
+                }
+            }
+        }
+    }
+}
+
+extension WindowsPillTests {
+    /// The glass of the pill, of the open microphone and of the bar, over a gray sheet and over a page with lines. They keep out of every other
+    /// picture of the screen, so only this one shows them.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VERSAILLES_PICTURES"] != nil)) func sessaoVidro() async throws {
+        for (name, value) in [("PICTURES", (ProcessInfo.processInfo.environment["VERSAILLES_PICTURES"] ?? "") + "/"), ("THEMES", "vidro"), ("SCALES", "150"), ("STATES", "02,08,10,13,16")] {
+            SetEnvironmentVariableW(wide("VERSAILLES_PILL_" + name), wide(value))
+        }
+        try await picturesOfEveryState("pt-BR")
+    }
+}

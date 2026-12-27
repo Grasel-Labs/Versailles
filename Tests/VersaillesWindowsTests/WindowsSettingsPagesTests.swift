@@ -79,7 +79,7 @@ extension HiddenSettings {
 /// The real pages in the real window.
 extension WindowsPillTests {
     /// Someone new, or someone who has everything and whom Windows denies the microphone.
-    private func bench(_ language: String, full: Bool) async throws -> (Bench, [SettingsLine]) {
+    func bench(_ language: String, full: Bool) async throws -> (Bench, [SettingsLine]) {
         let transport = MockHTTPTransport()
         let modelsURL = URL(string: "https://api.anthropic.com/v1/models?limit=1000")!
         let payload = Data(#"{"data":[{"id":"claude-haiku-5-5"},{"id":"claude-sonnet-5"},{"id":"claude-opus-5"},{"id":"claude-haiku-4-5"}]}"#.utf8)
