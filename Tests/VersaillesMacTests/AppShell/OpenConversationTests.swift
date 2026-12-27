@@ -97,6 +97,8 @@ struct OpenConversationTests {
     private actor Coordinator: InvocationTurnCoordinating {
         private(set) var turns: [String] = []
         private(set) var interrupts = 0
+        /// The turn before was stopped then, and not by the panel.
+        private(set) var stoppedAt: Date?
         private var holdNext = false
         private var gate: CheckedContinuation<Void, Never>?
 
@@ -106,6 +108,7 @@ struct OpenConversationTests {
         func hold() { holdNext = true }
         func runTurn(transcript: Transcript) async {
             turns.append(transcript.text)
+            stoppedAt = nil
             if holdNext {
                 holdNext = false
                 await withCheckedContinuation { gate = $0 }
@@ -114,6 +117,11 @@ struct OpenConversationTests {
         func letGo() {
             gate?.resume()
             gate = nil
+        }
+        /// Escape pressed twice, or the stop of the session's own pill.
+        func stopByHand(endsAtOnce: Bool = true) {
+            stoppedAt = Date()
+            if endsAtOnce { letGo() }
         }
         func interrupt() async {
             interrupts += 1
@@ -354,6 +362,57 @@ struct OpenConversationTests {
         await wait { await f.coordinator.interrupts == 1 }
         #expect(await f.coordinator.interrupts == 1)
         #expect(f.controller.isActive)
+        await f.controller.shutdown()
+    }
+
+    /// The first request runs, and two more wait for it.
+    private func twoWait(_ f: Fixture) async {
+        f.controller.open()
+        await f.coordinator.hold()
+        f.say("Rola pra baixo.")
+        await wait { await f.coordinator.turns.count == 1 }
+        for (count, words) in ["Rola pra cima.", "Vai para o topo."].enumerated() {
+            f.say(words)
+            await wait { f.controller.waitingRequestsForTesting == count + 1 }
+        }
+    }
+
+    /// Whoever says it wants everything quiet. What is said after it is a new request.
+    @Test(arguments: ["Para", "Pare.", "Cancela isso.", "Stop."], [false, true])
+    func aStopIsForAllThatWaits(words: String, afterAPause: Bool) async {
+        let f = Fixture()
+        await twoWait(f)
+        if afterAPause { f.say(words, final: false, pause: true) }
+        f.say(words)
+        await wait { await f.coordinator.interrupts > 0 }
+        f.say("Vai para o fim.")
+        await wait { await f.coordinator.turns.count >= 2 }
+        #expect(await f.coordinator.turns == ["Rola pra baixo.", "Vai para o fim."])
+        #expect(f.controller.isActive)
+        await f.controller.shutdown()
+    }
+
+    @Test func aStopByTheHandIsForAllThatWaitsToo() async {
+        let f = Fixture()
+        await twoWait(f)
+        await f.coordinator.stopByHand()
+        await wait { !f.controller.hasRequestRunningForTesting }
+        f.say("Vai para o fim.")
+        await wait { await f.coordinator.turns.count >= 2 }
+        #expect(await f.coordinator.turns == ["Rola pra baixo.", "Vai para o fim."])
+        await f.controller.shutdown()
+    }
+
+    /// What was stopped takes a moment to end, and the person already talks.
+    @Test func whatIsSaidRightAfterAStopIsANewRequest() async {
+        let f = Fixture()
+        await twoWait(f)
+        await f.coordinator.stopByHand(endsAtOnce: false)
+        f.say("Vai para o fim.")
+        await wait { f.controller.waitingRequestsForTesting == 3 }
+        await f.coordinator.letGo()
+        await wait { await f.coordinator.turns.count >= 2 }
+        #expect(await f.coordinator.turns == ["Rola pra baixo.", "Vai para o fim."])
         await f.controller.shutdown()
     }
 

@@ -216,6 +216,8 @@ import WinSDK
             bench.shortcut(.released, at: 400)
         })
         #expect(itsTurnCame)
+        #expect(bench.hold.isStillWanted(wasStopped: false))
+        #expect(!bench.hold.isStillWanted(wasStopped: true), "whoever stops the request before wants everything quiet")
         #expect(bench.toldToWait == 1, "the pill says it was heard")
         // Whoever else listened meanwhile cut the line.
         bench.microphone.theHoldIsNext()
@@ -235,6 +237,7 @@ import WinSDK
         }, turnComes: false)
         #expect(itsTurnCame)
         #expect(bench.stopped == 1)
+        #expect(bench.hold.isStillWanted(wasStopped: true), "it was stopped to hear this")
         #expect(bench.toldToWait == 1, "only for the first release: the second press listens")
         bench.shortcut(.released, at: 1_000)
         bench.hold.opened()

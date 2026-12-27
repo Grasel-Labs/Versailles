@@ -47,6 +47,8 @@ public protocol InvocationTurnCoordinating: Sendable {
     /// Stops the running request while the person still holds the shortcut and talks ("para" said in the middle):
     /// the microphone the panel listens with stays open. By default the same as `interrupt(source:)`.
     func interruptKeepingMicrophone(source: InterruptSource) async
+    /// The same for a stop in words. What was said after `moment` is a new request, however late the stop gets there.
+    func stop(saidAt moment: Date, keepsMicrophone: Bool) async
     /// A partial of the speech still being held, for speculation only; never executes anything.
     func speculate(partial: Transcript) async
     /// The pill opened and the person may talk: the screen is read and the connections warmed, beside the microphone.
@@ -59,13 +61,16 @@ public protocol InvocationTurnCoordinating: Sendable {
     /// "Para" in a conversation with nothing running: "Which one: …?" does not wait any more.
     func dropWhichOne() async
     /// A stop in a conversation that asked for nothing: what was asked elsewhere, as a typed request, stops. False when nothing was.
-    func stopWhatWasAskedElsewhere() async -> Bool
+    func stopWhatWasAskedElsewhere(saidAt moment: Date) async -> Bool
+    /// When the stop of what ran last was said, if it was stopped. Nil by default.
+    var stoppedAt: Date? { get async }
 }
 
 extension InvocationTurnCoordinating {
     public var isAsking: Bool { get async { false } }
+    public var stoppedAt: Date? { get async { nil } }
     public func dropWhichOne() async {}
-    public func stopWhatWasAskedElsewhere() async -> Bool { false }
+    public func stopWhatWasAskedElsewhere(saidAt moment: Date) async -> Bool { false }
     public func speculate(partial: Transcript) async {}
     public func beginSpeech(handsOverPartials: Bool) async {}
     public func cancelSpeech() async {}
@@ -91,6 +96,10 @@ extension InvocationTurnCoordinating {
     public func interruptKeepingMicrophone(source: InterruptSource) async {
         await interrupt(source: source)
     }
+
+    public func stop(saidAt moment: Date, keepsMicrophone: Bool) async {
+        if keepsMicrophone { await interruptKeepingMicrophone(source: .voice) } else { await interrupt(source: .voice) }
+    }
 }
 
 /// The time the stability of a partial is measured by, and the sleep that waits for it: always the same clock.
@@ -113,12 +122,13 @@ public struct InvocationCoordinatorAdapter: InvocationTurnCoordinating {
     public init(session: SessionCoordinator) { self.session = session }
 
     public var isAsking: Bool { get async { await session.isAsking } }
+    public var stoppedAt: Date? { get async { await session.stoppedAt } }
     public func dropWhichOne() async { await session.dropWhichOne() }
 
-    public func stopWhatWasAskedElsewhere() async -> Bool {
+    public func stopWhatWasAskedElsewhere(saidAt moment: Date) async -> Bool {
         switch await session.state {
         case .thinking, .acting, .awaitingConfirmation:
-            await session.interrupt(source: .voice, keepsMicrophone: true)
+            await stop(saidAt: moment, keepsMicrophone: true)
             return true
         case .idle, .listening, .interrupted, .error: return false
         }
@@ -156,6 +166,10 @@ public struct InvocationCoordinatorAdapter: InvocationTurnCoordinating {
 
     public func interruptKeepingMicrophone(source: InterruptSource) async {
         await session.interrupt(source: source, keepsMicrophone: true)
+    }
+
+    public func stop(saidAt moment: Date, keepsMicrophone: Bool) async {
+        await session.interrupt(source: .voice, keepsMicrophone: keepsMicrophone, saidAt: moment)
     }
 
     public func speculate(partial: Transcript) async {

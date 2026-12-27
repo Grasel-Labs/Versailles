@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import VersaillesCore
 import VersaillesTestSupport
@@ -73,6 +74,22 @@ struct RequestMeanwhileTests {
         #expect(await pill.last == .listening)
         #expect(await session.voice.startListeningCount == 1)
         #expect(await session.overlay.hideCount == 0)
+        await session.coordinator.stop()
+    }
+
+    /// The next request may be waiting already by the time the session does it.
+    @Test("a stop counts from when it was said, and one more by the hand from when it was done")
+    func theMomentOfAStop() async {
+        var stop = LoopTestFixtures.transcript("para")
+        stop.updatedAt = Date(timeIntervalSinceNow: -60)
+        let stopping = await whileTheOldOneRuns { [stop] in await $0.handleTranscript(stop) }
+        await oldAnswer.open()
+        await stopping.value
+        #expect(await session.coordinator.stoppedAt == stop.updatedAt)
+
+        let now = Date()
+        await session.coordinator.interrupt(source: .ui)
+        #expect(await session.coordinator.stoppedAt.map { $0 >= now } == true)
         await session.coordinator.stop()
     }
 

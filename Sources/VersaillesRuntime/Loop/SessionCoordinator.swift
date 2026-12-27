@@ -516,6 +516,7 @@ public actor SessionCoordinator {
     /// segment that bumps the generation, so a concurrent duplicate interrupt observes the
     /// marker before the first interrupt reaches any `await` and publishes exactly once.
     private var lastInterruptedGeneration: UInt64?
+    private var lastInterruption = Date.distantPast
     /// Monotonic token stamped on every detached terminal cleanup (L-R4-2). A delayed cleanup
     /// from an expired turn carries an old token and can never touch coordinator state owned by
     /// a newer turn; its only effects are on the injected observer/voice. Bumped whenever a
@@ -1184,7 +1185,11 @@ public actor SessionCoordinator {
     ///
     /// `keepsMicrophone`: the person is still holding the shortcut and talking (a stop said in the middle of a held
     /// request). The microphone and the recognizer belong to that hold, so they stay open; only the turn stops.
-    public func interrupt(source: InterruptSource, keepsMicrophone: Bool = false) async {
+    /// `saidAt`: when the words of the stop were said. What was said after them is a new request, however late the stop got here.
+    public func interrupt(source: InterruptSource, keepsMicrophone: Bool = false, saidAt: Date? = nil) async {
+        let stop = saidAt ?? Date()
+        // One more, with nothing begun since the last: it is for what was said until now.
+        if wasStopped { lastInterruption = max(lastInterruption, stop) }
         endVerification()
         guard isInterruptibleState || activeTurnTask != nil else { return }
         // Idempotency under concurrency: the first interrupt marks the bumped generation
@@ -1214,6 +1219,7 @@ public actor SessionCoordinator {
         activeTurnGeneration &+= 1
         endVerification()
         lastInterruptedGeneration = activeTurnGeneration
+        lastInterruption = stop
         // A plan drafted for a request that stops here is never used; without waiting for its end.
         pendingPreparedRoute = nil
         turnItemText = nil
@@ -1344,6 +1350,8 @@ public actor SessionCoordinator {
 
     /// What ran last was stopped, and nothing began since: true from the first moment of the stop.
     public var wasStopped: Bool { lastInterruptedGeneration == activeTurnGeneration }
+    /// When that stop was said, or done by the hand. What is said after it is a new request.
+    public var stoppedAt: Date? { wasStopped ? lastInterruption : nil }
 
     /// Returns whether a confirmation request is currently pending.
     public var hasPendingConfirmation: Bool {
@@ -1361,11 +1369,15 @@ public actor SessionCoordinator {
 
     /// Whether `text` is said to that question. Once it is over, only another answer is: a second yes is no request.
     public func isSaid(_ text: String, to question: UUID) -> Bool {
-        if isUnanswered(question) { return true }
+        isUnanswered(question) || answers(text, to: question)
+    }
+
+    /// Whether `text` says something to that question, and is no other request.
+    public func answers(_ text: String, to question: UUID) -> Bool {
         guard let pending = pendingConfirmation, pending.id == question else {
             return ConfirmationMatcher.isAnswer(text, to: endedQuestion?.id == question ? endedQuestion?.act : nil)
         }
-        return pending.act?.isRefused(by: text) == true || ConfirmationMatcher.classify(
+        return pending.act?.isCorrected(by: text) == true || pending.act?.isRefused(by: text) == true || ConfirmationMatcher.classify(
             text, to: pending.act, evaluation: pending.evaluation, voiceAllowed: pending.voiceAllowed, expectedTerms: pending.expectedTerms
         ) != .bargeIn
     }
@@ -1706,7 +1718,8 @@ public actor SessionCoordinator {
             openQuestion = nil
             await dependencies.eventBus.publish(.transcript(transcript))
             if isInterruptibleState || activeTurnTask != nil {
-                await interrupt(source: .voice, keepsMicrophone: transcript.providerID == LiveSpeechCoordinator.clauseProviderID || dependencies.keepsMicrophoneOnVoiceStop?() == true)
+                await interrupt(source: .voice, keepsMicrophone: transcript.providerID == LiveSpeechCoordinator.clauseProviderID || dependencies.keepsMicrophoneOnVoiceStop?() == true,
+                                saidAt: transcript.updatedAt)
             } else if state == .idle {
                 await endRequestWithNothingToDo()
             }
@@ -1838,7 +1851,8 @@ public actor SessionCoordinator {
             openQuestion = nil
             await dependencies.eventBus.publish(.transcript(transcript))
             if isInterruptibleState || activeTurnTask != nil {
-                await interrupt(source: .voice, keepsMicrophone: transcript.providerID == LiveSpeechCoordinator.clauseProviderID || dependencies.keepsMicrophoneOnVoiceStop?() == true)
+                await interrupt(source: .voice, keepsMicrophone: transcript.providerID == LiveSpeechCoordinator.clauseProviderID || dependencies.keepsMicrophoneOnVoiceStop?() == true,
+                                saidAt: transcript.updatedAt)
             } else if state == .idle {
                 await endRequestWithNothingToDo()
             }

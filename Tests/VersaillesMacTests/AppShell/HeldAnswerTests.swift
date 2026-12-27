@@ -865,25 +865,28 @@ struct HeldAnswerTests {
         await bench.session.stop()
     }
 
-    @Test("a request that waited since before the question does not cut short the one said over it, nor does the next one")
-    func anotherWaitsInTheQueue() async {
+    /// The one that asks waits for its answer meanwhile.
+    @Test("with a request waiting since before the question, the ones said over it go behind it, and all run in the order they were said",
+          arguments: [("pode fechar", 1), ("não", 0)])
+    func anotherWaitsInTheQueue(answer: String, steps: Int) async {
         let bench = await Bench(.possibleDataLoss, asks: false)
         await bench.router.hold("fecha o documento")
-        await bench.router.hold("vai para o topo")
         let (controller, voice) = await conversation(bench, asks: false, first: "fecha o documento")
         // Said while the first one still thinks.
         voice.hear("tela cheia", final: true)
         await Self.until { controller.waitingRequestsForTesting == 1 }
         await bench.router.letGo("fecha o documento")
         await Self.until { bench.overlay.isAsking }
-        voice.hear("vai para o topo", pause: true)
-        voice.hear("vai para o topo", final: true)
-        await Self.until { await bench.router.requests.count >= 2 }
-        voice.hear("rola para baixo", final: true)
-        await Self.until { controller.waitingRequestsForTesting == 2 || controller.waitingRequestsForTesting == 0 }
-        await bench.router.letGo("vai para o topo")
+        for (count, words) in ["vai para o topo", "rola para baixo"].enumerated() {
+            voice.hear(words, final: true)
+            await Self.until { controller.waitingRequestsForTesting == count + 2 }
+        }
+        #expect(bench.overlay.isAsking)
+        #expect(await bench.router.requests == ["fecha o documento"])
+        voice.hear(answer, final: true)
         let arrived = await arrivals(bench, controller, until: "rola para baixo")
-        #expect(arrived == ["vai para o topo", "tela cheia", "rola para baixo"], "what reached the router: \(arrived)")
+        #expect(arrived == ["tela cheia", "vai para o topo", "rola para baixo"], "what reached the router: \(arrived)")
+        #expect(await bench.executor.steps == steps)
         #expect(await bench.router.cutShort.isEmpty)
         controller.cancel()
         await bench.session.stop()
@@ -1202,12 +1205,11 @@ struct HeldAnswerTests {
         await bench.session.stop()
     }
 
-    /// The rule of any stop: a command of a pause that did not start is dropped, and a whole request said before still has its turn.
-    @Test("what waited since before the question follows the same rule when a stop reaches the one that took its place")
+    /// The rule of any stop.
+    @Test("a stop said over a question ends it, and all that waited since before it")
     func whatWaitedBefore() async {
         let bench = await Bench(.possibleDataLoss, asks: false)
         await bench.router.hold("fecha o documento")
-        await bench.router.work(on: "vai para o topo")
         let (controller, voice) = await conversation(bench, asks: false, first: "fecha o documento")
         voice.hear("tela cheia", pause: true)
         await Self.until { controller.waitingClausesForTesting == 1 }
@@ -1216,12 +1218,12 @@ struct HeldAnswerTests {
         await Self.until { controller.waitingRequestsForTesting == 3 }
         await bench.router.letGo("fecha o documento")
         await Self.until { bench.overlay.isAsking }
-        voice.hear("vai para o topo", final: true)
-        await Self.until { await bench.executor.ownSteps == 1 }
         voice.hear("pare", final: true)
-        let arrived = await arrivals(bench, controller, until: "rola para baixo")
-        #expect(arrived == ["vai para o topo", "rola para baixo"], "what reached the router: \(arrived)")
-        #expect(await bench.executor.ownSteps == 1)
+        await Self.until { !bench.overlay.isAsking }
+        voice.hear("vai para o topo", final: true)
+        let arrived = await arrivals(bench, controller, until: "vai para o topo")
+        #expect(arrived == ["vai para o topo"], "what reached the router: \(arrived)")
+        #expect(await bench.executor.steps == 0)
         controller.cancel()
         await bench.session.stop()
     }

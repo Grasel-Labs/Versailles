@@ -687,7 +687,7 @@ public final class InvocationPanelController {
             for await event in voice.events {
                 guard !Task.isCancelled else { break }
                 if let delivery = self?.liveSpeechDelivery {
-                    if case let .transcript(said) = event, said.isFinal, self?.isOnlyAStop(said) == true { self?.live.stop() }
+                    if case let .transcript(said) = event, said.isFinal, self?.isOnlyAStop(said) == true { self?.live.stop(said) }
                     await delivery.end.value
                     guard !Task.isCancelled else { break }
                 }
@@ -698,6 +698,8 @@ public final class InvocationPanelController {
                    let question = await adapter.session.pendingQuestion,
                    await adapter.session.isSaid(self?.conversation?.saidByName(transcript.text) ?? transcript.text, to: question),
                    self?.comesWithAStop(transcript) == false,
+                   // With another request waiting already, a new one goes behind it. Only an answer is said to the question.
+                   await self?.isBehindAnother(transcript, over: question, in: adapter.session) != true,
                    // Once the queue went on, the question is over: words that do not answer it are like any other.
                    self?.live.running?.id == running || ConfirmationMatcher.isAnswer(transcript.text) {
                     if self?.say(transcript, over: question, in: adapter.session) == false { await adapter.session.endUtterance() }
@@ -705,7 +707,7 @@ public final class InvocationPanelController {
                 }
                 if self?.setsAside(event) == true { continue }
                 if case let .transcript(said) = event, said.isFinal, self?.mayBeForWhatWasAskedElsewhere(said) == true,
-                   let coordinator = self?.coordinator, await coordinator.stopWhatWasAskedElsewhere() {
+                   let coordinator = self?.coordinator, await coordinator.stopWhatWasAskedElsewhere(saidAt: said.updatedAt) {
                     await coordinator.dropWhichOne()
                     self?.startNextUtterance()
                     await (coordinator as? InvocationCoordinatorAdapter)?.session.endUtterance()
@@ -1002,7 +1004,7 @@ public final class InvocationPanelController {
         // are the same stop, and the rest of it no request. Over sound it may be a video's.
         if StopPhrases.stopsTheAssistant(transcript.text)
             || !overSound && live.hasRequestRunning && StopPhrases.onlyStopsTheWork(transcript.text) {
-            if live.hasRequestRunning { live.stop() }
+            if live.hasRequestRunning { live.stop(transcript) }
             Task { [coordinator] in await coordinator.dropWhichOne() }
             startNextUtterance()
             return
@@ -1089,6 +1091,12 @@ public final class InvocationPanelController {
         if live.stopTask != nil || StopPhrases.stopsTheAssistant(final.text) { return true }
         // Over sound, a longer one may be a video's.
         return isInSilence && opensWithAStop(final)
+    }
+
+    /// Requests are done in the order they were said, also when one of them asks something.
+    private func isBehindAnother(_ final: Transcript, over question: UUID, in session: SessionCoordinator) async -> Bool {
+        guard live.hasOneWaiting else { return false }
+        return await !session.answers(conversation?.saidByName(final.text) ?? final.text, to: question)
     }
 
     /// "Pare", and in silence "pare já entendi" and "cancela isso". It never waits behind what it stops.

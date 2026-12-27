@@ -405,7 +405,7 @@ extension WindowsSessionAssembly {
                     await coordinator.handleAnswer(words, to: question)
                 } else if case let .transcript(words) = event, words.isFinal, called.wasOverAReply(words), StopPhrases.stopsTheAssistant(words.text) {
                     // Said to the voice that was reading, and not to the music that plays.
-                    await coordinator.interrupt(source: .voice, keepsMicrophone: called.isConversing && self?.hearsHere == true)
+                    await coordinator.interrupt(source: .voice, keepsMicrophone: called.isConversing && self?.hearsHere == true, saidAt: words.updatedAt)
                 } else if case let .transcript(words) = event, words.isFinal, StopPhrases.stopsTheAssistant(words.text),
                           await self?.isBetweenRequests(coordinator) == true {
                     // Nothing runs, so there is nothing to stop, and the conversation listens on.
@@ -685,14 +685,14 @@ extension WindowsSessionAssembly {
     }
 
     /// The bar closed, by hand or by itself: what runs of a sentence still being said stops too, as on the Mac.
-    func closeTheRequest() async {
+    func closeTheRequest(byItself: Bool = false) async {
         await endListening()
-        await stateLock.withLock { voiceState.called }?.live?.leave()
+        await stateLock.withLock { voiceState.called }?.live?.leave(byItself: byItself)
     }
 
     /// The microphone closes by itself, and the pill says why when there is something to say. Not over what came meanwhile.
     func closeUnused(_ why: String?) async {
-        await closeTheRequest()
+        await closeTheRequest(byItself: true)
         guard let why, await currentSession()?.state == .idle else { return }
         await overlay.show(state: .interrupted, detail: why)
     }
