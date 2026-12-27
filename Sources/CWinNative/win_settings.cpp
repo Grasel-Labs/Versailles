@@ -48,13 +48,9 @@ constexpr int kChipHigh = 28, kChipCross = 27; // a word of a list; the cross at
 constexpr int kBar = 14;       // where the scroll bar is, inside the window's edge
 constexpr int kTabsTop = 20, kTabsHeight = 38, kPageTop = 78;
 constexpr int kSwitchWide = 38, kSwitchHigh = 23;
-constexpr int kFieldHigh = 34; // a field of one line
 constexpr int kFooter = 68, kFooterSide = 42, kFooterBottom = 28;
 constexpr UINT kLevel = WM_APP + 1; // posted from any thread
 constexpr UINT kHeld = WM_APP + 2;
-constexpr UINT kDismiss = WM_APP + 3; // the popover goes: the person turned to something else
-// The popover of the list that is searched, as the Mac has it.
-constexpr int kPopWide = 360, kPopEdge = 12, kPopBox = 36, kPopRow = 32, kPopRows = 7, kPopGap = 8;
 
 // ---------------------------------------------------------------------------
 // The description
@@ -100,8 +96,6 @@ struct Item {
     bool strip = false; // a warning in a card of many rows: the whole line, with a color of its own
     bool wide = false;  // the recorder that is a field, below its words, and the words under it; of a bare row, its words in the other size
     bool aside = false; // of the setup: under the story
-    bool pop = false;   // in the popover, over the page
-    std::wstring anchor; // of the popover's list: the button it opened by
 
     HWND window = nullptr;
     RECT at{}; // on the page, before it scrolls (or on main when footer)
@@ -135,7 +129,6 @@ std::wstring linesBack(const std::wstring& text) {
 
 // Before the words of its row, with an arrow.
 bool isWayBack(const Item& item) { return item.kind == Kind::Button && item.look == L"back"; }
-int highOf(const Item& control) { return control.kind == Kind::Text || control.kind == Kind::Secret ? kFieldHigh : 32; }
 std::wstring sentences(const std::wstring& one, const std::wstring& other) {
     return one + (one.empty() || other.empty() ? L"" : one.back() == L'.' ? L" " : L". ") + other;
 }
@@ -213,12 +206,10 @@ std::vector<Page> pagesOf(const std::vector<Fields>& lines) {
             continue;
         }
         if (kind == L"tabs") {
-            const std::wstring name = rowTitle.empty() ? rowDetail : rowTitle;
-            if (rowTitle.empty() && !items.empty() && items.back().kind == Kind::Detail) items.back().text.clear(); // not seen
             for (size_t i = 3; i < line.size(); i += 2) {
                 Item tab{Kind::Tab, field(1), field(i + 1), field(i)};
                 tab.on = tab.value == field(2);
-                tab.help = name;
+                tab.help = rowTitle;
                 add(std::move(tab));
             }
             continue;
@@ -316,25 +307,16 @@ std::vector<Page> pagesOf(const std::vector<Fields>& lines) {
             item = {Kind::Preview, L"", rowTitle, linesBack(field(1))};
             item.width = _wtoi(field(2).c_str());
             item.help = rowDetail;
-        } else if (kind == L"search") { // how many there are, the field, and the list: in a popover by the button before them
-            std::wstring by;
-            for (const Item& other : items) if (other.kind == Kind::Button) by = other.id;
-            Item count{Kind::Status, L""};
-            count.look = L"count";
-            count.pop = true;
-            add(std::move(count));
-            Item search{Kind::Search, field(1), field(3)};
-            search.detail = field(3);
-            search.help = rowTitle;
-            search.pop = true;
-            add(std::move(search));
-            item = {Kind::Found, field(1), rowTitle.empty() ? field(3) : rowTitle, field(2)};
+        } else if (kind == L"search") { // how many there are, the field, and the list
+            items.push_back({Kind::Status, L""});
+            items.back().look = L"plain";
+            items.push_back({Kind::Search, field(1), field(3)});
+            items.back().detail = field(3);
+            items.back().help = rowTitle;
+            item = {Kind::Found, field(1), rowTitle, field(2)};
             item.badge = field(4);
             item.word = field(5);
             item.width = _wtoi(field(6).c_str());
-            item.detail = field(7); // the name of the button that empties the field
-            item.anchor = by;
-            item.pop = true;
         } else if (kind == L"keys") {
             item = {Kind::Keys, L""};
             for (size_t i = 1; i < line.size(); ++i) {
@@ -368,15 +350,6 @@ std::vector<Page> pagesOf(const std::vector<Fields>& lines) {
         if (!explained) continue;
         add({Kind::Detail, L"", field(5)});
         items.back().wide = true;
-    }
-    for (Page& page : pages) { // what is in a popover takes no place among the rest: it goes after it
-        const auto first = std::stable_partition(page.items.begin(), page.items.end(), [](const Item& item) { return !item.pop; });
-        const auto list = std::find_if(first, page.items.end(), [](const Item& item) { return item.kind == Kind::Found; });
-        if (list == page.items.end()) continue;
-        Item clear{Kind::Button, list->id + L".clear", list->detail};
-        clear.look = L"icon";
-        clear.pop = true;
-        page.items.insert(list + 1, std::move(clear));
     }
     return pages;
 }
@@ -489,10 +462,6 @@ struct DrawnKeys {
 
 struct Window {
     HWND main = nullptr, page = nullptr, setupProgress = nullptr;
-    HWND popover = nullptr; // over the page, while a list is searched
-    RECT pop{};             // where it is on the page, before it scrolls
-    int popSide = 0;        // below its button (1) or above (-1): chosen when it opens
-    int hoverLine = -1;     // of the list in it, the one the mouse is over
     bool setupMode = false;
     int footerHeight = 0;
     std::vector<HWND> tabs;
@@ -506,7 +475,7 @@ struct Window {
     UINT dpi = 96;
     Theme theme;
     HFONT fonts[Faces]{};
-    HBRUSH fieldBrush = nullptr, keyBrush = nullptr, paperBrush = nullptr, searchBrush = nullptr;
+    HBRUSH fieldBrush = nullptr, keyBrush = nullptr;
     IAccPropServices* names = nullptr;
     bool ownsCom = false;
     Changed changed;
@@ -726,15 +695,6 @@ void box(Graphics& canvas, const RECT& r, double radius, const Color& fill, cons
     Gdiplus::Pen edge(border, pen);
     canvas.DrawPath(&edge, &path);
 }
-
-// The colors of the popover are the Mac's own: its paper, its ink, and the box of the search over them.
-Color mixed(const Color& under, const Color& over, double share) {
-    const auto one = [&](int a, int b) { return static_cast<BYTE>(a + (b - a) * share + 0.5); };
-    return Color(one(under.GetR(), over.GetR()), one(under.GetG(), over.GetG()), one(under.GetB(), over.GetB()));
-}
-Color paper() { return g->theme.highContrast ? g->theme.window : dobra::rgb(g->theme.light ? 0xf9fbff : 0x20232a); }
-Color popInk() { return g->theme.highContrast ? g->theme.text : dobra::rgb(g->theme.light ? 0x142037 : 0xf4f7ff); }
-Color searchFill() { return g->theme.highContrast ? paper() : mixed(paper(), popInk(), 0.045); }
 
 // The glass of the buttons, as the Mac lights it: a share of white or black, with a little more light at the ends of its edge in the dark.
 // `track`: of a switch that is off, darker in the light theme, so that its white knob does not get lost in it.
@@ -1066,7 +1026,7 @@ void drawPage(HDC dc, int left, int top) {
     for (const Item& item : g->items()) {
         RECT around = item.at, both;
         InflateRect(&around, 0, s(6));
-        if (item.pop || !IntersectRect(&both, &around, &seen)) continue;
+        if (!IntersectRect(&both, &around, &seen)) continue;
         if (isField(item) || item.kind == Kind::Found) {
             const bool typing = focus && item.window == focus;
             box(canvas, item.at, 12, item.kind == Kind::Preview ? t.key : t.field,
@@ -1086,36 +1046,6 @@ void drawPage(HDC dc, int left, int top) {
     if (!g->drag.active) return;
     canvas.Flush(Gdiplus::FlushIntentionSync);
     drawDrag(dc, left, top);
-}
-
-// The popover, and behind each of its controls, the part of it that is there. In the places of the page.
-void drawPopover(HDC dc, int left, int top) {
-    const Theme& t = g->theme;
-    const Item *search = nullptr, *list = nullptr;
-    for (const Item& item : g->items()) {
-        if (item.pop && item.kind == Kind::Search) search = &item;
-        if (item.pop && item.kind == Kind::Found) list = &item;
-    }
-    if (!search || !list) return;
-    const bool typing = search->window && GetFocus() == search->window;
-    const auto here = [&](RECT r) { OffsetRect(&r, -left, -top); return r; };
-    const Color ink = popInk(), edge = t.highContrast ? t.border : mixed(paper(), ink, 0.17);
-    const RECT glass{search->at.left + s(10), search->at.top, search->at.left + s(10 + 16), search->at.bottom};
-    const int middle = (list->at.top + list->at.bottom) / 2;
-    {
-        Graphics canvas(dc);
-        smooth(canvas);
-        Gdiplus::SolidBrush back(paper());
-        canvas.FillRectangle(&back, exact(here(g->pop)));
-        box(canvas, here(g->pop), 10, paper(), edge);
-        box(canvas, here(search->at), 12, searchFill(), typing ? t.accent : edge, typing ? 2 : 1);
-    }
-    write(dc, L"\uE721", here(glass), Icon, typing ? t.accent : ink, kCentered);
-    if (!list->found.empty()) return;
-    const SIZE words = measure(list->word, Strong);
-    const int from = (g->pop.left + g->pop.right - words.cx - s(22)) / 2;
-    write(dc, L"\uE721", here({from, middle - s(10), from + s(16), middle + s(10)}), Icon, ink, kCentered);
-    write(dc, list->word, here({from + s(22), middle - s(10), g->pop.right - s(kPopEdge), middle + s(10)}), Strong, ink);
 }
 
 // The window behind the tabs, or the setup header and footer.
@@ -1324,11 +1254,7 @@ bool isAnimated() {
     return animated;
 }
 
-// The Mac lets the shadow of the keys out of their row, and a control is cut at its edge: so the control goes this much further down
-// than the row, into the space before what comes next.
-constexpr int kKeyShade = 8;
-
-// The face of each key at rest, before it is turned. `r` is the control, the row and the room for the shadow.
+// The face of each key at rest, before it is turned.
 std::vector<RectF> keyFaces(const Item& item, const RECT& r) {
     const bool compact = isCompact(item, r.right - r.left);
     const int gap = s(compact ? 8 : 12);
@@ -1339,7 +1265,7 @@ std::vector<RectF> keyFaces(const Item& item, const RECT& r) {
     REAL x = r.left + (r.right - r.left - total) / 2.0f;
     for (size_t i = 0; i < item.choices.size(); ++i) {
         const REAL wide = static_cast<REAL>(keyWidth(item, i, compact));
-        faces.emplace_back(x, (r.top + r.bottom - s(kKeyShade) - high) / 2.0f - f(4), wide, high);
+        faces.emplace_back(x, (r.top + r.bottom - high) / 2.0f - f(4), wide, high);
         x += wide + gap;
     }
     return faces;
@@ -1515,35 +1441,10 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
         smooth(canvas);
         drawBackdrop(canvas, item.at.left, item.at.top);
         drawFoot(canvas, item.at.left, item.at.top);
-    } else if (item.pop) {
-        drawPopover(dc, item.at.left, item.at.top);
     } else {
         drawPage(dc, item.at.left, item.at.top);
     }
     const bool hover = g->hovered == item.window;
-    if (item.pop && item.kind == Kind::Button) { // a filled circle with a cross cut out of it, and nothing behind
-        {
-            Graphics canvas(dc);
-            smooth(canvas);
-            const REAL x = (r.left + r.right) / 2.0f, y = (r.top + r.bottom) / 2.0f;
-            Gdiplus::SolidBrush disc(popInk());
-            canvas.FillEllipse(&disc, x - f(7), y - f(7), f(14), f(14));
-            Gdiplus::Pen cross(searchFill(), f(1.6));
-            canvas.DrawLine(&cross, x - f(2.7), y - f(2.7), x + f(2.7), y + f(2.7));
-            canvas.DrawLine(&cross, x + f(2.7), y - f(2.7), x - f(2.7), y + f(2.7));
-            drawFocus(item.window, canvas, r, 9);
-        }
-        return;
-    }
-    if (item.pop && item.kind == Kind::Status) {
-        {
-            Graphics canvas(dc);
-            smooth(canvas);
-            box(canvas, r, 10, g->theme.highContrast ? paper() : mixed(searchFill(), g->theme.accent, 0.11), g->theme.highContrast ? g->theme.border : Color(0, 0, 0, 0));
-        }
-        write(dc, item.text, r, Badge, popInk(), kCentered);
-        return;
-    }
     switch (item.kind) {
     case Kind::Subtitle: write(dc, item.text, r, Body, t.text2, kWrapped); return;
     case Kind::StoryTitle: {
@@ -2195,7 +2096,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
         item.at = {x, y, x + width, y + size.cy};
         y += size.cy;
     };
-    const auto isHere = [&](size_t i) { return i < items.size() && !items[i].story && !items[i].footer && !items[i].pop && items[i].aside == aside; };
+    const auto isHere = [&](size_t i) { return i < items.size() && !items[i].story && !items[i].footer && items[i].aside == aside; };
     const auto capsule = [&](size_t first, size_t last, int x, int top, int wideOne, int around) { // the place of each, from the top of the capsule
         Panel behind;
         static_cast<RECT&>(behind) = {x, top, x + wideOne, top + s(kTabsHeight)};
@@ -2310,10 +2211,9 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
         case Kind::Keys: {
             endPanel();
             if (!hasAny && !g->setupMode) y += s(8);
-            // Where the shortcut is chosen, the Mac's 128. Where the guide tries it, its 156; small keys have the room of the large ones beside the story.
-            const bool tried = isHere(i + 1) && isSpoken(items[i + 1]);
-            const int high = s(!tried ? 128 : isCompact(item, wide) && !twoColumn ? 112 : 156);
-            item.at = {left, y, right, y + high + s(kKeyShade)};
+            const bool roomy = twoColumn && isHere(i + 1) && isSpoken(items[i + 1]); // small keys have the room of the large ones there
+            const int high = s(isCompact(item, wide) && !roomy ? 112 : 156);
+            item.at = {left, y, right, y + high};
             y += high;
             follows = true;
             lineRow = false;
@@ -2389,32 +2289,18 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                     }
                     y += s(kChipHigh);
                 } else {
-                    const SIZE title = measure(item.text, Body);
-                    int high = s(32);
-                    for (size_t k = first; k < end; ++k) high = (std::max)(high, s(items[k].kind == Kind::Tab ? kTabsHeight : highOf(items[k])));
                     const auto inLine = [&](Item& one, const SIZE& size) {
-                        one.at = {x, y + (high - size.cy) / 2, x + size.cx, y + (high - size.cy) / 2 + size.cy};
+                        one.at = {x, y + (s(32) - size.cy) / 2, x + size.cx, y + (s(32) - size.cy) / 2 + size.cy};
                         x += size.cx + s(8);
                     };
-                    if (item.text.empty()) item.at = {x, y, x, y};
-                    else inLine(item, {title.cx + s(2), title.cy});
+                    const SIZE title = measure(item.text, Body), after = measure(detail.text, Small);
+                    inLine(item, {title.cx + s(2), title.cy});
                     for (size_t k = first; k < end; ++k) {
+                        inLine(items[k], {s(items[k].width), s(32)});
                         if (!items[k].enabled) item.dim = detail.dim = true;
-                        if (items[k].kind != Kind::Tab) { inLine(items[k], {s(items[k].width), s(highOf(items[k]))}); continue; }
-                        size_t last = k;
-                        while (last + 1 < end && sameTabs(items[last + 1], items[k])) ++last;
-                        int around = 0;
-                        const int whole = capsuleWidth(items, k, last, to - x, around);
-                        capsules.push_back(capsule(k, last, x, y + (high - s(kTabsHeight)) / 2, whole, around));
-                        capsules.back().shared = shared;
-                        x += whole + s(8);
-                        k = last;
                     }
-                    const SIZE after = measure(detail.text, Small);
-                    const int room = (std::max)(1, static_cast<int>(to - x));
-                    const SIZE words = after.cx + s(2) > room ? measure(detail.text, Small, room) : after; // a long one goes on below
-                    inLine(detail, {(std::min)(static_cast<int>(words.cx) + s(2), room), words.cy});
-                    y += (std::max)(high, static_cast<int>(words.cy));
+                    inLine(detail, {after.cx + s(2), after.cy});
+                    y += s(32);
                 }
                 if (!hasNext) y += s(kPad) - 1;
                 i = end - 1;
@@ -2425,7 +2311,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                 int x = from, high = 0;
                 item.at = detail.at = {x, y, x, y};
                 for (size_t k = first; k < end; ++k) {
-                    if (items[k].kind != Kind::Status) high = (std::max)(high, s(items[k].look == L"link" ? 20 : highOf(items[k])));
+                    if (items[k].kind != Kind::Status) high = (std::max)(high, s(items[k].look == L"link" ? 20 : 32));
                 }
                 for (size_t k = first; k < end; ++k) {
                     Item& control = items[k];
@@ -2442,7 +2328,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                     const int asks = control.look == L"link" ? static_cast<int>(measure(control.text, Strong).cx) + 1 : widthOf(control, wide);
                     if (x > from && x + (std::min)(asks, s(160)) > to) { x = from; y += high + s(6); }
                     const int width = (std::min)(asks, to - x);
-                    const int tall = control.kind != Kind::Status ? s(control.look == L"link" ? 20 : highOf(control))
+                    const int tall = control.kind != Kind::Status ? s(control.look == L"link" ? 20 : 32)
                         : stateHeight(control, width);
                     high = (std::max)(high, tall);
                     control.at = {x, y + (high - tall) / 2, x + width, y + (high - tall) / 2 + tall};
@@ -2478,7 +2364,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                     const int asks = link ? static_cast<int>(measure(control.text, Strong).cx) + s(16 - 2 * kRing) : widthOf(control, wide);
                     if (x + (std::min)(asks, s(160)) > right) nextLine();
                     const int width = (std::min)(asks, right - x);
-                    const int tall = control.kind == Kind::Status ? stateHeight(control, width) : s(isQuiet(control) ? 26 : highOf(control));
+                    const int tall = control.kind == Kind::Status ? stateHeight(control, width) : s(isQuiet(control) ? 26 : 32);
                     high = (std::max)(high, tall);
                     control.at = {x, y + (high - tall) / 2, x + width, y + (high - tall) / 2 + tall};
                     if (isButton(control)) InflateRect(&control.at, s(kRing), s(kRing));
@@ -2520,7 +2406,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                 }
                 const bool fills = item.text.empty() && (control.kind == Kind::Status || (shared && (control.kind == Kind::Text || control.kind == Kind::Secret) && detail.text.empty()));
                 const int width = fills ? edge - x : (std::max)(0, (std::min)(widthOf(control, wide - s(2 * kPad)), edge - x));
-                const int height = control.kind == Kind::Switch ? s(kSwitchHigh) : control.kind == Kind::Status ? stateHeight(control, width) : s(highOf(control));
+                const int height = control.kind == Kind::Switch ? s(kSwitchHigh) : control.kind == Kind::Status ? stateHeight(control, width) : s(32);
                 control.at = {edge - width, 0, edge, height};
                 edge -= width + s(k > first && isIcon(control) && isIcon(items[k - 1]) ? 2 * kRing : shared ? 8 : 12); // of the same family
                 tallest = (std::max)(tallest, height);
@@ -2582,7 +2468,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                     if (!isBeside(control)) continue;
                     const int width = (std::min)(widthOf(control, wide - s(2 * kPad)), right - inner - x);
                     if (at > x && at + width > right - inner) { y += high + s(6); at = x; high = 0; }
-                    const int tall = control.kind == Kind::Switch ? s(kSwitchHigh) : control.kind != Kind::Status ? s(highOf(control))
+                    const int tall = control.kind == Kind::Switch ? s(kSwitchHigh) : control.kind != Kind::Status ? s(32)
                         : (std::max)(s(19), stateHeight(control, width));
                     const bool alone = control.look == L"accent" && all > right - inner - x; // the recommendation: the state stays by its buttons
                     high = (std::max)({high, tall, s(hasButton && !alone ? 32 : 0)});
@@ -2633,64 +2519,6 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
     }
     endPanel();
     return y;
-}
-
-// The list that is searched opens over the page, by the button that brought it, as the Mac's popover does. It takes no room: nothing under it moves.
-void placePopover(std::vector<Item>& items, const RECT& view) {
-    const auto at = std::find_if(items.begin(), items.end(), [](const Item& item) { return item.pop && item.kind == Kind::Found; });
-    if (at == items.end()) return;
-    Item &list = *at, &search = at[-1], &count = at[-2], &clear = at[1];
-    RECT by{s(kSide), s(kSide), s(kSide), s(kSide)};
-    for (const Item& item : items) {
-        if (item.pop || item.kind != Kind::Button || item.id != list.anchor) continue;
-        by = item.at;
-        InflateRect(&by, -s(kRing), -s(kRing));
-    }
-    const int edge = s(kPopEdge), wide = (std::min)(s(kPopWide), static_cast<int>(view.right) - s(2 * kPopGap));
-    const int rows = (std::max)(1, (std::min)(kPopRows, static_cast<int>(list.choices.size())));
-    const int high = 2 * edge + s(kPopBox + kPopGap) + s(kPopRow) * rows;
-    const int x = (std::max)(s(kPopGap), (std::min)(static_cast<int>(by.left + by.right - wide) / 2, static_cast<int>(view.right) - s(kPopGap) - wide));
-    const int below = static_cast<int>(by.bottom) + s(kPopGap), above = static_cast<int>(by.top) - s(kPopGap) - high;
-    if (!g->popSide) g->popSide = below + high > g->scroll + view.bottom && above >= g->scroll ? -1 : 1;
-    const int y = g->popSide < 0 ? (std::max)(s(kPopGap), above) : below;
-    g->pop = {x, y, x + wide, y + high};
-    search.at = {x + edge, y + edge, x + wide - edge, y + edge + s(kPopBox)};
-    const RECT& found = search.at;
-    const int number = static_cast<int>(measure(count.text, Badge).cx) + s(2 * 8);
-    count.at = {found.right - s(10) - number, found.top + s(8), found.right - s(10), found.top + s(28)};
-    clear.at = {count.at.left - s(7 + 22), found.top + s(6), count.at.left - s(7), found.top + s(30)};
-    InflateRect(&clear.at, s(kRing), s(kRing));
-    list.at = {x + edge, found.bottom + s(kPopGap), x + wide - edge, y + high - edge};
-    g->height = (std::max)(g->height, y + high + s(kPopGap));
-}
-
-// The popover and what is in it, where they are on the page by now.
-void movePopover(const std::vector<Item>& items) {
-    if (!g->popover) return;
-    const int wide = g->pop.right - g->pop.left, high = g->pop.bottom - g->pop.top;
-    RECT now;
-    GetClientRect(g->popover, &now);
-    SetWindowPos(g->popover, HWND_TOP, g->pop.left, g->pop.top - g->scroll, wide, high, SWP_NOACTIVATE | SWP_NOCOPYBITS | SWP_SHOWWINDOW);
-    if (now.right != wide || now.bottom != high) SetWindowRgn(g->popover, CreateRoundRectRgn(0, 0, wide + 1, high + 1, s(20), s(20)), TRUE);
-    const Item* search = nullptr;
-    for (const Item& item : items) if (item.pop && item.kind == Kind::Search) search = &item;
-    const bool typed = search && search->window && GetWindowTextLengthW(search->window);
-    for (const Item& item : items) {
-        if (!item.pop || !item.window) continue;
-        RECT r = item.at;
-        bool seen = true;
-        if (item.kind == Kind::Button) seen = typed;
-        else if (item.kind == Kind::Found) seen = !item.found.empty();
-        else if (item.kind == Kind::Search) { // only the line of text is the control, between the glass and what follows it
-            const Item* list = &item + 1;
-            const int line = measure(L"Ág", Body).cy, end = typed ? (list[1].at.left + s(kRing)) : (&item)[-1].at.left;
-            r = {r.left + s(10 + 16 + 7), (r.top + r.bottom - line) / 2, end - s(5), (r.top + r.bottom - line) / 2 + line};
-        }
-        OffsetRect(&r, -g->pop.left, -g->pop.top);
-        SetWindowPos(item.window, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
-                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS | (seen ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
-    }
-    RedrawWindow(g->popover, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
 }
 
 void place() {
@@ -2847,15 +2675,15 @@ void place() {
 
     RECT c;
     GetClientRect(g->page, &c);
-    placePopover(items, c);
     // Before the controls move, so that they move once.
     g->scroll = (std::max)(0, (std::min)(g->scroll, g->height - static_cast<int>(c.bottom)));
     HDWP pageMoves = BeginDeferWindowPos(static_cast<int>(items.size()));
     HDWP mainMoves = BeginDeferWindowPos(static_cast<int>(items.size()));
     for (const Item& item : items) {
-        if (!item.window || item.pop) continue;
+        if (!item.window) continue;
         RECT r = item.at;
-        if (isTall(item.kind)) r = {r.left + s(11), r.top + s(8), r.right - s(5), r.bottom - s(8)};
+        if (item.kind == Kind::Found) r = inset(r, s(4)); // the box is the page's, round corners included
+        else if (isTall(item.kind)) r = {r.left + s(11), r.top + s(8), r.right - s(5), r.bottom - s(8)};
         else if (isField(item)) { // and here only the line of text is the control
             const int line = measure(L"Ág", Body).cy;
             r = {r.left + s(11), (r.top + r.bottom - line) / 2, r.right - s(11), (r.top + r.bottom - line) / 2 + line};
@@ -2870,7 +2698,6 @@ void place() {
     }
     EndDeferWindowPos(pageMoves);
     EndDeferWindowPos(mainMoves);
-    movePopover(items);
     scrollTo(g->scroll);
     if (g->setupMode) RedrawWindow(g->main, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN); // each control has a part of the light of the window
     else InvalidateRect(g->page, nullptr, FALSE);
@@ -2907,9 +2734,8 @@ void bringIntoView(HWND window) {
     RECT c;
     GetClientRect(g->page, &c);
     const int margin = s(kPad);
-    const RECT all = item->pop ? g->pop : item->at; // the whole popover, not only the part that has the keyboard
-    if (all.top - margin < g->scroll) scrollTo(all.top - margin);
-    else if (all.bottom + margin > g->scroll + c.bottom) scrollTo(all.bottom + margin - c.bottom);
+    if (item->at.top - margin < g->scroll) scrollTo(item->at.top - margin);
+    else if (item->at.bottom + margin > g->scroll + c.bottom) scrollTo(item->at.bottom + margin - c.bottom);
 }
 
 // ---------------------------------------------------------------------------
@@ -2996,8 +2822,7 @@ void sift(std::vector<Item>& items, size_t at, const std::wstring& typed) {
     list.found.clear();
     for (size_t i = 0; i < list.choices.size(); ++i) if (folded(list.choices[i].second).find(wanted) != std::wstring::npos) list.found.push_back(i);
     const std::wstring all = std::to_wstring(list.choices.size()), now = std::to_wstring(list.found.size());
-    count.text = now == all ? all : now + L" " + list.badge + L" " + all;
-    count.word = list.found.empty() ? list.word : L""; // a screen reader hears that there is none
+    count.text = list.found.empty() ? list.word : now == all ? all : now + L" " + list.badge + L" " + all;
 }
 
 // The list as it is now, from its first line: at the one that is chosen, if it is there.
@@ -3026,10 +2851,9 @@ void searchAgain(size_t field) {
         fillFound(items[field + 1]);
         if (GetWindowTextLengthW(items[field].window)) SendMessageW(items[field + 1].window, LB_SETCURSEL, 0, 0);
     }
-    setText(items[field - 1].window, items[field - 1].text);
-    setName(items[field - 1].window, Name_Property_GUID, items[field - 1].word);
-    place(); // the button that empties the field comes and goes with what is typed
     if (items[field - 1].text == before) return;
+    setText(items[field - 1].window, items[field - 1].text);
+    place();
     if (byPerson) NotifyWinEvent(EVENT_OBJECT_LIVEREGIONCHANGED, items[field - 1].window, OBJID_CLIENT, CHILDID_SELF);
 }
 
@@ -3305,18 +3129,6 @@ bool chipHeard(const Item& chip, UINT message, WPARAM w, LPARAM l) {
     }
 }
 
-// The keyboard went to something else of the window: the popover goes, as the Mac's does. Later, so that what is being done ends first.
-void focusCame(HWND window) {
-    if (g && g->popover && !g->ours && !IsChild(g->popover, window)) PostMessageW(g->main, kDismiss, 0, 0);
-}
-
-// What the mouse is over in the list of a search, lit while it is there.
-void pointAt(HWND list, int line) {
-    if (g->hoverLine == line) return;
-    g->hoverLine = line;
-    InvalidateRect(list, nullptr, FALSE);
-}
-
 LRESULT CALLBACK controlProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR isTab) {
     const Within control;
     if (!g) return DefSubclassProc(window, message, w, l);
@@ -3362,7 +3174,7 @@ LRESULT CALLBACK controlProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT
     case WM_CTLCOLORLISTBOX:
         SetBkColor(reinterpret_cast<HDC>(w), g->theme.field.ToCOLORREF());
         return reinterpret_cast<LRESULT>(g->fieldBrush);
-    case WM_SETFOCUS: focusCame(window); bringIntoView(window); [[fallthrough]];
+    case WM_SETFOCUS: bringIntoView(window); [[fallthrough]];
     case WM_KILLFOCUS: case WM_ENABLE: case WM_SETTEXT: case WM_UPDATEUISTATE: case BM_SETCHECK: case BM_SETSTATE: case BM_SETSTYLE: case CB_SETCURSEL: {
         // The system draws these at once, its own way: it does it out of sight, and then we draw. Not so with the clicks:
         // an option looks for the others of its group among the controls in sight, and would never get back to itself.
@@ -3385,7 +3197,6 @@ LRESULT CALLBACK controlProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT
 // The keyboard came to what is in a box of the page, or left it.
 void boxChanged(const Item& item, bool here) {
     if (here) bringIntoView(item.window);
-    if (item.pop) { RedrawWindow(g->popover, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN); return; }
     RECT edge = item.at;
     OffsetRect(&edge, 0, -g->scroll);
     InvalidateRect(g->page, &edge, FALSE);
@@ -3429,15 +3240,13 @@ LRESULT CALLBACK fieldProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT_P
     const LRESULT answer = DefSubclassProc(window, message, w, l);
     if (!g || !(item = itemOf(window))) return answer;
     if (message == WM_CAPTURECHANGED) resume();
-    if (message == WM_SETFOCUS) focusCame(window);
     if (message == WM_SETFOCUS || message == WM_KILLFOCUS) boxChanged(*item, message == WM_SETFOCUS);
     if (message == WM_SIZE && isTallOne) fitBar(window);
     if ((message == WM_PAINT || message == WM_PRINTCLIENT) && item->empty) {
         HDC dc = message == WM_PAINT ? GetDC(window) : reinterpret_cast<HDC>(w);
         RECT r;
         GetClientRect(window, &r);
-        const Color ink = item->pop ? mixed(searchFill(), popInk(), 0.76)
-            : g->theme.light || g->theme.highContrast ? g->theme.text2 : dobra::rgb(0xb2b2b2); // over the lighter field of the dark
+        const Color ink = g->theme.light || g->theme.highContrast ? g->theme.text2 : dobra::rgb(0xb2b2b2); // over the lighter field of the dark
         write(dc, item->detail, r, Body, ink, isTallOne ? kWrapped : DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
         if (message == WM_PAINT) ReleaseDC(window, dc);
     }
@@ -3462,20 +3271,11 @@ LRESULT CALLBACK foundProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT_P
     case WM_MOUSEWHEEL:
         if (!(GetWindowLongPtrW(window, GWL_STYLE) & WS_VSCROLL)) return SendMessageW(g->page, message, w, l);
         break;
-    case WM_MOUSEMOVE: {
-        const LRESULT under = SendMessageW(window, LB_ITEMFROMPOINT, 0, l);
-        pointAt(window, HIWORD(under) ? -1 : static_cast<int>(LOWORD(under)));
-        TRACKMOUSEEVENT leave{sizeof(leave), TME_LEAVE, window, 0};
-        TrackMouseEvent(&leave);
-        break;
-    }
-    case WM_MOUSELEAVE: pointAt(window, -1); break;
     default: break;
     }
     const LRESULT answer = DefSubclassProc(window, message, w, l);
     if (!g || !(item = itemOf(window))) return answer;
     if (message == WM_CAPTURECHANGED) resume();
-    if (message == WM_SETFOCUS) focusCame(window);
     if (message == WM_SETFOCUS || message == WM_KILLFOCUS) boxChanged(*item, message == WM_SETFOCUS);
     if (message == WM_LBUTTONUP) { // on a line, and not on what is left below the last one
         RECT line;
@@ -3501,8 +3301,7 @@ void dress(HWND window, Kind kind = Kind::Note, const std::wstring& look = L"") 
 }
 
 HWND make(const wchar_t* kind, const std::wstring& text, DWORD style, HWND parent, SUBCLASSPROC proc, bool isTab = false) {
-    // Clipped by its siblings: what is under the popover must not draw over it.
-    HWND window = CreateWindowExW(0, kind, text.c_str(), WS_CHILD | WS_CLIPSIBLINGS | style, 0, 0, 8, 8, parent, nullptr, GetModuleHandleW(nullptr), nullptr);
+    HWND window = CreateWindowExW(0, kind, text.c_str(), WS_CHILD | style, 0, 0, 8, 8, parent, nullptr, GetModuleHandleW(nullptr), nullptr);
     SetWindowSubclass(window, proc, 1, isTab);
     return window;
 }
@@ -3525,8 +3324,7 @@ void tip(const Item& item) {
                                   g->main, nullptr, GetModuleHandleW(nullptr), nullptr);
         SetWindowTheme(g->tips, g->theme.light ? L"Explorer" : L"DarkMode_Explorer", nullptr);
     }
-    const HWND holds = item.footer ? g->main : item.pop ? g->popover : g->page;
-    TTTOOLINFOW tool{static_cast<UINT>(TTTOOLINFOW_V2_SIZE), TTF_IDISHWND | TTF_SUBCLASS, holds, reinterpret_cast<UINT_PTR>(item.window)};
+    TTTOOLINFOW tool{static_cast<UINT>(TTTOOLINFOW_V2_SIZE), TTF_IDISHWND | TTF_SUBCLASS, item.footer ? g->main : g->page, reinterpret_cast<UINT_PTR>(item.window)};
     std::wstring words = item.text;
     tool.lpszText = words.data();
     SendMessageW(g->tips, TTM_DELTOOLW, 0, reinterpret_cast<LPARAM>(&tool)); // of its words before these
@@ -3535,7 +3333,7 @@ void tip(const Item& item) {
 
 void create(Item& item, bool startsOptions) {
     constexpr DWORD stop = WS_TABSTOP | WS_GROUP;
-    HWND parent = item.footer ? g->main : item.pop ? g->popover : g->page;
+    HWND parent = item.footer ? g->main : g->page;
     switch (item.kind) {
     case Kind::Progress: case Kind::Level: return; // the words beside it say how much
     case Kind::Switch: item.window = make(L"BUTTON", item.text, BS_AUTOCHECKBOX | stop, parent, controlProc); setCheck(item.window, item.on); break;
@@ -3601,9 +3399,6 @@ void removeControls() {
         discard(item.window);
         item.window = nullptr;
     }
-    if (g->popover) discard(std::exchange(g->popover, nullptr)); // after what was in it
-    g->popSide = 0;
-    g->hoverLine = -1;
 }
 
 // The field a button takes its text from: the one before it.
@@ -3639,16 +3434,8 @@ void turnAdders() {
 void createControls() {
     std::vector<Item>& items = g->items();
     for (size_t i = 0; i < items.size(); ++i) if (items[i].kind == Kind::Found) sift(items, i, L"");
-    for (const Item& item : items) {
-        if (!item.pop || item.kind != Kind::Found) continue;
-        g->popover = CreateWindowExW(WS_EX_CONTROLPARENT, L"VersaillesSettingsPopover", item.text.c_str(), WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
-                                     0, 0, 0, 0, g->page, nullptr, GetModuleHandleW(nullptr), nullptr);
-    }
     for (size_t i = 0; i < items.size(); ++i) create(items[i], !i || items[i - 1].kind != items[i].kind || (items[i].kind == Kind::Tab && !sameTabs(items[i - 1], items[i])));
     turnAdders();
-    for (size_t i = 0; i + 1 < items.size(); ++i) { // Tab: the field, what empties it, the list
-        if (items[i].pop && items[i].kind == Kind::Found) SetWindowPos(items[i + 1].window, items[i - 1].window, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    }
     place();
 }
 
@@ -3864,7 +3651,7 @@ void rebuild(std::vector<Page>& pages) {
 void goTo(const std::wstring& id) {
     for (const Item& item : g->items()) {
         if (!item.window || item.id != id) continue;
-        if (!item.pop) scrollTo(item.at.top - s(3 * kSide)); // a popover opens where the page is
+        scrollTo(item.at.top - s(3 * kSide));
         g->focused = item.window; // for when the window comes to the front
         SetFocus(item.window);
         return;
@@ -4079,15 +3866,6 @@ void heard(HWND control, UINT code) {
         return;
     case Kind::Button:
         if (code != BN_CLICKED) return;
-        if (item->pop) { // it empties the field, and the keyboard goes back to it
-            for (const Item& other : g->items()) {
-                if (!other.pop || other.kind != Kind::Search) continue;
-                const HWND field = other.window;
-                SetFocus(field);
-                SetWindowTextW(field, L"");
-                return;
-            }
-        }
         if (const Item* field = item->needsText ? fieldOf(*item) : nullptr) { // the keyboard goes back to the field, for the next one
             const Name name(*item), typed(*field);
             commit(const_cast<Item&>(*field));
@@ -4160,16 +3938,11 @@ bool isLate(const MSG& message) {
     return !isField(*item) && item->since && GetTickCount64() - item->since < GetDoubleClickTime();
 }
 
-// What the app is told when the popover is to go: it takes the list away, and the popover goes with it.
-void giveUpSearch() {
-    for (const Item& item : g->items()) if (item.pop && item.kind == Kind::Found) return tell(item.id + L".close");
-}
-
 // Esc: gives up a search, and nothing else. The window would close with what was typed.
 void escape() {
     if (g->drag.active) { letGo(false); if (GetCapture() == g->drag.grip) ReleaseCapture(); return; }
     const Item* item = itemOf(GetFocus());
-    if (item && item->pop) giveUpSearch();
+    if (item && (item->kind == Kind::Search || item->kind == Kind::Found)) tell(item->id + L".close");
 }
 
 void wheel(WPARAM w) {
@@ -4181,35 +3954,24 @@ void wheel(WPARAM w) {
     scrollTo(g->scroll - MulDiv(GET_WHEEL_DELTA_WPARAM(w), step, WHEEL_DELTA));
 }
 
-// One line of a list that is searched: the chosen one is lit and has a tick; where Enter chooses, it has an edge and the sign of Enter.
+// One line of a list that is searched: the chosen one has a mark, and where Enter chooses, another color.
 void drawFound(const Item& list, const DRAWITEMSTRUCT& draw) {
     const Theme& t = g->theme;
-    FillRect(draw.hDC, &draw.rcItem, g->paperBrush);
+    FillRect(draw.hDC, &draw.rcItem, g->fieldBrush);
     if (draw.itemID >= list.found.size()) return;
     const auto& choice = list.choices[list.found[draw.itemID]];
     const bool chosen = choice.first == list.value;
-    const bool here = draw.itemState & ODS_SELECTED && draw.itemState & ODS_FOCUS; // the arrows brought the keyboard to it
-    const bool under = g->hoverLine == static_cast<int>(draw.itemID);
-    RECT words = draw.rcItem;
-    words.left += s(11);
-    words.right -= s(11);
-    {
+    if (draw.itemState & ODS_SELECTED) {
         Graphics canvas(draw.hDC);
         smooth(canvas);
-        const double lit = here || under ? 0.15 : chosen ? 0.09 : 0;
-        const Color fill = t.highContrast || !lit ? paper() : mixed(paper(), t.accent, lit);
-        box(canvas, draw.rcItem, 9, fill, here || (t.highContrast && under) ? t.accent : Color(0, 0, 0, 0), 1.5);
-        if (chosen) {
-            const int top = (draw.rcItem.top + draw.rcItem.bottom - s(14)) / 2;
-            drawDisc(canvas, {words.right - s(14), top, words.right, top + s(14)}, Glyph::Tick, 1, true);
-            words.right -= s(14 + 8);
-        }
+        const bool here = draw.itemState & ODS_FOCUS && !(draw.itemState & ODS_NOFOCUSRECT);
+        box(canvas, inset(draw.rcItem, s(1)), 4, t.chosen, here ? t.accent : Color(0, 0, 0, 0), 2);
     }
-    if (here) {
-        write(draw.hDC, L"\uE751", {words.right - s(16), words.top, words.right, words.bottom}, Icon, t.accent, kCentered);
-        words.right -= s(16 + 8);
-    }
-    write(draw.hDC, choice.second, words, chosen ? Strong : Body, popInk(), DT_SINGLELINE | DT_VCENTER | DT_PATH_ELLIPSIS);
+    RECT words = draw.rcItem;
+    words.left += s(9);
+    words.right -= s(34);
+    write(draw.hDC, choice.second, words, chosen ? Strong : Body, t.text, DT_SINGLELINE | DT_VCENTER | DT_PATH_ELLIPSIS);
+    if (chosen) write(draw.hDC, L"\uE73E", {words.right, draw.rcItem.top, draw.rcItem.right - s(6), draw.rcItem.bottom}, Icon, t.accent, kCentered);
 }
 
 void drawLine(const DRAWITEMSTRUCT& draw) {
@@ -4231,26 +3993,6 @@ void drawLine(const DRAWITEMSTRUCT& draw) {
     write(draw.hDC, item->choices[draw.itemID].second, words, Body, t.text);
 }
 
-// The popover only draws itself and says the colors of what is in it: the page answers for the rest.
-LRESULT CALLBACK popoverProc(HWND window, UINT message, WPARAM w, LPARAM l) {
-    if (!g) return DefWindowProcW(window, message, w, l);
-    switch (message) {
-    case WM_PAINT: case WM_PRINTCLIENT:
-        paint(window, message == WM_PAINT ? nullptr : reinterpret_cast<HDC>(w), [](HDC dc, const RECT&) { drawPopover(dc, g->pop.left, g->pop.top); });
-        return 0;
-    case WM_ERASEBKGND: return 1;
-    case WM_CTLCOLOREDIT: case WM_CTLCOLORLISTBOX: {
-        const bool list = message == WM_CTLCOLORLISTBOX;
-        SetTextColor(reinterpret_cast<HDC>(w), popInk().ToCOLORREF());
-        SetBkColor(reinterpret_cast<HDC>(w), (list ? paper() : searchFill()).ToCOLORREF());
-        return reinterpret_cast<LRESULT>(list ? g->paperBrush : g->searchBrush);
-    }
-    case WM_COMMAND: case WM_CTLCOLORSTATIC: case WM_MEASUREITEM: case WM_DRAWITEM: case WM_MOUSEWHEEL:
-        return g->page ? SendMessageW(g->page, message, w, l) : 0;
-    default: return DefWindowProcW(window, message, w, l);
-    }
-}
-
 LRESULT CALLBACK pageProc(HWND window, UINT message, WPARAM w, LPARAM l) {
     if (!g) return DefWindowProcW(window, message, w, l);
     switch (message) {
@@ -4260,7 +4002,6 @@ LRESULT CALLBACK pageProc(HWND window, UINT message, WPARAM w, LPARAM l) {
     case WM_ERASEBKGND: return 1;
     case WM_TIMER: if (w == kDragTimer) moveRows(); else if (w == kKeysTimer) moveKeys(); return 0;
     case WM_LBUTTONDOWN: case WM_MOUSEMOVE: case WM_LBUTTONUP: case WM_CAPTURECHANGED:
-        if (message == WM_LBUTTONDOWN && g->popover) PostMessageW(g->main, kDismiss, 1, 0); // beside it
         return keyPointed(message, l) ? 0 : DefWindowProcW(window, message, w, l);
     case WM_SIZE: if (!g->ours && !g->pages.empty()) { const Ours ours; place(); } return 0;
     case WM_COMMAND: { const Within notice; heard(reinterpret_cast<HWND>(l), HIWORD(w)); return 0; }
@@ -4312,7 +4053,7 @@ LRESULT CALLBACK pageProc(HWND window, UINT message, WPARAM w, LPARAM l) {
 
 void freeLook() {
     for (HFONT& font : g->fonts) { if (font) DeleteObject(font); font = nullptr; }
-    for (HBRUSH* brush : {&g->fieldBrush, &g->keyBrush, &g->paperBrush, &g->searchBrush}) { if (*brush) DeleteObject(*brush); *brush = nullptr; }
+    for (HBRUSH* brush : {&g->fieldBrush, &g->keyBrush}) { if (*brush) DeleteObject(*brush); *brush = nullptr; }
 }
 
 // Fonts, colors and the window's frame, for the scale and the theme of now.
@@ -4321,11 +4062,9 @@ void look() {
     std::copy(std::begin(g->fonts), std::end(g->fonts), before);
     makeFonts();
     g->theme = themeNow(liquid::windowsIsLight());
-    for (HBRUSH brush : {g->fieldBrush, g->keyBrush, g->paperBrush, g->searchBrush}) if (brush) DeleteObject(brush);
+    for (HBRUSH brush : {g->fieldBrush, g->keyBrush}) if (brush) DeleteObject(brush);
     g->fieldBrush = CreateSolidBrush(g->theme.field.ToCOLORREF());
     g->keyBrush = CreateSolidBrush(g->theme.key.ToCOLORREF());
-    g->paperBrush = CreateSolidBrush(paper().ToCOLORREF());
-    g->searchBrush = CreateSolidBrush(searchFill().ToCOLORREF());
 
     const BOOL dark = !g->theme.light;
     const COLORREF caption = g->theme.window.ToCOLORREF(), text = g->theme.text2.ToCOLORREF();
@@ -4382,12 +4121,6 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_MOUSEWHEEL: wheel(w); return 0;
-    case WM_LBUTTONDOWN:
-        if (g->popover) PostMessageW(window, kDismiss, 1, 0);
-        break;
-    case kDismiss: // unless the keyboard is back in it
-        if (g->popover && (w || !IsChild(g->popover, GetFocus()))) giveUpSearch();
-        return 0;
     case WM_SYSCOMMAND: // Alt by itself goes to the window's menu, which would keep the next key from the ones that are drawn
         if ((w & 0xFFF0) == SC_KEYMENU && !l && keysOnPage()) return 0;
         break;
@@ -4469,9 +4202,6 @@ void createWindow(bool hidden, HICON icon) {
         kind.lpfnWndProc = mainProc;
         kind.lpszClassName = L"VersaillesSettingsWindow";
         RegisterClassW(&kind);
-        kind.lpfnWndProc = popoverProc;
-        kind.lpszClassName = L"VersaillesSettingsPopover";
-        RegisterClassW(&kind);
         kind.lpfnWndProc = pageProc;
         kind.lpszClassName = L"VersaillesSettingsPage";
         return RegisterClassW(&kind) != 0;
@@ -4550,11 +4280,6 @@ bool dialogMessage(MSG* message) {
         g->userKeyFocus = true;
     }
     keyMoved(*message);
-    // Tab goes round inside the popover, as on the Mac.
-    if (message->message == WM_KEYDOWN && message->wParam == VK_TAB && g->popover && IsChild(g->popover, message->hwnd)) {
-        if (const HWND next = GetNextDlgTabItem(g->popover, message->hwnd, GetKeyState(VK_SHIFT) < 0)) SetFocus(next);
-        return true;
-    }
     return isLate(*message) || IsDialogMessageW(g->main, message);
 }
 
