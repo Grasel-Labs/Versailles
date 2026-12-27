@@ -86,6 +86,17 @@ public enum SurfaceClassifier {
         KnownApplications.isTerminal(app: app, on: system)
     }
 
+    /// Whether what `step` types goes to a terminal inside `snapshot`. With the keyboard nobody knows where, one that shows is enough.
+    static func typesInATerminal(
+        _ step: ActionStep, element: ScreenElement?, focused: ScreenElement?, metadata: ObservedFocusedElement?, in snapshot: AccessibilitySnapshot?
+    ) -> Bool {
+        func isTerminal(_ subrole: String?) -> Bool { subrole == ScreenElement.terminalSubrole }
+        if isTerminal(element?.subrole) { return true }
+        guard SafetyStepGate.isFocusedTarget(for: step) else { return false }
+        if focused != nil || metadata != nil { return isTerminal(focused?.subrole) || isTerminal(metadata?.subrole) }
+        return snapshot?.elements.contains { isTerminal($0.subrole) } == true
+    }
+
     /// Whether `action` would run what is written in `element`, as in a terminal: the Explorer runs whatever is in its address bar, and the window
     /// of "Executar" is for nothing else. Going to a folder of this computer is what the bar is for, and runs nothing.
     public static func runs(_ action: Action, in element: ScreenElement?, of app: AppRef?, window: String?, on system: HostSystem = .current) -> Bool {
@@ -129,6 +140,7 @@ public enum SurfaceClassifier {
             return true
         }
         return KnownApplications.isExecutable(app, in: KnownApplications.systemToolExecutableNames, on: system)
+            || KnownApplications.isSystemTool(app.bundleID, on: system)
     }
 
     /// Whether the window is of the classic Control Panel, which Windows shows inside the Explorer: by the way to the page that the address bar
@@ -170,7 +182,8 @@ public enum SurfaceClassifier {
     ///   a secure field or authorization buttons ("Permitir", "Allow", or "OK" in an
     ///   authorization/security dialog);
     /// - on Windows, the programs that ask for a password or for a permission, the ones it does not let this app look into, and
-    ///   the same fallback for a dialog of a program of its own.
+    ///   the same fallback for a dialog of a program of its own;
+    /// - on Linux, the programs that ask for one or the other.
     public static func isSystemSecurityDialog(
         owner: AppRef?,
         snapshot: AccessibilitySnapshot?,
@@ -180,7 +193,8 @@ public enum SurfaceClassifier {
     ) -> Bool {
         guard let owner else { return false }
         if isUnconditionalSystemSecurityDialogOwner(owner)
-            || KnownApplications.isExecutable(owner, in: KnownApplications.securityDialogExecutableNames, on: system) {
+            || KnownApplications.isExecutable(owner, in: KnownApplications.securityDialogExecutableNames, on: system)
+            || KnownApplications.isSecurityDialogOfLinux(owner.bundleID, on: system) {
             return true
         }
         if system == .windows, isHidden(owner) || asksForPermission(owner, snapshot: snapshot, targetElement: targetElement, isSecureField: isSecureField) {

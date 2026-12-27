@@ -1,0 +1,47 @@
+/* The pill, the answer and the bar draw themselves (`glass.js`), with the colours of `look.js`. The numbers here are the same ones. */
+.versailles-button { font-weight: 500; font-size: 14px; border-radius: 18px; padding: 0 4px; height: 36px; }
+.versailles-button:active { opacity: 0.7; }
+.versailles-round { padding: 0; width: 36px; }
+.versailles-small { border-radius: 14px; }
+.versailles-dark .versailles-round, .versailles-dark .versailles-plain { background-color: rgba(255, 255, 255, 0.14); color: #ffffff; }
+.versailles-dark .versailles-round:hover, .versailles-dark .versailles-plain:hover { background-color: rgba(255, 255, 255, 0.27); }
+.versailles-dark.versailles-glass .versailles-round, .versailles-dark.versailles-glass .versailles-plain { border: 1px solid rgba(255, 255, 255, 0.22); }
+.versailles-light .versailles-round, .versailles-light .versailles-plain { background-color: rgba(16, 27, 48, 0.09); color: #101b30; border: 1px solid rgba(16, 27, 48, 0.14); }
+.versailles-light .versailles-round:hover, .versailles-light .versailles-plain:hover { background-color: rgba(16, 27, 48, 0.16); }
+
+.versailles-dark .versailles-main { background-color: #a9edff; color: #061432; }
+.versailles-dark .versailles-main:hover { background-color: #ffffff; }
+.versailles-light .versailles-main { background-color: #1355b8; color: #ffffff; }
+.versailles-light .versailles-main:hover { background-color: #0d4294; }
+.versailles-light.versailles-glass .versailles-main { background-color: #0865df; }
+.versailles-light.versailles-glass .versailles-main:hover { background-color: #0652b8; }
+
+.versailles-contrast.versailles-dark .versailles-button { border: 2px solid rgba(255, 255, 255, 0.65); }
+.versailles-contrast.versailles-light .versailles-button { border: 2px solid rgba(16, 27, 48, 0.6); }
+.versailles-contrast.versailles-dark .versailles-main { border-color: rgba(255, 255, 255, 0.9); }
+.versailles-contrast.versailles-light .versailles-main { border-color: rgba(6, 31, 71, 0.75); }
+
+.versailles-dark .versailles-button:focus { box-shadow: 0 0 0 2px #ffffff; }
+.versailles-light .versailles-button:focus { box-shadow: 0 0 0 2px #101b30; }
+/* What is around these would be seen through them, and hide their sign. */
+.versailles-dark .versailles-round:focus, .versailles-dark .versailles-plain:focus { box-shadow: inset 0 0 0 2px #ffffff; }
+.versailles-light .versailles-round:focus, .versailles-light .versailles-plain:focus { box-shadow: inset 0 0 0 2px #101b30; }
+
+.versailles-field { border-radius: 14px; border: 1px solid transparent; padding: 9px 0; }
+.versailles-light .versailles-field { background-color: rgba(16, 27, 48, 0.065); border-color: rgba(19, 85, 184, 0.45); }
+.versailles-dark .versailles-field { background-color: rgba(255, 255, 255, 0.10); border-color: rgba(169, 237, 255, 0.65); }
+.versailles-contrast.versailles-light .versailles-field { border-color: rgba(16, 27, 48, 0.72); }
+.versailles-contrast.versailles-dark .versailles-field { border-color: rgba(169, 237, 255, 0.95); }
+
+/* The field is what is around it: the Shell's own outline would be a second one. */
+.versailles-entry, .versailles-entry:hover, .versailles-entry:focus { background-color: transparent; border: none; box-shadow: none; border-radius: 0; margin: 0; padding: 2px 13px; font-size: 16px; }
+.versailles-light .versailles-entry { color: #101b30; caret-color: #1152b5; }
+.versailles-dark .versailles-entry { color: #ffffff; caret-color: #a9edff; }
+.versailles-light .versailles-entry StLabel.hint-text { color: #354866; }
+.versailles-dark .versailles-entry StLabel.hint-text { color: rgba(255, 255, 255, 0.76); }
+.versailles-light.versailles-glass .versailles-entry StLabel.hint-text { color: #1f2f49; }
+.versailles-dark.versailles-glass .versailles-entry StLabel.hint-text { color: rgba(255, 255, 255, 0.9); }
+
+/* Over the words of the answer, for who copies it with the keyboard. */
+.versailles-dark .versailles-words:focus { box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.8); border-radius: 28px; }
+.versailles-light .versailles-words:focus { box-shadow: inset 0 0 0 2px rgba(16, 27, 48, 0.7); border-radius: 28px; }

@@ -7,6 +7,8 @@ import VersaillesTestSupport
 @testable import VersaillesRuntime
 
 private let kit = DraftReviewTests()
+/// Turns given to a call that must not come. Many more than one takes; each may wait for all the other tests that are ready.
+private let turnsForACall = 200
 
 private func button(_ id: String, _ label: String) -> ScreenElement {
     kit.element(id, .button, "AXButton", label: label, at: Rect(x: 10, y: 40, width: 80, height: 30), actions: ["AXPress"])
@@ -55,7 +57,7 @@ struct EarlyRoundTests {
             // The address opened; now the press on what it brought.
             await session.observer.onWait { early in
                 early(.screen(page(third, 3)))
-                for _ in 0..<2_000 where session.writer.requests.count < 2 { await Task.yield() }
+                for _ in 0..<turnsForACall where session.writer.requests.count < 2 { await Task.yield() }
                 return page(third, 3)
             }
             return page(second, 2)
@@ -223,7 +225,7 @@ struct EarlyRoundTests {
             await session.observer.onWait { early in
                 await session.observer.onWait { early in
                     #expect(await waitUntil { session.log.lines.count { $0.hasPrefix("call ") && $0.contains("round=2 ") } == 2 }, "the early one and the real one")
-                    for _ in 0..<2_000 where session.writer.requests.count < 6 {
+                    for _ in 0..<turnsForACall where session.writer.requests.count < 6 {
                         early(.screen(reading(second, 4)))
                         await Task.yield()
                     }
@@ -465,7 +467,10 @@ struct EarlyRoundTests {
         engine.textModelWait = TextModelWaitLimits(firstText: .seconds(60), betweenText: .seconds(60),
                                                    firstTextBeforeNewTry: .seconds(60))
         engine.onPlannerCall = { log.append("call " + $0.logLine) }
-        var configuration = SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20), reopenListeningOnAsk: false)
+        // The clock is the real one, and with every test starting at once a request here has taken five minutes: the 90 s of the app
+        // would end it before its last round.
+        var configuration = SessionCoordinatorConfiguration(turnTimeLimit: .seconds(3600), interruptedDisplayDuration: .milliseconds(20),
+                                                            reopenListeningOnAsk: false)
         if whileOpening { configuration.asksWhileOpening = true }
         let (activity, _) = AsyncStream.makeStream(of: UserInputEvent.self)
         let coordinator = SessionCoordinator(

@@ -46,13 +46,13 @@ public struct SpeechRecommendation: Hashable, Codable, Sendable {
     public static let appleSpeechMinimumMacOSMajor = 26
     /// Minimum RAM (GiB) to allow local Parakeet on macOS (7.5 GiB matches rounded 8 GB Macs).
     public static let parakeetMinimumMemoryGiB: Double = 7.5
-    /// Minimum RAM (GiB) to allow local Parakeet on Windows (many 8 GB PCs expose 7.4 GiB or less once video reserves memory).
+    /// Minimum RAM (GiB) to allow local Parakeet on Windows and Linux (many 8 GB PCs expose 7.4 GiB or less once video reserves memory).
     public static let windowsParakeetMinimumMemoryGiB: Double = 5.5
     /// Minimum RAM (GiB) to allow local Parakeet on `system`.
     public static func parakeetMinimumMemoryGiB(on system: HostSystem = .current) -> Double {
         switch system {
         case .mac: parakeetMinimumMemoryGiB
-        case .windows: windowsParakeetMinimumMemoryGiB
+        case .windows, .linux: windowsParakeetMinimumMemoryGiB
         }
     }
     /// RAM (GiB) threshold where Parakeet runs with comfortable headroom and becomes recommended.
@@ -194,7 +194,7 @@ public struct SpeechRecommendation: Hashable, Codable, Sendable {
     ///   2. Otherwise, if macOS 26+ -> Apple Speech (built-in, lighter on 8 GB / Intel / <8 GB Macs).
     ///   3. Otherwise, if Parakeet is supported (Apple Silicon + ANE + ≥7.5 GiB) -> Parakeet local.
     ///   4. Otherwise -> Cloud BYOK.
-    /// On Windows there is no Apple voice and the local model runs on the processor: Parakeet with ≥5.5 GiB, else Cloud BYOK.
+    /// On Windows and Linux there is no Apple voice and the local model runs on the processor: Parakeet with ≥5.5 GiB, else Cloud BYOK.
     public static func recommend(
         for hardware: HardwareInfo,
         locale: OnboardingLocale = .ptBR,
@@ -204,18 +204,19 @@ public struct SpeechRecommendation: Hashable, Codable, Sendable {
         let roundedGB = Int(memoryGB.rounded())
         let osNameLower = hardware.osName.lowercased()
         let isMacOS = osNameLower.contains("mac") || osNameLower.contains("darwin")
-        let system: HostSystem = osNameLower.contains("windows") ? .windows : .mac
+        // A Linux says the name of who made it: "Ubuntu".
+        let system: HostSystem = osNameLower.contains("windows") ? .windows : isMacOS || osNameLower.isEmpty ? .mac : .linux
         let supportsAppleSpeech = isMacOS && hardware.osVersion.major >= appleSpeechMinimumMacOSMajor
         let isAppleSiliconWithANE = hardware.hasNeuralEngine && hardware.architecture.lowercased().contains("arm64")
         let hasSufficientMemoryForParakeet = memoryGB >= parakeetMinimumMemoryGiB(on: system)
         let hasComfortableMemoryForParakeet = memoryGB >= parakeetRecommendedMemoryGiB
-        let supportsParakeet = (isAppleSiliconWithANE || system == .windows) && hasSufficientMemoryForParakeet
+        let supportsParakeet = (isAppleSiliconWithANE || system != .mac) && hasSufficientMemoryForParakeet
 
         let normalizedInstalledBytes = installedParakeetBytes.flatMap { $0 > 0 ? $0 : nil }
         let formattedInstalledSize = normalizedInstalledBytes.map { formatByteSize($0, locale: locale) }
 
         let recommended: SpeechEngineOption
-        if supportsParakeet && (hasComfortableMemoryForParakeet || system == .windows) {
+        if supportsParakeet && (hasComfortableMemoryForParakeet || system != .mac) {
             recommended = .parakeetLocal
         } else if supportsAppleSpeech {
             recommended = .appleSpeech
@@ -290,11 +291,14 @@ public struct SpeechRecommendation: Hashable, Codable, Sendable {
             ),
         ]
         // A choice that cannot exist there is not offered at all.
-        if system == .windows { options.removeAll { $0.option == .appleSpeech } }
+        if system != .mac { options.removeAll { $0.option == .appleSpeech } }
 
-        let osLabel = system == .windows
-            ? "Windows \(hardware.osVersion.major > 10 || hardware.osVersion.patch >= 22_000 ? 11 : 10)"
-            : "\(hardware.osName) \(hardware.osVersion.major).\(hardware.osVersion.minor).\(hardware.osVersion.patch)"
+        let osLabel = switch system {
+        case .windows: "Windows \(hardware.osVersion.major > 10 || hardware.osVersion.patch >= 22_000 ? 11 : 10)"
+        // Ubuntu writes the month with two digits: 26.04.
+        case .linux: "\(hardware.osName) \(hardware.osVersion.major).\(String(hardware.osVersion.minor + 100).dropFirst())"
+        case .mac: "\(hardware.osName) \(hardware.osVersion.major).\(hardware.osVersion.minor).\(hardware.osVersion.patch)"
+        }
         let hardwareSummary = "\(hardware.chip) · \(hardware.architecture) · \(roundedGB) GB · \(osLabel)"
         return SpeechRecommendation(
             recommended: recommended,

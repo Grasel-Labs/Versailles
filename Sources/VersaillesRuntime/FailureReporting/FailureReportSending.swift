@@ -223,7 +223,7 @@ public struct HTTPFailureReportSender: FailureReportSending {
         configuration.httpShouldSetCookies = false
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         let session = URLSession(configuration: configuration, delegate: NoCredentialRedirectDelegate(), delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
+        defer { session.letGo() }
 
         var urlRequest = URLRequest(url: request.url)
         urlRequest.httpMethod = request.method

@@ -84,7 +84,7 @@ struct CopyWithNoModelTests {
 
     @Test func aCutThatTookNothingIsNotToldToCopy() throws {
         let cut = Action.press(try KeyCombo(key: "x", modifiers: [.command]))
-        for (system, key) in [(HostSystem.mac, "cmd"), (.windows, "ctrl")] {
+        for (system, key) in [(HostSystem.mac, "cmd"), (.windows, "ctrl"), (.linux, "ctrl")] {
             let note = CalledOnScreen.nothingTaken(by: cut, on: system)
             #expect(note.contains("\(key)+x") && !note.contains("+c") && !note.contains("+a"), "\(note)")
         }

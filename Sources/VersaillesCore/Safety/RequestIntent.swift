@@ -267,11 +267,11 @@ struct RequestIntent {
         "line", "lines", "paragraph", "paragraphs", "list", "lists", "items", "bullet", "bullets",
     ]
 
-    /// The person said the keys of `combo` and to press them: "aperta command shift d", "press delete". On Windows also by the keys it is
+    /// The person said the keys of `combo` and to press them: "aperta command shift d", "press delete". Off the Mac also by the keys it is
     /// typed with there: "aperta alt f4", "aperta control d".
     func dictates(_ combo: KeyCombo, on system: HostSystem) -> Bool {
-        let typed = combo.typedOnWindows
-        func keysOfWindows(_ modifiers: Set<Modifier>) -> Set<Modifier> { Set(modifiers.subtracting([.function]).map { $0 == .command ? .control : $0 }) }
+        let typed = system == .linux ? combo.typedOnLinux : combo.typedOnWindows
+        func keysOfAPC(_ modifiers: Set<Modifier>) -> Set<Modifier> { Set(modifiers.subtracting([.function]).map { $0 == .command ? .control : $0 }) }
         return clauses.contains { clause in
             guard !clause.negated, let head = clause.head, Self.pressVerbs.contains(head) else { return false }
             let said = clause.afterHead
@@ -281,7 +281,7 @@ struct RequestIntent {
                 (system == .mac || key != "delete") && Set(said).contains(key) || Self.keyWords[key].map { !$0.isDisjoint(with: said) } == true
             }
             if modifiers == combo.modifiers, says(combo.key) { return true }
-            return system == .windows && keysOfWindows(modifiers) == keysOfWindows(typed.modifiers) && says(typed.key)
+            return system != .mac && keysOfAPC(modifiers) == keysOfAPC(typed.modifiers) && says(typed.key)
         }
     }
     private static let modifierWords: [String: Modifier] = [

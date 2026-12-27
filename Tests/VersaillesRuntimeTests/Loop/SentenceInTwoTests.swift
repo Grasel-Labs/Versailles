@@ -101,7 +101,7 @@ private final class World: Observer, SoundLevelKeeping, MediaPlaybackProbing, Ap
     }
 
     func level() async -> SoundLevel? {
-        isStuck.value ? nil : SoundLevel(output: "speakers", volume: Float(state.value.volume) / 400, isMuted: state.value.isMuted)
+        return isStuck.value ? nil : SoundLevel(output: "speakers", volume: Float(state.value.volume) / 400, isMuted: state.value.isMuted)
     }
     func restore(_ level: SoundLevel, from left: SoundLevel) async -> Bool {
         guard await self.level() == left else { return false }
@@ -486,6 +486,7 @@ struct SentenceInTwoTests {
     ]) func theirSound(request: String, volume: Int, isMuted: Bool) async {
         await expectNothingIsUndone(request, "") { $0.state.update { ($0.volume, $0.isMuted) = (volume, isMuted) } }
     }
+
 
     @Test("another tab, or another window of the same application", arguments: ["próxima aba", "aba anterior"]) func theirTab(request: String) async {
         await expectNothingIsUndone(request, "another tab") { $0.state.update { $0.tab = 4 } }

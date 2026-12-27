@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/software/polkit/policyconfig-1.dtd">
+<policyconfig>
+  <vendor>Versailles</vendor>
+  <vendor_url>https://github.com/graseeel/Versailles</vendor_url>
+  <action id="dev.versailles.install.new">
+    <description>Install a new version of Versailles</description>
+    <description xml:lang="pt">Instalar uma versão nova do Versailles</description>
+    <description xml:lang="pt_BR">Instalar uma versão nova do Versailles</description>
+    <message>Type your password to install the new version of Versailles</message>
+    <message xml:lang="pt">Digite a senha para instalar a versão nova do Versailles</message>
+    <message xml:lang="pt_BR">Digite a senha para instalar a versão nova do Versailles</message>
+    <icon_name>dev.versailles.Versailles</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/versailles/versailles-install</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">install</annotate>
+  </action>
+  <action id="dev.versailles.install.back">
+    <description>Go back to the previous version of Versailles</description>
+    <description xml:lang="pt">Voltar à versão anterior do Versailles</description>
+    <description xml:lang="pt_BR">Voltar à versão anterior do Versailles</description>
+    <message>Type your password to go back to the previous version of Versailles</message>
+    <message xml:lang="pt">Digite a senha para voltar à versão anterior do Versailles</message>
+    <message xml:lang="pt_BR">Digite a senha para voltar à versão anterior do Versailles</message>
+    <icon_name>dev.versailles.Versailles</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/versailles/versailles-install</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">back</annotate>
+  </action>
+</policyconfig>

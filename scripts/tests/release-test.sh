@@ -262,10 +262,11 @@ assert_true "build folder rpath removed" has "install_name_tool -delete_rpath /U
 assert_true "system rpath kept" lacks "-delete_rpath /usr/lib/swift" "$TRACE"
 assert_true "shows the GitHub command" has 'gh release create v0.1.0 "' "$LOG"
 for file in Versailles-0.1.0.dmg Versailles-0.1.0.dmg.sha256 Versailles-Setup-0.1.0.exe Versailles-Setup-0.1.0.exe.sha256 \
-    Versailles-Setup-0.1.0.exe.sha256.sig; do
+    Versailles-Setup-0.1.0.exe.sha256.sig versailles_0.1.0_amd64.deb versailles_0.1.0_amd64.deb.sha256 \
+    versailles_0.1.0_amd64.deb.sha256.sig; do
     assert_true "the command takes $file" sh -c 'grep "gh release create" "$1" | grep -F "/dist/$2\"" >/dev/null' _ "$LOG" "$file"
 done
-assert_true "only after the five files are checked" has "scripts/check-release-files.sh\" \"" "$LOG"
+assert_true "only after the eight files are checked" has "scripts/check-release-files.sh\" \"" "$LOG"
 assert_true "says nothing was published" has "Nothing was published" "$LOG"
 
 echo "Test 2: the requested version reaches Info.plist"

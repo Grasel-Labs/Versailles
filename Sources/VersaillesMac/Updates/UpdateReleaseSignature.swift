@@ -1,11 +1,13 @@
 import Foundation
 #if canImport(CryptoKit)
 import CryptoKit
-#elseif canImport(CWinNative)
+#elseif os(Windows)
 import CWinNative
+#elseif os(Linux)
+import CLinux
 #endif
 
-/// Who publishes a Windows version: ECDSA P-256 over the `.sha256` file. The Mac does not use it: there Apple's signature
+/// Who publishes a version for Windows or for Linux: ECDSA P-256 over the `.sha256` file. The Mac does not use it: there Apple's signature
 /// says who published.
 enum UpdateReleaseSignature {
     /// Uncompressed X||Y, 64 bytes, on one line: `scripts/update-public-key.sh` reads it from here. Its private pair is only
@@ -15,8 +17,12 @@ enum UpdateReleaseSignature {
     /// A public key as text: the one above, or the one of a test. Never a private key.
     static func key(from text: String) -> [UInt8]? {
         let hex = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard hex.utf8.count == 128, hex.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
-        return stride(from: 0, to: 128, by: 2).map { index in
+        return hex.utf8.count == 128 ? bytes(hex) : nil
+    }
+
+    private static func bytes(_ hex: String) -> [UInt8]? {
+        guard hex.utf8.count.isMultiple(of: 2), hex.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        return stride(from: 0, to: hex.utf8.count, by: 2).map { index in
             UInt8(hex.dropFirst(index).prefix(2), radix: 16)!
         }
     }
@@ -29,7 +35,7 @@ enum UpdateReleaseSignature {
         guard let key = try? P256.Signing.PublicKey(x963Representation: x963),
               let parsed = try? P256.Signing.ECDSASignature(rawRepresentation: raw) else { return false }
         return key.isValidSignature(parsed, for: message)
-        #elseif canImport(CWinNative)
+        #elseif os(Windows)
         return message.withUnsafeBytes { messageBytes in
             raw.withUnsafeBytes { signatureBytes in
                 publicKey.withUnsafeBytes { keyBytes in
@@ -41,7 +47,8 @@ enum UpdateReleaseSignature {
             }
         }
         #else
-        return false
+        guard let digest = Self.bytes(UpdateDigest.sha256(message)) else { return false }
+        return versailles_p256_signed(publicKey, digest, Array(raw)) == 1
         #endif
     }
 

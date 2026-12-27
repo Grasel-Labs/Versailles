@@ -695,6 +695,7 @@ public struct ActionExecutor: Sendable {
                         readsBackText: step.rationale != ActionStep.directWriteRationale,
                         mayHover: BarGoal(of: step, on: approvedTarget) == nil,
                         deleting: step.deletedItem,
+                        isForItsWindow: step.isForItsWindow,
                         style: style,
                         tracker: tracker,
                         pointer: pointer
@@ -875,15 +876,17 @@ public struct ActionExecutor: Sendable {
     /// An application just launched has no window for some hundreds of milliseconds, and typing then finds nothing
     /// with the keyboard. Waits until it is in front with a window and names a focused element, which need not be a
     /// text field (a calculator's display); never longer than `windowWait`. Both are asked of the application.
-    private func awaitWindow(of app: AppRef) async throws {
+    /// `withFocus`: false when only the window is needed, to be put in a place. Some never name a focused element (an Electron page), and all
+    /// of the wait went by with the window there.
+    private func awaitWindow(of app: AppRef, withFocus: Bool) async throws {
         let started = ContinuousClock.now
         for _ in 0..<Self.windowChecks where ContinuousClock.now - started < Self.windowWait {
             if let front = try? await accessibility.frontmostApplication(), front.pid == app.pid,
                let tree = try? await accessibility.snapshot(AccessibilityQuery(
                    app: front, maxElements: 2, maxDepth: 0, interactiveOnly: false, includeOffscreen: false)),
-               tree.elements.contains(where: { $0.rawRole == "AXWindow" }),
-               (try? await accessibility.focusedElementNow(in: front)) != nil {
-                return
+               tree.elements.contains(where: { $0.rawRole == "AXWindow" }) {
+                if !withFocus { return }
+                if (try? await accessibility.focusedElementNow(in: front)) != nil { return }
             }
             try await clock.sleep(for: Self.windowPoll)
         }
@@ -1040,6 +1043,7 @@ public struct ActionExecutor: Sendable {
         readsBackText: Bool = true,
         mayHover: Bool = true,
         deleting deletedItem: AskedDeletion.Item? = nil,
+        isForItsWindow: Bool = false,
         style: ActionStyle,
         tracker: StepMetadataTracker,
         pointer: StepPointer
@@ -1167,8 +1171,10 @@ public struct ActionExecutor: Sendable {
                     try await confirmWritten(asked, into: written, before: field.value, typed: true))
             }
 
-        // A place for the window, on a Mac: by the menu, and never by keys (`WindowPlace.place`).
-        case let .press(combo) where system == .mac && menuCommand != nil && deletedItem == nil && WindowPlace(combo) != nil:
+        // A place for the window, on a Mac: by the menu, and never by keys (`WindowPlace.place`). On Linux the shell does the two
+        // halves that have keys, also in a terminal.
+        case let .press(combo) where (system == .mac || system == .linux && combo.windowsCommand == nil)
+            && menuCommand != nil && deletedItem == nil && WindowPlace(combo) != nil:
             guard let menuCommand, let place = WindowPlace(combo), let app = approvedApplication ?? approvedTarget?.app else {
                 throw TargetResolutionError.noApprovedApplication
             }
@@ -1246,7 +1252,7 @@ public struct ActionExecutor: Sendable {
             }
             await tracker.setOpenedApplication(opened, wasRunning: wasRunning)
             await tracker.markEffectApplied()
-            if wasRunning == false { try await awaitWindow(of: opened) }
+            if wasRunning == false { try await awaitWindow(of: opened, withFocus: !isForItsWindow) }
 
         case let .openURL(url):
             if let openURLWith {
@@ -1265,7 +1271,7 @@ public struct ActionExecutor: Sendable {
                 await tracker.setOpenedApplication(launched, wasRunning: false)
             }
             await tracker.markEffectApplied()
-            if let launched { try await awaitWindow(of: launched) }
+            if let launched { try await awaitWindow(of: launched, withFocus: !isForItsWindow) }
 
         case let .performElementAction(elementID, name):
             if let deletedItem { try await requireSame(deletedItem) }
@@ -2709,7 +2715,7 @@ public struct ActionExecutor: Sendable {
         _ text: String, into field: ScreenElement, before: String?, typed: Bool
     ) async throws -> ScreenElement? {
         guard accessibility.readsWrittenFields,
-              WrittenTextCheck.shouldRead(text: text, field: field, typed: typed) else { return nil }
+              WrittenTextCheck.shouldRead(text: text, field: field, typed: typed, on: system) else { return nil }
         let attempts = typed ? 2 : 1
         for attempt in 1...attempts {
             try await clock.sleep(for: Self.writtenTextPause)

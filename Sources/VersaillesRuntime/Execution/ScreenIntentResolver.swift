@@ -66,7 +66,7 @@ public protocol MenuCommandPressing: Sendable {
 
     /// An application that has just opened may still show its window, or put it back where it was the last time. Its window is looked at for some
     /// seconds behind the request, and put in `place` again, once, unless the person touched anything. `isThere`: whether it was placed already.
-    /// False, with nothing done, for one that was open before.
+    /// False for one that was open before: its window is only looked at for a moment, and goes by the item of the menu if it did not stay.
     func keepWindow(of app: AppRef, at place: WindowPlace, isThere: Bool) async -> Bool
 
     /// The person said to stop, or asked for something else of a window: no window is looked at any more (`watchWindow`), and none is moved behind that.

@@ -486,6 +486,8 @@ public struct SafetyStepGate: StepGate {
             || input.pointHitIsOwnVersaillesUI
         let isShellSurface = SurfaceClassifier.isShellSurface(app: elementOwner, on: system)
             || SurfaceClassifier.isShellSurface(app: surfaceApp, on: system)
+            || SurfaceClassifier.typesInATerminal(
+                step, element: element, focused: focusedSnapshotElement, metadata: metadata?.focusedElement, in: input.snapshot)
         let isSystemSettingsSurface = SurfaceClassifier.isSystemSettingsSurface(app: elementOwner, on: system)
             || SurfaceClassifier.isSystemSettingsSurface(app: surfaceApp, on: system)
             || SurfaceClassifier.showsTheControlPanel(input.snapshot, on: system)

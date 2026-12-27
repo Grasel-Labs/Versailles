@@ -31,23 +31,35 @@ public struct UpdateText: Sendable {
             say("Versailles \(version) está pronto. Atualize pelo menu do ícone perto do relógio", "Versailles \(version) is ready. Update from the icon menu near the clock")
         case let (.available(version), .windows):
             say("Versailles \(version) disponível. Veja no menu do ícone perto do relógio", "Versailles \(version) is available. See the icon menu near the clock")
+        case let (.ready(version), .linux):
+            say("Versailles \(version) está pronto. Instale em Configurações › Geral", "Versailles \(version) is ready. Install it in Settings › General")
+        case let (.available(version), .linux):
+            say("Versailles \(version) disponível. Veja em Configurações › Geral", "Versailles \(version) is available. See Settings › General")
         case let (.ready(version), _): say("Versailles \(version) está pronto. Atualize pelo menu", "Versailles \(version) is ready. Update from the menu")
         case let (.available(version), _): say("Versailles \(version) disponível. Veja no menu", "Versailles \(version) is available. See the menu")
         default: ""
         }
     }
 
-    public var automatic: String { say("Atualizar sozinho", "Update automatically") }
+    /// On Linux it only comes by itself: the system asks for the password to put it in.
+    public var automatic: String {
+        HostSystem.current == .linux ? say("Baixar versão nova sozinho", "Download new versions automatically") : say("Atualizar sozinho", "Update automatically")
+    }
     public var automaticDetail: String {
-        say("Uma vez por dia, pergunta ao GitHub se há versão nova, sem enviar nada sobre você, e a baixa. Ela entra quando você sai do Versailles ou clica em reiniciar. Desligado, só procura quando você pede.",
+        if HostSystem.current == .linux {
+            return say("Uma vez por dia, pergunta ao GitHub se há versão nova, sem enviar nada sobre você, e a baixa. Para instalar, você clica e digita a senha na janela do sistema: o Versailles nunca a vê. Desligado, só procura quando você pede.",
+                       "Once a day, asks GitHub if there is a new version, without sending anything about you, and downloads it. To install it, you click and type your password in the system's window: Versailles never sees it. When off, it only checks when you ask.")
+        }
+        return say("Uma vez por dia, pergunta ao GitHub se há versão nova, sem enviar nada sobre você, e a baixa. Ela entra quando você sai do Versailles ou clica em reiniciar. Desligado, só procura quando você pede.",
             "Once a day, asks GitHub if there is a new version, without sending anything about you, and downloads it. It goes in when you quit Versailles or click restart. When off, it only checks when you ask.")
     }
     public var lookNow: String { say("Procurar agora", "Check Now") }
     public var restartNow: String { say("Reiniciar e atualizar", "Restart and Update") }
+    public var install: String { say("Instalar", "Install") }
     public var openPage: String { say("Abrir a página", "Open the Page") }
     public var cancel: String { say("Cancelar", "Cancel") }
 
-    /// Why a version did not get in, in one sentence: nothing was installed.
+    /// Why a version did not get in, in one sentence, with what is installed now.
     public func refusal(_ refusal: UpdateRefusal) -> String {
         switch refusal {
         case .brokenSignature:
@@ -66,18 +78,44 @@ public struct UpdateText: Sendable {
             say("O instalador não abriu. Nada foi instalado.", "The installer did not open. Nothing was installed.")
         case .swapFailed:
             say("Não deu para voltar à versão anterior. Não tente esta versão de novo.", "Couldn't return to the previous version. Don't try this version again.")
+        case .busy:
+            say("Outro programa está instalando agora. Tente daqui a pouco.", "Another program is installing right now. Try again shortly.")
+        case .notInstalled:
+            say("O sistema não instalou a versão nova. Nada mudou.", "The system didn't install the new version. Nothing changed.")
+        case .cancelled:
+            say("Você fechou a janela da senha. Nada mudou, e a versão nova continua pronta.", "You closed the password window. Nothing changed, and the new version is still ready.")
+        case .notAllowed:
+            say("O sistema não autorizou a instalação. Nada mudou.", "The system didn't allow the installation. Nothing changed.")
+        case .noRoom:
+            say("Falta espaço no disco. Nada mudou: libere espaço e tente de novo.", "The disk is full. Nothing changed: free up some space and try again.")
+        case .unfinished:
+            say("A instalação parou no meio. Clique com o botão direito no ícone do Versailles e escolha “Voltar à versão anterior”.",
+                "The installation stopped halfway. Right-click the Versailles icon and choose “Go back to the previous version”.")
+        case .offline:
+            say("Não deu para falar com o GitHub. Veja a sua internet e tente de novo.", "Couldn't reach GitHub. Check your internet and try again.")
+        case .connectionLost:
+            say("A conexão caiu no meio do download. Nada mudou: tente de novo daqui a pouco.", "The connection dropped during the download. Nothing changed: try again shortly.")
+        case .putBack:
+            say("A versão nova não abriu neste computador. A anterior está de volta.", "The new version didn't open on this computer. The previous one is back.")
         default:
             say("Não deu para conferir o arquivo. Nada foi instalado.", "Couldn't check the file. Nothing was installed.")
         }
     }
 
-    public func status(_ phase: UpdateModel.Phase, restartsWhenFree: Bool, lastCheck: Date?, now: Date = .now) -> String {
+    public func status(_ phase: UpdateModel.Phase, restartsWhenFree: Bool, lastCheck: Date?, now: Date = .now, on system: HostSystem = .current) -> String {
         switch phase {
         case .checking: say("Procurando…", "Checking…")
         case let .downloading(version): say("Baixando a versão \(version)…", "Downloading version \(version)…")
         case let .waiting(version):
             say("Há a versão \(version). Ela será baixada numa rede sem limite de dados e com bateria.",
                 "Version \(version) is out. It will download on an unmetered network with enough battery.")
+        case let .installing(version):
+            say("Instalando a versão \(version). O sistema pede a sua senha.", "Installing version \(version). The system asks for your password.")
+        case let .installed(version):
+            say("A versão \(version) está instalada. Saia da sua conta e entre de novo para usar.",
+                "Version \(version) is installed. Log out and in again to use it.")
+        case .ready where restartsWhenFree && system == .linux:
+            say("Instala assim que o pedido terminar.", "Installs as soon as the request ends.")
         case let .ready(version):
             restartsWhenFree ? say("Reinicia assim que o pedido terminar.", "Restarts as soon as the request ends.")
                 : say("A versão \(version) está pronta.", "Version \(version) is ready.")

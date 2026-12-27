@@ -31,6 +31,6 @@ enum CalledOnScreen {
     static func nothingTaken(by keys: Action, on system: HostSystem) -> String {
         guard case let .press(combo) = keys, combo.key == "x" else { return EndCheck.Doubt.nothingCopied.note(on: system) }
         return "Nothing was cut: nothing is selected, and the text is as it was. If the request and the screen say which text it is, select it and press "
-            + "\(system == .windows ? "ctrl+x" : "cmd+x"). Otherwise ask which."
+            + "\(system == .mac ? "cmd+x" : "ctrl+x"). Otherwise ask which."
     }
 }

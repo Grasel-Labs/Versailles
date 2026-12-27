@@ -9,6 +9,8 @@ struct KeyNamesTests {
         /// Nil where the Mac has no name of its own for the key and writes the one the code uses.
         let mac: String?
         let windows: String
+        /// Nil where it is the same as on Windows.
+        var linux: String?
     }
 
     static let chords: [Chord] = [
@@ -27,6 +29,11 @@ struct KeyNamesTests {
         Chord(key: "return", modifiers: [], mac: "Return", windows: "Enter"),
         Chord(key: "space", modifiers: [.command], mac: "⌘Espaço", windows: "Ctrl+Espaço"),
         Chord(key: "comma", modifiers: [.command], mac: nil, windows: "Ctrl+,"),
+        Chord(key: "h", modifiers: [.command], mac: "⌘H", windows: "Ctrl+H", linux: "Super+H"),
+        Chord(key: "m", modifiers: [.command], mac: "⌘M", windows: "Ctrl+M", linux: "Super+H"),
+        Chord(key: "h", modifiers: [.control], mac: "⌃H", windows: "Ctrl+H"),
+        Chord(key: "left", modifiers: [.control, .function], mac: nil, windows: "Ctrl+←", linux: "Super+←"),
+        Chord(key: "f", modifiers: [.control, .function], mac: nil, windows: "Ctrl+F", linux: "Super+↑"),
     ]
 
     @Test("Each system writes a chord its own way", arguments: chords)
@@ -34,7 +41,11 @@ struct KeyNamesTests {
         let combo = try KeyCombo(key: chord.key, modifiers: chord.modifiers)
         if let mac = chord.mac { #expect(combo.written(on: .mac, english: false) == mac) }
         #expect(combo.written(on: .windows, english: false) == chord.windows)
+        #expect(combo.written(on: .linux, english: false) == chord.linux ?? chord.windows)
     }
+
+    @Test("And the ones of Linux that have a name there", arguments: [(.printScreen, "Shift+Print Screen"), (.showDesktop, "Super+D"), (.startMenu, "Super")] as [(WindowsCommand, String)])
+    func theOnesOfLinux(_ command: WindowsCommand, _ written: String) { #expect(KeyCombo(command).written(on: .linux, english: false) == written) }
 
     /// The ones typed with the Windows key, and what no key does, told by what it is.
     @Test("What only Windows has is written by what goes down, or by what it does", arguments: [

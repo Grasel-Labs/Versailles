@@ -151,7 +151,7 @@ enum EverydayActionPolicy {
         if isNear, opensAFolder(combo, in: target.app) || startsRenaming(combo, target) { return true }
         if isNear, duplicatesAsAsked(combo, target, requestText) { return true }
         // On Windows Control goes to the application.
-        if isNear, target.system == .mac && arrangesWindows(combo) || onlyShows(combo, target) || isInText && changesTheLook(combo, target) { return true }
+        if isNear, target.system != .windows && arrangesWindows(combo) || onlyShows(combo, target) || isInText && changesTheLook(combo, target) { return true }
         if isNear, combo.key == "w", combo.modifiers == [.command, .option], target.app?.bundleID?.lowercased() == "com.apple.safari",
            RequestIntent(requestText).asksToCloseTheOtherTabs { return true }
 
@@ -211,11 +211,11 @@ enum EverydayActionPolicy {
     /// and utilities, in the order of their keys.
     private static let goMenuKeys: Set<String> = ["a", "c", "d", "f", "g", "h", "i", "k", "l", "o", "r", "s", "u"]
 
-    /// Return on an item of the Finder lets its name be written, and F2 in the Explorer (`KeyCombo.meaning`), where Enter opens it. A dialog over the list takes the key for its own button, and in
+    /// Return on an item of the Finder lets its name be written, and F2 in the others (`KeyCombo.meaning`), where Enter opens it. A dialog over the list takes the key for its own button, and in
     /// the window that connects to a server Return connects.
     private static func startsRenaming(_ combo: KeyCombo, _ target: TargetContext) -> Bool {
         guard combo.key == "return", combo.modifiers.isEmpty, KnownApplications.isFileManager(target.app?.bundleID),
-              !KnownApplications.isExplorer(target.app?.bundleID) || target.pressed?.key == "f2",
+              target.app?.bundleID?.lowercased() == "com.apple.finder" || target.pressed?.key == "f2",
               target.sensitiveFlows.isEmpty, target.dialogText == nil, !target.isInsideNotice, let role = target.element?.role else { return false }
         let window = SafetyTextAnalysis.normalized(target.windowTitle ?? "")
         return [.list, .row, .cell, .image].contains(role) && !["servidor", "server"].contains(where: window.contains)

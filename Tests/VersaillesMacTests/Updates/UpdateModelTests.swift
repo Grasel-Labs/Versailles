@@ -14,6 +14,8 @@ import VersaillesRuntime
 import VersaillesTestSupport
 #if canImport(VersaillesMac)
 @testable import VersaillesMac
+#elseif canImport(VersaillesLinux)
+@testable import VersaillesLinux
 #else
 @testable import VersaillesWindows
 #endif
@@ -344,6 +346,9 @@ final class UpdateModelTests {
         // Off the Mac any test that saves its own preferences writes these too.
         defaults.synchronize()
         model.updateWasSeen()
+        defaults.synchronize()
+        // cfprefsd can publish the removal after the writer returns. Wait for every reader, but never accept the old value.
+        await pollWhile { model.updatedTo != nil || settings.updatedTo != nil || self.model().updatedTo != nil }
         #expect(model.updatedTo == nil && settings.updatedTo == nil)
         #expect(self.model().updatedTo == nil)
     }
@@ -427,6 +432,10 @@ final class UpdateModelTests {
             == "Versailles 0.3.0 is ready. Update from the menu")
         #expect(UpdateText(preferredLanguages: ["en-US"]).notice(.available(version), on: .mac)
             == "Versailles 0.3.0 is available. See the menu")
+        #expect(windowsPt.notice(.available(version), on: .linux)
+            == "Versailles 0.3.0 disponível. Veja em Configurações › Geral")
+        #expect(UpdateText(preferredLanguages: ["en-US"]).notice(.available(version), on: .linux)
+            == "Versailles 0.3.0 is available. See Settings › General")
     }
 
     // MARK: Pictures

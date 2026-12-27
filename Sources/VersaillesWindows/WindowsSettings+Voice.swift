@@ -571,14 +571,7 @@ extension WindowsSettings {
                  text("Ajuda o Versailles a ouvir você com música.", "Helps Versailles hear you over music.")),
             .toggle("sound.lowers", ListeningVolume.rule(defaults: defaults)(), side: .left),
         ]
-        #if !os(Linux)
-        lines += [
-            .row(text("Reduzir ruído", "Reduce noise"),
-                 text("Pede ao Windows o tratamento de voz do microfone. Ajuda em lugar barulhento, quando o aparelho oferece.",
-                      "Asks Windows for the microphone's voice processing. Helps in noisy places, when the device offers it.")),
-            .toggle("sound.reduceNoise", VoiceInputSettings.load(from: defaults).reduceNoise, side: .left),
-        ]
-        #endif
+        lines += noiseLines
         lines += [
             .row(SpeechLanguage.settingTitle(preferredLanguages: languages), on: .bare),
             .tabs("speech.language", value: SpeechLanguage.current(in: defaults).rawValue,
@@ -601,7 +594,7 @@ extension WindowsSettings {
     /// The processor, the memory and the system.
     var aboutComputer: String? {
         general.computer.map {
-            "\($0.chip) · \(Int((Double($0.physicalMemoryBytes) / 1_073_741_824).rounded())) GB · \(Self.systemName(of: $0))"
+            "\($0.chip) · \($0.architecture) · \(Int((Double($0.physicalMemoryBytes) / 1_073_741_824).rounded())) GB · \(Self.systemName(of: $0))"
         }
     }
 
@@ -641,6 +634,16 @@ extension WindowsSettings {
             .row(WakeSettingsText.followUpSeconds(preferredLanguages: languages),
                  "\(WakeSettings.followUpSecondsRange.lowerBound)–\(WakeSettings.followUpSecondsRange.upperBound)", on: .inline),
             .text("followUp.seconds", value: String(wake.followUpSeconds), width: 66, enabled: wake.followUpEnabled),
+        ]
+    }
+
+    private var noiseLines: [SettingsLine] {
+        guard !outside.missing.contains(.noiseReduction) else { return [] }
+        return [
+            .row(text("Reduzir ruído", "Reduce noise"),
+                 text("Pede ao Windows o tratamento de voz do microfone. Ajuda em lugar barulhento, quando o aparelho oferece.",
+                      "Asks Windows for the microphone's voice processing. Helps in noisy places, when the device offers it.")),
+            .toggle("sound.reduceNoise", VoiceInputSettings.load(from: defaults).reduceNoise, side: .left),
         ]
     }
 
@@ -803,7 +806,7 @@ extension WindowsSettings {
         case .failed: [.row("", on: .bare), .status(.bad, text("Não foi possível testar o microfone.", "Couldn't test the microphone."))]
         case nil: []
         }
-        return (level ? [.level] : []) + [button] + notice
+        return (level ? [.level] : []) + [button] + (hearing.micTesting ? ownMicrophoneLines : []) + notice
     }
 
     private func wakePhraseLines(_ editor: WindowsWakePhrasesEditor) -> [SettingsLine] {
@@ -849,6 +852,7 @@ extension WindowsSettings {
     }
 
     private func wakeTestLines(_ settings: WakeSettings) -> [SettingsLine] {
+        guard !outside.missing.contains(.nameTest) else { return [] }
         let snapshot = hearing.wakeTest, test = snapshot.test
         let name = settings.phrases.first ?? "Versailles"
         let toggle = WakeSettingsText.toggle(preferredLanguages: languages)

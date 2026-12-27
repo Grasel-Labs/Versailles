@@ -936,7 +936,7 @@ public struct LiveSpeechCoordinator: Sendable {
         // "aperta command q. Não": the grammar no longer reads the shortcut, and it is still the one asked for.
         return closingVerbs.contains(verb) || StopPhrases.cancelsSomethingElse(words)
             || StopPhrases.isRequestAtRest(normalized: TextNormalizer.normalize(segment.text), config: .default)
-            || (pressVerbs.contains(verb) && words.contains { ["w", "q", "delete", "backspace"].contains($0) || system == .windows && ["d", "del", "f4"].contains($0) })
+            || (pressVerbs.contains(verb) && words.contains { ["w", "q", "delete", "backspace"].contains($0) || system != .mac && ["d", "del", "f4"].contains($0) })
     }
 
     private static let pressVerbs: Set<String> = ["aperta", "aperte", "pressiona", "pressione", "press", "hit"]

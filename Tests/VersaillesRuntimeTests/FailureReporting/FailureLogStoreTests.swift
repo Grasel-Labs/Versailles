@@ -12,6 +12,15 @@ struct FailureLogStoreTests {
         return url
     }
 
+    #if os(Linux)
+    @Test func theLogIsWhereALinuxDesktopKeepsWhatAProgramRemembers() {
+        let home = URL.homeDirectory.appending(path: ".local/state/versailles").path
+        #expect(FailureLogStore.defaultDirectory(environment: ["XDG_STATE_HOME": "/tmp/exemplo"]).path == "/tmp/exemplo/versailles")
+        #expect(FailureLogStore.defaultDirectory(environment: ["XDG_STATE_HOME": "exemplo"]).path == home, "a relative path is to be ignored")
+        #expect(FailureLogStore.defaultDirectory(environment: [:]).path == home)
+    }
+    #endif
+
     @Test func disabledByDefaultWritesNothingAndEnableDeleteCycle() async throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

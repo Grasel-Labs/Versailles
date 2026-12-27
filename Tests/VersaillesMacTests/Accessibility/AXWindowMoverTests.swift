@@ -8,6 +8,7 @@ import VersaillesRuntime
 
 // Where a window that has just opened may be.
 private let placed = WindowPlace.left.frame(in: Rect(x: 0, y: 25, width: 1920, height: 1055)), saved = Rect(x: 300, y: 200, width: 900, height: 600)
+private let slidingBack = [placed] + (1...8).map { (step: Int) in Rect(x: 40 * Double(step), y: 25, width: 960, height: 1055) }
 private let larger = Rect(x: 0, y: 25, width: 1500, height: 1055)
 
 /// A window moved by itself, where no menu does it. No window of this Mac is touched.
@@ -105,6 +106,108 @@ struct AXWindowMoverTests {
         window.isDeaf = false
         window.slides = 1000
         #expect(!move(window, to: .left, readings: 5))
+    }
+
+    @Test("After its time, one that stopped elsewhere is given up at once, and one on its way is waited for") func late() {
+        let was = Rect(x: 300, y: 200, width: 700, height: 450), window = Window(was)
+        var readings = 0
+        func move() -> Bool? {
+            readings = 0
+            return AXWindowMover.move(window, to: .left, in: Self.area, isLate: { true }, isPastDeadline: { readings > 100 }, pause: { readings += 1 })
+        }
+        window.stopsHalfway = 1
+        #expect(move() == false && window.frame == was && readings <= 4)
+        (window.slides, window.stopsHalfway) = (30, 0)
+        #expect(move() == true && window.now == WindowPlace.left.frame(in: Self.area))
+    }
+
+    /// (what the window does, a reading at a time, and at which reading the person touches it)
+    @Test("One that goes back by itself right after is seen, and not one that stays, that the person moves or that is hidden", arguments: [
+        ("stays", [placed], nil, true, false), ("goes back", [placed, placed, saved], nil, true, true), ("another one that was never there", [saved], nil, true, false),
+        ("to a larger one on the same edges", [placed, larger], nil, true, true), ("slides back", slidingBack, nil, true, true),
+        ("goes and comes back", [placed, saved, saved, placed], nil, true, false), ("by hand", [placed, saved], 2, true, false), ("is hidden", [placed, saved], nil, false, false),
+    ] as [(String, [Rect], Int?, Bool, Bool)])
+    func leaves(_ name: String, _ frames: [Rect], touchedAt: Int?, isShown: Bool, leaves: Bool) {
+        let window = Window(frames[0])
+        window.isShown = isShown
+        var reading = 0
+        #expect(AXWindowMover.leaves(window, .left, in: Self.area, isTaken: { touchedAt.map { reading >= $0 } ?? false }, passed: { Double(reading) * 0.02 }, pause: {
+            reading += 1
+            window.now = frames[min(reading, frames.count - 1)]
+        }) == leaves, "\(name)")
+        #expect(window.moves == 0)
+    }
+
+    /// Hands that press the mouse on `saved` and `placed` from the `at`th reading of the window on, and the time, at 0.02 s a reading.
+    private struct Clock {
+        let reading = OSAllocatedUnfairLock(initialState: 0)
+        func hands(at: Int?) -> Hands {
+            Hands { [reading] in at.map { at in reading.withLock { $0 >= at } } == true ? .init(press: Point(x: 500, y: 400)) : .init() }
+        }
+        func watch(touchedAt: Int?, cancelledAt: Int? = nil, from: Double = 0) -> WindowWatch {
+            WindowWatch(hands: hands(at: touchedAt), isCancelled: { cancelledAt.map { at in reading.withLock { $0 >= at } } ?? false }, passed: { from + Double(reading.withLock { $0 }) * 0.02 })
+        }
+        func tick() -> Int { reading.withLock { $0 += 1; return $0 } }
+    }
+
+    @Test("What moves a window and what looks at one stop for the person's hands and for a request called off, and the menu gets the late one") func watchedByHand() {
+        // Moved: with nobody's hands on it, one that stops halfway is told again, but not once it is late.
+        for (from, ends) in [(0.0, true), (AXWindowMover.holdTime, false)] {
+            let window = Window(saved), clock = Clock()
+            window.stopsHalfway = 1
+            #expect(AXWindowMover.move(window, to: .left, in: Self.area, watch: clock.watch(touchedAt: nil, from: from), pause: { _ = clock.tick() }) == ends)
+            #expect(window.frame == (ends ? placed : saved))
+        }
+        for (touched, cancelled) in [(0, nil), (nil, 0)] as [(Int?, Int?)] {
+            let window = Window(saved), clock = Clock(), watch = clock.watch(touchedAt: touched, cancelledAt: cancelled)
+            #expect(AXWindowMover.move(window, to: .left, in: Self.area, watch: watch, pause: { _ = clock.tick() }) == nil && window.now == saved)
+        }
+        // One that slides forever is given up in its time.
+        let endless = Window(saved), time = Clock()
+        endless.slides = 100_000
+        #expect(AXWindowMover.move(endless, to: .left, in: Self.area, watch: time.watch(touchedAt: nil), pause: { _ = time.tick() }) == false && time.tick() <= 52)
+
+        for (touched, cancelled) in [(nil, nil), (1, nil), (nil, 1)] as [(Int?, Int?)] {
+            let isLeft = touched == nil && cancelled == nil
+            let still = Window(saved), first = Clock()
+            #expect(AXWindowMover.rests(still, at: .left, in: Self.area, hasStageManager: false, watch: first.watch(touchedAt: touched, cancelledAt: cancelled),
+                                        pause: { _ = first.tick() }) == (isLeft ? false : nil))
+            let window = Window(placed), second = Clock()
+            #expect(AXWindowMover.leaves(window, .left, in: Self.area, watch: second.watch(touchedAt: touched, cancelledAt: cancelled), pause: {
+                if second.tick() == 2 { window.now = saved }
+            }) == isLeft)
+        }
+    }
+
+    /// (the reading at which it goes back, the one at which the person presses the mouse on it, how many times it is placed)
+    @Test("The hands on a window that is kept are asked for between its readings too", arguments: [(nil, 1), (0, 0), (8, 0), (200, 1)] as [(Int?, Int)])
+    func keptByTheHands(touchedAt: Int?, puts: Int) {
+        let clock = Clock()
+        var put = 0
+        _ = AXWindowMover.keep(
+            isThere: true, isByMenu: false, at: .left, window: { (put == 0 && clock.reading.withLock { $0 >= 10 } ? saved : placed, Self.area) },
+            watch: clock.watch(touchedAt: touchedAt), put: { _ in put += 1; return true }, pause: { _ = clock.tick() })
+        #expect(put == puts)
+        // A press that is over by the time the window is read again still counts.
+        let short = Clock(), brief = Hands { [reading = short.reading] in reading.withLock { $0 == 7 } ? .init(press: Point(x: 500, y: 400)) : .init() }
+        put = 0
+        _ = AXWindowMover.keep(
+            isThere: true, isByMenu: false, at: .left, window: { (put == 0 && short.reading.withLock { $0 >= 10 } ? saved : placed, Self.area) },
+            watch: WindowWatch(hands: brief, isCancelled: { false }, passed: { Double(short.reading.withLock { $0 }) * 0.02 }), put: { _ in put += 1; return true },
+            pause: { _ = short.tick() })
+        #expect(put == 0)
+    }
+
+    @Test("What the person did before a window showed is not about it") func handsOnAWindowThatShowsLate() {
+        for isTakenAfter in [false, true] {
+            let clock = Clock(), later = clock.hands(at: isTakenAfter ? 10 : nil)
+            var put: [Bool] = []
+            _ = AXWindowMover.keep(
+                isThere: false, isByMenu: false, at: .left, window: { clock.reading.withLock { $0 >= 10 } ? (put.isEmpty ? saved : placed, Self.area) : nil },
+                watch: WindowWatch(hands: Hands { .init(press: Point(x: 500, y: 400)) }, isCancelled: { false }, passed: { Double(clock.reading.withLock { $0 }) * 0.02 }),
+                newHands: { later }, put: { put.append($0 === later); return true }, pause: { _ = clock.tick() })
+            #expect(put == (isTakenAfter ? [] : [true]))
+        }
     }
 
     /// It is on the edges of all eight, and was never moved.

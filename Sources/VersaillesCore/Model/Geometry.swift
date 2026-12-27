@@ -188,6 +188,8 @@ public struct ScreenElement: Hashable, Codable, Sendable {
     /// Set by the reader on the buttons of a video's floating (picture-in-picture) window, which are not part of
     /// the window being read.
     public static let floatingPlayerSubrole = "VersaillesFloatingPlayer"
+    /// Set by the reader on a field that the system itself says is a terminal, in a program of any name. Only Linux says so.
+    public static let terminalSubrole = "VersaillesTerminal"
 
     /// What a slider says of itself besides its value, when the reader has it: its ends, and its value in words.
     public var minValue: Double? = nil

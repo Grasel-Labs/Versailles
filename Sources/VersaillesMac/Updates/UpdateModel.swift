@@ -12,6 +12,10 @@ public final class UpdateModel {
         case waiting(AppVersionNumber)
         /// Checked and on this computer.
         case ready(AppVersionNumber)
+        /// Going in with this app still open, where the system asks for the password. Only on Linux, as the next one.
+        case installing(AppVersionNumber)
+        /// In its place, and used from the next login on.
+        case installed(AppVersionNumber)
         /// Only by hand, from the page: this copy cannot replace itself, or something about the new one did not check.
         case available(AppVersionNumber)
     }
@@ -40,6 +44,8 @@ public final class UpdateModel {
         /// The new version is open: forgets the old one. Gives the version it came to, once.
         var confirm: @Sendable () async -> AppVersionNumber?
         var hasPower: @Sendable () -> Bool = { true }
+        /// It goes in with this app open, which stays as it was until the next login.
+        var staysOpen = false
     }
 
     public private(set) var phase = Phase.idle
@@ -138,6 +144,10 @@ public final class UpdateModel {
 
     public func look(asked: Bool) async {
         guard checking == nil, let current else { return }
+        switch phase {
+        case .installing, .installed: return
+        default: break
+        }
         let before = phase
         let task = Task { await self.look(asked: asked, current: current, before: before) }
         checking = task
@@ -149,7 +159,9 @@ public final class UpdateModel {
         set(.checking)
         let offer: UpdateOffer?
         do { offer = try await work.offer() } catch {
-            return set(asked && !Task.isCancelled ? .failed : before)
+            let isTold = asked && !Task.isCancelled
+            if isTold { lastRefusal = error as? UpdateRefusal ?? lastRefusal }
+            return set(isTold ? .failed : before)
         }
         settings.lastCheck = now()
         lastCheck = settings.lastCheck
@@ -176,6 +188,10 @@ public final class UpdateModel {
             found(version)
         } catch UpdateTransferError.networkNotForThis {
             set(.waiting(version))
+        } catch let refusal as UpdateRefusal where [.connectionLost, .noRoom].contains(refusal) && !Task.isCancelled {
+            // Brought again at the next look, or when the person asks.
+            lastRefusal = refusal
+            set(.waiting(version))
         } catch let refusal as UpdateRefusal {
             lastRefusal = refusal
             log("not brought", refusal)
@@ -199,7 +215,9 @@ public final class UpdateModel {
     private func set(_ next: Phase, told: Bool = false) {
         phase = next
         switch next {
-        case .ready, .upToDate: lastRefusal = nil
+        case .ready, .upToDate, .installing, .installed: lastRefusal = nil
+        // Of the last look, and not of this one.
+        case .checking where [.offline, .connectionLost, .noRoom].contains(lastRefusal): lastRefusal = nil
         default: break
         }
         // Asked for the version that was ready, not for whatever comes later.
@@ -256,17 +274,23 @@ public final class UpdateModel {
         guard case let .ready(version) = phase else { return true }
         let opensAgain = restarting
         restarting = false
+        if work.staysOpen { set(.installing(version)) }
         do {
             try await work.install(version, opensAgain)
         } catch let refusal as UpdateRefusal {
-            lastRefusal = refusal
             log("not installed", refusal)
-            set(.available(version))
+            set(refusal.mayBeTriedAgain ? .ready(version) : .available(version))
+            lastRefusal = refusal
+            changed()
             return !opensAgain
         } catch {
             log("not installed", error)
             set(.available(version))
             return !opensAgain
+        }
+        if work.staysOpen {
+            set(.installed(version))
+            return false
         }
         // Installed all the same: without it, the person opens the new version by hand.
         if opensAgain {

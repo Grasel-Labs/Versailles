@@ -211,7 +211,8 @@ public enum RiskClassifier {
         guard let app else { return false }
         if let bundle = normalizedBundleIdentifier(app.bundleID), isInstallerOfWindows(bundle, window: window) { return true }
         if let bundle = normalizedBundleIdentifier(app.bundleID),
-           installerBundleIdentifiers.contains(bundle) || bundle.hasPrefix("com.apple.installassistant") || bundle.split(separator: ".").contains(where: {
+           installerBundleIdentifiers.contains(bundle) || KnownApplications.isInstaller(bundle)
+               || bundle.hasPrefix("com.apple.installassistant") || bundle.split(separator: ".").contains(where: {
                $0.hasPrefix("installer") || $0.hasSuffix("installer") && !$0.hasSuffix("uninstaller")
            }) { return true }
         let name = RequestIntent.words(SafetyTextAnalysis.normalized(app.name))
@@ -300,12 +301,13 @@ public enum RiskClassifier {
 
     /// Whether `application` is an installer or one of those tools: what is pressed in it is no ordinary button.
     static func changesTheSystem(_ application: String?) -> Bool {
-        normalizedBundleIdentifier(application).map { installerBundleIdentifiers.contains($0) || isInstallerOfWindows($0) || isSystemTool($0) } ?? false
+        normalizedBundleIdentifier(application).map {
+            installerBundleIdentifiers.contains($0) || KnownApplications.isInstaller($0) || isInstallerOfWindows($0) || isSystemTool($0)
+        } ?? false
     }
 
     private static func isSystemTool(_ bundle: String) -> Bool {
-        systemToolBundleIdentifiers.contains(bundle)
-            || KnownApplications.isExecutable(bundle, in: KnownApplications.systemToolExecutableNames)
+        systemToolBundleIdentifiers.contains(bundle) || KnownApplications.isSystemTool(bundle)
     }
 
     /// Why an open-application step needs a confirmation even at low risk, or nil.
@@ -538,10 +540,10 @@ public enum RiskClassifier {
         }
     }
 
-    /// On Windows Alt+← leaves the page from inside a field of it, where on the Mac the same keys only move the cursor: what is written there
+    /// On Windows and on Linux Alt+← leaves the page from inside a field of it, where on the Mac the same keys only move the cursor: what is written there
     /// goes with it. The words of a search may be written again.
     private static func losesWhatWasWritten(_ target: TargetContext) -> Bool {
-        target.system == .windows && target.isInsidePage && isTextInput(target.element) && target.element?.value?.isEmpty == false
+        target.system != .mac && target.isInsidePage && isTextInput(target.element) && target.element?.value?.isEmpty == false
             && !SafetyTextAnalysis.isSearchField(target.element)
     }
 
@@ -755,7 +757,7 @@ public enum RiskClassifier {
             "apagar dados", "apagar os dados", "apagar todos os dados", "excluir dados", "excluir os dados", "excluir todos os dados",
             "delete data", "delete all data", "erase data", "erase all data", "erase all content",
             "clear browsing data",
-        ]) || context.target.system == .windows && containsAny(text, ["permanently delete"]) {
+        ]) || context.target.system != .mac && containsAny(text, ["permanently delete"]) {
             return (.high, [.permanentDelete])
         }
 

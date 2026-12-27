@@ -1,4 +1,6 @@
+import CWinUIA
 import Foundation
+import Testing
 import WinSDK
 
 /// Windows of this process, out of the screen, on a thread of their own that answers for them.
@@ -18,6 +20,28 @@ final class Stage: @unchecked Sendable {
             }
         }
         ready.wait()
+        waitUntilReadable()
+    }
+
+    /// UI Automation takes a moment to index a new window. Ask from this thread, while the window thread is already
+    /// answering its messages; asking there before its message loop could wait forever for the answer it owes itself.
+    private func waitUntilReadable() {
+        guard let window = made.first else { return }
+        let handle = UInt(bitPattern: window), started = ContinuousClock.now
+        let deadline = started + .seconds(10)
+        while ContinuousClock.now < deadline {
+            // Depth 0 reads the window alone: the short check of whether UI Automation answers for it at all.
+            if let text = versailles_uia_snapshot_for_window(handle, 1, 0, 0, 0, 0) {
+                versailles_uia_free(text)
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        var title = [WCHAR](repeating: 0, count: 256)
+        let count = GetWindowTextW(window, &title, Int32(title.count))
+        let name = String(decoding: title.prefix(Int(count)), as: UTF16.self)
+        let waited = ContinuousClock.now - started
+        Issue.record("staged window \(name.isEmpty ? "(untitled)" : name) (HWND \(handle)) did not answer in \(waited)")
     }
 
     deinit { for window in made { PostMessageW(window, UINT(WM_CLOSE), 0, 0) } }

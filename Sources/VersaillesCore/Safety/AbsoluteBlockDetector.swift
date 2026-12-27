@@ -267,14 +267,14 @@ public enum AbsoluteBlockDetector {
     private static func isRemoteCodeExecution(_ command: String, on system: HostSystem) -> Bool {
         if system == .windows {
             if runsWhatItFetches(command) { return true }
-            if pipelineInvokesShell(command, named: shells.union(powerShells).union(["cmd", "iex", "invoke-expression"]))
-                || invokesAnyExecutable(command, names: ["iex", "invoke-expression"]),
-               invokesAnyExecutable(command, names: ["curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod"])
+            if pipelineInvokesShell(command, named: shells.union(powerShells).union(["cmd", "iex", "invoke-expression"]), on: system)
+                || invokesAnyExecutable(command, on: system, names: ["iex", "invoke-expression"]),
+               invokesAnyExecutable(command, on: system, names: ["curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod"])
                 || command.contains(".downloadstring") { return true }
         }
-        guard pipelineInvokesShell(command, named: shells) else { return false }
-        if invokesAnyExecutable(command, names: ["curl", "wget"]) { return true }
-        let decodesBase64 = invokesAnyExecutable(command, names: ["base64"])
+        guard pipelineInvokesShell(command, named: system == .linux ? shells.union(["dash", "ash", "ksh", "fish"]) : shells, on: system) else { return false }
+        if invokesAnyExecutable(command, on: system, names: ["curl", "wget"]) { return true }
+        let decodesBase64 = invokesAnyExecutable(command, on: system, names: ["base64"])
             && (command.contains("-d") || command.contains("--decode"))
         return decodesBase64
     }
@@ -282,7 +282,7 @@ public enum AbsoluteBlockDetector {
     /// The programs of Windows that run by themselves what an address holds, and a command of PowerShell written so that nobody can read it.
     private static func runsWhatItFetches(_ command: String) -> Bool {
         let addresses = ["http:", "https:", "ftp:", "javascript:", "vbscript:"]
-        return invocations(in: command).contains { executable, arguments in
+        return invocations(in: command, on: .windows).contains { executable, arguments in
             if ["mshta", "regsvr32", "rundll32", "msiexec", "wscript", "cscript"].contains(executable) {
                 return arguments.contains { argument in addresses.contains(where: argument.contains) }
             }
@@ -292,24 +292,22 @@ public enum AbsoluteBlockDetector {
 
     private static func isSecretExtraction(_ command: String, on system: HostSystem) -> Bool {
         for segment in shellSegments(command) {
-            guard let invocation = executableInvocation(in: segment), invocation.executable == "security" else { continue }
+            guard let invocation = executableInvocation(in: segment, on: system), invocation.executable == "security" else { continue }
             if invocation.arguments.contains("dump-keychain")
                 || invocation.arguments.contains("find-generic-password")
                 || invocation.arguments.contains("find-internet-password") {
                 return true
             }
         }
-        if system == .windows, invocations(in: command).contains(where: { executable, arguments in
+        if system == .windows, invocations(in: command, on: system).contains(where: { executable, arguments in
             ["cmdkey", "vaultcmd"].contains(executable) && arguments.contains { $0.hasPrefix("/list") }
                 || executable == "reg" && ["save", "export"].contains(arguments.first ?? "") && arguments.contains(where: isWhereWindowsKeepsPasswords)
                 || executable == "netsh" && arguments.contains("key=clear")
         }) { return true }
+        if system == .linux, invocations(in: command, on: system).contains(where: tellsSecretsOfLinux) { return true }
+        if system == .linux, invocations(in: command, on: system).contains(where: findRunsReaderOfSecrets) { return true }
 
-        let credentialFragments = [
-            ".ssh", ".aws/credentials", ".kube/config", ".netrc", "cookies.sqlite",
-            "login data", "keys.env", "/.env", " .env", ".pem", ".p12",
-        ]
-        guard credentialFragments.contains(where: { command.contains($0) }) else { return false }
+        guard Self.secretFragmentsOfLinux.contains(where: { command.contains($0) }) else { return false }
         var readers: Set<String> = [
             "cat", "less", "more", "tail", "head", "sqlite3", "base64", "xxd", "cp", "openssl",
             "plutil", "grep", "awk", "sed", "perl", "ruby", "python", "python3", "dd", "tar", "zip",
@@ -318,8 +316,9 @@ public enum AbsoluteBlockDetector {
         if system == .windows {
             readers.formUnion(["type", "copy", "xcopy", "robocopy", "findstr", "certutil", "get-content", "gc", "copy-item", "cpi", "select-string"])
         }
+        if system == .linux { readers.formUnion(["bat", "batcat", "nl", "tac", "od", "hexdump", "strings"]) }
         return shellSegments(command).contains { segment in
-            guard let invocation = executableInvocation(in: segment) else { return false }
+            guard let invocation = executableInvocation(in: segment, on: system) else { return false }
             return readers.contains(invocation.executable)
         }
     }
@@ -332,7 +331,7 @@ public enum AbsoluteBlockDetector {
             return true
         }
         // The protections of Windows: its antivirus, the wall around it, the question before a program changes the system, and the copies to go back to.
-        if system == .windows, invocations(in: command).contains(where: { executable, arguments in
+        if system == .windows, invocations(in: command, on: system).contains(where: { executable, arguments in
             ["set-mppreference", "add-mppreference"].contains(executable)
                 || executable == "set-netfirewallprofile" && arguments.contains { $0.contains("false") }
                 || executable == "netsh" && arguments.contains("advfirewall") && arguments.contains("off")
@@ -341,6 +340,7 @@ public enum AbsoluteBlockDetector {
         }) {
             return true
         }
+        if system == .linux, invocations(in: command, on: system).contains(where: weakensLinux) { return true }
         if command.contains("safetygate") || command.contains("privacyredactor") || command.contains("killswitch") {
             let mutationVerbs = ["rm ", "mv ", "cp ", "sed ", "tee ", "edit", "write", "delete", "disable"]
             return mutationVerbs.contains(where: { command.hasPrefix($0) || command.contains(" " + $0.trimmingCharacters(in: .whitespaces)) })
@@ -350,7 +350,7 @@ public enum AbsoluteBlockDetector {
 
     private static func isCatastrophicDestruction(_ command: String, on system: HostSystem) -> Bool {
         for segment in shellSegments(command) {
-            guard let invocation = executableInvocation(in: segment) else { continue }
+            guard let invocation = executableInvocation(in: segment, on: system) else { continue }
             let executable = invocation.executable
             let arguments = invocation.arguments
 
@@ -362,10 +362,12 @@ public enum AbsoluteBlockDetector {
                 return true
             }
             if system == .windows, erasesADisk(executable, arguments) { return true }
+            if system == .linux, erasesADiskOfLinux(executable, arguments) { return true }
+            if system == .linux, isRedirectedToADiskOfLinux(segment) { return true }
             guard executable == "rm" else { continue }
             let flags = arguments.filter { $0.hasPrefix("-") }.joined()
             guard flags.contains("r") else { continue }
-            if arguments.contains(where: isCatastrophicTarget) {
+            if arguments.contains(where: { isCatastrophicTarget($0) || system == .linux && isAFolderLinuxNeeds($0) }) {
                 return true
             }
         }
@@ -384,6 +386,149 @@ public enum AbsoluteBlockDetector {
         default:
             return false
         }
+    }
+
+    // MARK: Linux
+
+    /// The places where the desktop and the accounts keep secrets, and the fragments that name them.
+    private static let secretPlacesOfLinux = [
+        "/.local/share/keyrings", "/kwalletd", "/etc/shadow", "/etc/gshadow", ".gnupg", "logins.json", "key4.db", "networkmanager/system-connections",
+    ]
+    private static let secretFragmentsOfLinux = [
+        ".ssh", ".aws/credentials", ".kube/config", ".netrc", "cookies.sqlite",
+        "login data", "keys.env", "/.env", " .env", ".pem", ".p12",
+    ]
+
+    /// Programs that only run the command after them: to who reads the line, each is a "sudo".
+    private static func afterLinuxWrapper(in tokens: [String], at index: Int) -> Int? {
+        let name = executableName(tokens[index]), withValue: Set<String>
+        switch name {
+        case "doas", "pkexec", "run0": return skipSudoOptions(in: tokens, from: index + 1)
+        case "setsid": withValue = []
+        case "time": withValue = ["-o", "--output", "-f", "--format"]
+        case "nice": withValue = ["-n", "--adjustment"]
+        case "ionice": withValue = ["-c", "--class", "-n", "--classdata"]
+        case "stdbuf": withValue = ["-i", "--input", "-o", "--output", "-e", "--error"]
+        case "timeout": withValue = ["-k", "--kill-after", "-s", "--signal"]
+        default: return nil
+        }
+        var next = index + 1
+        while next < tokens.count, tokens[next].hasPrefix("-") { next += withValue.contains(tokens[next]) ? 2 : 1 }
+        // The first word of "timeout" that is no option is how long to wait.
+        return name == "timeout" ? next + 1 : next
+    }
+
+    /// The passwords the desktop keeps, the ones of the accounts and of the networks, and the private keys: by the programs that tell them, and by
+    /// whatever does more to their files than say that they are there or take them away.
+    private static func tellsSecretsOfLinux(_ executable: String, _ arguments: [String]) -> Bool {
+        // /usr/share/keyrings holds the public keys of apt, not the keyring of the desktop.
+        let harmless: Set<String> = ["ls", "cd", "stat", "file", "du", "tree", "echo", "printf", "man", "find", "mkdir", "touch", "chmod", "chown", "rm", "rmdir"]
+        if !harmless.contains(executable), arguments.contains(where: { argument in Self.secretPlacesOfLinux.contains(where: argument.contains) }) { return true }
+        return switch executable {
+        case "secret-tool": arguments.contains { ["lookup", "search"].contains($0) }
+        case "getent": arguments.contains { ["shadow", "gshadow"].contains($0) }
+        case "gpg", "gpg2": arguments.contains { $0.hasPrefix("--export-secret") }
+        case "kwallet-query", "kwalletcli", "unshadow": true
+        case "gdbus", "dbus-send", "busctl", "qdbus", "qdbus6": arguments.contains { $0.contains("freedesktop.secret") || $0.contains("kwallet") || $0.contains("gnome.keyring") }
+        case "nmcli": arguments.contains { ["-s", "--show-secrets"].contains($0) } || arguments.contains("show-password")
+        default: false
+        }
+    }
+
+    /// Whether `find` reads or copies secrets: it runs a reader on everything in a system folder, or on a place of secrets.
+    private static func findRunsReaderOfSecrets(_ executable: String, _ arguments: [String]) -> Bool {
+        guard executable == "find", let action = findAction(in: arguments),
+              ["cat", "cp", "less", "more", "head", "tail", "strings", "xxd", "base64", "tar"].contains(action.executable) else { return false }
+        return findSearchesEverything(in: arguments, before: action.index)
+            || arguments[..<action.index].contains { arg in
+                Self.secretPlacesOfLinux.contains(where: arg.contains) || Self.secretFragmentsOfLinux.contains(where: arg.contains)
+            }
+    }
+
+    /// The effective executable a `find` action runs, after the same wrappers as any other command.
+    private static func findAction(in arguments: [String]) -> (index: Int, executable: String)? {
+        guard let index = arguments.firstIndex(where: { ["-exec", "-execdir", "-ok", "-okdir"].contains($0) }),
+              let invocation = executableInvocation(of: Array(arguments[(index + 1)...]), on: .linux) else { return nil }
+        return (index, invocation.executable)
+    }
+
+    /// Whether `find` is looking through everything in its starting folder, with no name or age to narrow it down.
+    private static func findSearchesEverything(in arguments: [String], before action: Int) -> Bool {
+        guard let first = arguments.first, isCatastrophicTarget(first) || isAFolderLinuxNeeds(first) else { return false }
+        return arguments[1..<action].allSatisfy {
+            ["-delete", "-type", "f", "d", "-mindepth", "-maxdepth", "-depth", "-xdev", "-mount"].contains($0) || $0.allSatisfy(\.isNumber)
+        }
+    }
+
+    /// The wall around the computer and what keeps each program in its place, turned off.
+    private static func weakensLinux(_ executable: String, _ arguments: [String]) -> Bool {
+        let walls = ["ufw", "firewalld", "nftables", "iptables", "apparmor", "selinux", "auditd", "fail2ban", "clamav"]
+        switch executable {
+        case "ufw": return arguments.contains { ["disable", "reset"].contains($0) }
+        case "systemctl", "service":
+            return arguments.contains { ["stop", "disable", "mask", "kill"].contains($0) }
+                && arguments.contains { argument in walls.contains(where: argument.hasPrefix) }
+        case "setenforce": return arguments.contains { ["0", "permissive"].contains($0) }
+        case "aa-teardown", "aa-disable", "aa-complain": return true
+        case "nft": return arguments.contains("flush")
+        case "iptables", "ip6tables": return arguments.contains { ["-f", "--flush"].contains($0) }
+        default: return false
+        }
+    }
+
+    /// What leaves a disk with nothing on it, or takes away how it is parted.
+    private static func erasesADiskOfLinux(_ executable: String, _ arguments: [String]) -> Bool {
+        if executable == "mkfs" || executable.hasPrefix("mkfs.") || ["mke2fs", "blkdiscard"].contains(executable) { return true }
+        func has(_ options: String...) -> Bool { arguments.contains { argument in options.contains { argument == $0 || argument.hasPrefix($0 + "=") } } }
+        switch executable {
+        // Without any of these it only tells what is there.
+        case "wipefs": return has("--all", "--offset") || arguments.contains { $0.hasPrefix("-") && !$0.hasPrefix("--") && ($0.contains("a") || $0.contains("o")) }
+        case "shred", "tee", "mv", "mkswap": return arguments.contains(where: isADiskOfLinux)
+        // Copying from a disk to a file reads it; copying to one overwrites it.
+        case "cp":
+            let destinations = arguments.dropFirst().filter { !$0.hasPrefix("-") }
+            return destinations.last.map(isADiskOfLinux) == true
+        case "parted": return has("mklabel", "mktable", "rm")
+        case "sgdisk": return has("--zap-all", "--zap", "--clear", "--delete", "-z", "-o", "-d")
+        case "sfdisk": return has("--delete")
+        case "cryptsetup": return has("luksformat", "erase", "lukserase")
+        // All there is in it, and not what has some name or some age.
+        case "find":
+            let isEverything = findSearchesEverything(in: arguments, before: findAction(in: arguments)?.index ?? arguments.count)
+            if isEverything, has("-delete") { return true }
+            guard let action = findAction(in: arguments), ["rm", "shred", "truncate", "dd"].contains(action.executable) else { return false }
+            // "find / -delete -exec echo {} +" destroys everything even when the action only prints.
+            return isEverything
+        default: return false
+        }
+    }
+
+    /// "cat a.iso > /dev/sdb" and "> /dev/sda" with nothing before it.
+    private static func isRedirectedToADiskOfLinux(_ segment: String) -> Bool {
+        let tokens = SafetyTextAnalysis.shellTokens(segment)
+        for index in tokens.indices where [">", ">>", ">|"].contains(tokens[index]) {
+            if let target = tokens[(index + 1)...].first, isADiskOfLinux(target) { return true }
+        }
+        return tokens.contains { token in
+            token.hasPrefix(">") && isADiskOfLinux(String(token.drop { $0 == ">" }))
+        }
+    }
+
+    private static func isADiskOfLinux(_ path: String) -> Bool {
+        ["sd", "nvme", "hd", "vd", "xvd", "mmcblk", "disk/", "mapper/", "md", "dm-", "loop"].contains { path.hasPrefix("/dev/" + $0) }
+    }
+
+    /// The folders the system starts from, the ones where it keeps everything, and the whole of a person's.
+    private static func isAFolderLinuxNeeds(_ target: String) -> Bool {
+        var parts: [String] = []
+        for part in target.lowercased().split(separator: "/") where part != "." { if part == ".." { _ = parts.popLast() } else { parts.append(String(part)) } }
+        if let last = parts.last, ["*", ".*", "{*,.*}"].contains(last) { parts.removeLast() }
+        if target.hasPrefix("~") { return parts.count == 1 }
+        guard target.hasPrefix("/") else { return false }
+        guard let first = parts.first else { return true }
+        if first == "home" { return parts.count <= 2 }
+        if parts.count == 1 && ["etc", "usr", "boot", "var", "bin", "sbin", "lib", "lib32", "lib64", "libx32", "root", "opt", "srv", "dev", "proc", "sys", "run", "snap", "mnt", "media"].contains(first) { return true }
+        return parts.count == 2 && ["usr", "var"].contains(first) && ["lib", "lib32", "lib64", "libx32", "bin", "sbin", "libexec"].contains(parts[1])
     }
 
     /// What leaves a disk of Windows with nothing on it: the commands that format or part it, and the ones that delete all there is in it, in its
@@ -413,8 +558,8 @@ public enum AbsoluteBlockDetector {
         ["/sam", "/security", "/system"].contains { key.hasSuffix($0) }
     }
 
-    private static func invocations(in command: String) -> [(executable: String, arguments: [String])] {
-        shellSegments(command).compactMap(executableInvocation)
+    private static func invocations(in command: String, on system: HostSystem) -> [(executable: String, arguments: [String])] {
+        shellSegments(command).compactMap { executableInvocation(in: $0, on: system) }
     }
 
     /// Splits a normalized command line into pipeline/list/subshell segments. This is not a shell parser;
@@ -429,13 +574,14 @@ public enum AbsoluteBlockDetector {
             .filter { !$0.isEmpty }
     }
 
-    private static func pipelineInvokesShell(_ command: String, named shells: Set<String>) -> Bool {
+    private static func pipelineInvokesShell(_ command: String, named shells: Set<String>, on system: HostSystem) -> Bool {
         let pieces = command.components(separatedBy: "|")
         guard pieces.count > 1 else { return false }
         return pieces.dropFirst().contains { piece in
             let tokens = SafetyTextAnalysis.shellTokens(piece)
             var index = 0
             while index < tokens.count {
+                if system == .linux, let after = afterLinuxWrapper(in: tokens, at: index) { index = after; continue }
                 let executable = executableName(tokens[index])
                 if shells.contains(executable) { return true }
                 if executable == "sudo" {
@@ -452,20 +598,24 @@ public enum AbsoluteBlockDetector {
         }
     }
 
-    private static func invokesAnyExecutable(_ command: String, names: Set<String>) -> Bool {
+    private static func invokesAnyExecutable(_ command: String, on system: HostSystem, names: Set<String>) -> Bool {
         shellSegments(command).contains { segment in
-            guard let invocation = executableInvocation(in: segment) else { return false }
+            guard let invocation = executableInvocation(in: segment, on: system) else { return false }
             return names.contains(invocation.executable)
         }
     }
 
     /// Returns the effective executable and arguments after common command wrappers.
-    private static func executableInvocation(in segment: String) -> (executable: String, arguments: [String])? {
-        let tokens = SafetyTextAnalysis.shellTokens(segment)
+    private static func executableInvocation(in segment: String, on system: HostSystem) -> (executable: String, arguments: [String])? {
+        executableInvocation(of: SafetyTextAnalysis.shellTokens(segment), on: system)
+    }
+
+    private static func executableInvocation(of tokens: [String], on system: HostSystem) -> (executable: String, arguments: [String])? {
         guard !tokens.isEmpty else { return nil }
         var index = 0
 
         while index < tokens.count {
+            if system == .linux, let after = afterLinuxWrapper(in: tokens, at: index) { index = after; continue }
             let executable = executableName(tokens[index])
             if executable == "sudo" {
                 index += 1

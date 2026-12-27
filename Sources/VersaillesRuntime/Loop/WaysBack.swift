@@ -60,7 +60,7 @@ struct WaysBack: Sendable {
             let left = await steps.last { Self.changesTheSound($0.action) }?.soundLeft?.value
             isBack = if let left { await dependencies.sound?.restore(sound, from: left) == true && isBack } else { false }
         }
-        if let opening { isBack = await close(opening, with: dependencies.applications) && isBack }
+        if let opening { isBack = await close(opening, with: dependencies) && isBack }
         guard isBack else { return false }
         if let recent { dependencies.recentRequest.goBack(to: recent) }
         if let said { dependencies.recentRequest.conversation.forgetLast(said: said) }
@@ -127,16 +127,20 @@ struct WaysBack: Sendable {
     /// How often what a step did is looked at, and how many times at most.
     private static let look = Duration.milliseconds(50), looks = 10
 
-    /// The sound once it stopped moving: a key takes a moment to change it, and at an end of the scale it does not.
+    /// The sound after the whole look-back window. A second change may be the person's, so there is no safe way back.
     static func soundLeft(after before: SoundLevel, in sound: any SoundLevelKeeping, clock: TextModelWaitClock) async -> SoundLevel? {
+        var left: SoundLevel?
         var last: SoundLevel?
         for _ in 0..<looks {
             let now = await sound.level()
-            if let now, now == last, now != before { return now }
+            if let now, now != last {
+                if let left, now != left { return nil }
+                if now != before { left = now }
+            }
             last = now
             guard (try? await clock.sleep(clock.now().advanced(by: look))) != nil else { return nil }
         }
-        return last
+        return left ?? last
     }
 
     /// The window once it shows another tab. Nil when that is never seen: two tabs with one title are not told apart.
@@ -157,15 +161,17 @@ struct WaysBack: Sendable {
         return [1, -1].first { TabCommands.actions(offset: $0).first.flatMap { try? $0.line } == line }.flatMap { TabCommands.actions(offset: -$0).first }
     }
 
-    private func close(_ opening: Opening, with applications: (any ApplicationController)?) async -> Bool {
-        guard let applications else { return false }
+    private func close(_ opening: Opening, with dependencies: SessionCoordinator.Dependencies) async -> Bool {
+        guard let applications = dependencies.applications else { return false }
         // Closed since, or opened again by the person: that one is theirs.
         if opening.launchedSince != nil {
             guard opening.app.pid > 0, let open = try? await applications.runningApplications(), open.contains(where: { $0.pid == opening.app.pid }) else { return false }
         }
-        // First, or closing the one in front would bring any other.
+        // First, and only while what this opened is still in front: closing it here would bring any other.
         if let before = opening.frontBefore, before.pid != opening.app.pid {
-            do { try await applications.activate(before) } catch { return false }
+            if let front = try? await dependencies.observer.readNow().snapshot.app, front.pid == opening.app.pid {
+                do { try await applications.activate(before) } catch { return false }
+            }
         }
         guard let start = opening.launchedSince else { return true }
         do { try await applications.quit(opening.app, launchedSince: start) } catch { return false }

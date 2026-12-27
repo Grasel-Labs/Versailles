@@ -11,5 +11,5 @@ POINT=$(LC_ALL=C sed -n 's/^.*static let publicKey: \[UInt8\] = key(from: "\([0-
 
 echo "-----BEGIN PUBLIC KEY-----"
 # What comes before X||Y in every P-256 public key: the algorithm, the curve and "uncompressed".
-printf '%s' "3059301306072a8648ce3d020106082a8648ce3d03010703420004$POINT" | xxd -r -p | openssl base64
+printf '%s' "3059301306072a8648ce3d020106082a8648ce3d03010703420004$POINT" | perl -ne 'print pack "H*", $_' | openssl base64
 echo "-----END PUBLIC KEY-----"

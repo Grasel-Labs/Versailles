@@ -7,7 +7,7 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
-#if os(Windows)
+#if !os(macOS)
 import VersaillesProviders
 #endif
 import VersaillesRuntime
@@ -22,6 +22,18 @@ enum UpdateTransferError: Error, Equatable {
     case brokenSignature
     /// A metered network, or Low Data Mode.
     case networkNotForThis
+}
+
+extension UpdateRefusal {
+    /// What came is not what was published. Taken for an ordinary failure, the person would be told to get it from the page.
+    init?(_ error: UpdateTransferError) {
+        switch error {
+        case .brokenSignature: self = .brokenSignature
+        case .wrongDigest: self = .wrongDigest
+        case .wrongSize: self = .wrongSize
+        case .foreignAddress, .refusedByServer, .networkNotForThis: return nil
+        }
+    }
 }
 
 /// The digest of what was brought, on this computer.
@@ -137,7 +149,11 @@ struct UpdateTransfer: Sendable {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         if file == nil { request.setValue("application/vnd.github+json, */*", forHTTPHeaderField: "Accept") }
         let session = URLSession(configuration: configuration, delegate: receiver, delegateQueue: nil)
+        #if os(Linux)
+        defer { session.letGo() }
+        #else
         defer { session.finishTasksAndInvalidate() }
+        #endif
         let task = session.dataTask(with: request)
         #if os(macOS)
         task.priority = URLSessionTask.lowPriority
@@ -170,6 +186,9 @@ enum UpdateNetwork {
     static func isMetered() -> Bool {
         #if os(Windows)
         versailles_win_network_metered() == 1
+        #elseif os(Linux)
+        LinuxSpending.isMetered(SessionBus.system.callNow("org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager",
+            "org.freedesktop.DBus.Properties", "Get", [.text("org.freedesktop.NetworkManager"), .text("Metered")])?[0]?.whole)
         #else
         false
         #endif

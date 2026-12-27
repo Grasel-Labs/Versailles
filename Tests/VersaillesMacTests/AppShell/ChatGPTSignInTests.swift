@@ -1,9 +1,15 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#endif
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
 #if canImport(Network)
 import Network
+#endif
+#if canImport(WinSDK)
+import WinSDK
 #endif
 import Testing
 import VersaillesCore
@@ -13,12 +19,16 @@ import VersaillesRuntime
 import VersaillesTestSupport
 #if canImport(VersaillesMac)
 @testable import VersaillesMac
+#elseif canImport(VersaillesLinux)
+@testable import VersaillesLinux
 #else
 @testable import VersaillesWindows
 #endif
 
-/// The sign-in of the app, on either system. What talks to the system for the tests is in `SignInTestSupport.swift` and in
-/// `WindowsSignInTestSupport.swift`.
+private typealias UUID = Foundation.UUID
+
+/// The sign-in of the app, on either system. What talks to the system for the tests is in `SignInTestSupport.swift`,
+/// `WindowsSignInTestSupport.swift` and `LinuxSignInTestSupport.swift`.
 @Suite("Sign in with ChatGPT in the app", .timeLimit(.minutes(5)))
 @MainActor
 struct ChatGPTSignInFlowTests {
@@ -86,55 +96,58 @@ struct ChatGPTSignInFlowTests {
         await listener.close()
     }
 
-    @Test func signInExpiresAtTheFiveMinuteDeadlineUsingInjectedClock() async throws {
-        let openAI = try await FakeOpenAI()
-        let browser = FakeBrowser()
-        let clock = ManualClock()
-        let flow = ChatGPTSignInFlow(
-            session: ChatGPTSession(secretStore: secrets, transport: openAI.transport, gate: gate),
-            transport: openAI.transport,
-            clock: clock,
-            openBrowser: { url in browser.visit(url, steps: []) }
-        )
-        let attempt = Task { try await flow.signIn() }
-        defer { attempt.cancel() }
-        // Wait until the timeout task has registered its sleep with the clock.
-        await pollWhile { await clock.pendingCount == 0 }
-        try #require(await clock.requestedDurations == [.seconds(300)])
+    @Test func signInExpiresAtTheFiveMinuteDeadlineUsingInjectedClock() async {
+        await expectClosedPort {
+            let openAI = try await FakeOpenAI()
+            let browser = FakeBrowser()
+            let clock = ManualClock()
+            let flow = ChatGPTSignInFlow(
+                session: ChatGPTSession(secretStore: self.secrets, transport: openAI.transport, gate: self.gate),
+                transport: openAI.transport,
+                clock: clock,
+                openBrowser: { url in browser.visit(url, steps: []) }
+            )
+            let attempt = Task { try await flow.signIn() }
+            defer { attempt.cancel() }
+            // Wait until the timeout task has registered its sleep with the clock.
+            await pollWhile { await clock.pendingCount == 0 }
+            try #require(await clock.requestedDurations == [.seconds(300)])
 
-        await clock.advance(by: .seconds(299))
-        try await Task.sleep(for: .milliseconds(20))
-        #expect(browser.redirectURI.map(isListening) == true)
+            await clock.advance(by: .seconds(299))
+            try await Task.sleep(for: .milliseconds(20))
+            #expect(browser.redirectURI.map(isListening) == true)
 
-        await clock.advance(by: .seconds(1))
-        _ = await withTaskCancellationHandler {
-            await #expect(throws: ChatGPTSignInError.timedOut) { try await attempt.value }
-        } onCancel: {
-            attempt.cancel()
+            await clock.advance(by: .seconds(1))
+            _ = await withTaskCancellationHandler {
+                await #expect(throws: ChatGPTSignInError.timedOut) { try await attempt.value }
+            } onCancel: {
+                attempt.cancel()
+            }
+            return try #require(browser.redirectURI)
         }
-        #expect(!isListening(try #require(browser.redirectURI)))
     }
 
     // MARK: - Whole flow
 
-    @Test func signsInThroughTheBrowserAndClosesThePort() async throws {
-        let openAI = try await FakeOpenAI()
-        let browser = FakeBrowser()
-        let flow = makeFlow(openAI) { url in
-            openAI.remember(url)
-            return browser.visit(url) { $0 + "&code=c1&client_id=oaiapp_new&scope=openid+profile" }
+    @Test func signsInThroughTheBrowserAndClosesThePort() async {
+        await expectClosedPort {
+            let openAI = try await FakeOpenAI()
+            let browser = FakeBrowser()
+            let flow = self.makeFlow(openAI) { url in
+                openAI.remember(url)
+                return browser.visit(url) { $0 + "&code=c1&client_id=oaiapp_new&scope=openid+profile" }
+            }
+            #expect(try await flow.signIn() == .connected(email: "ana@example.com"))
+            #expect(await browser.results() == [200])
+            let redirect = try #require(browser.redirectURI)
+            #expect(redirect.host == "127.0.0.1")
+            #expect(redirect.path == "/auth/callback")
+            // The verifier sent to the token endpoint is the one whose challenge the browser carried.
+            #expect(PKCE.challenge(for: Secret(try #require(openAI.tokenFields["code_verifier"]))) == browser.query["code_challenge"])
+            #expect(openAI.tokenFields["redirect_uri"] == redirect.absoluteString)
+            #expect(try await ChatGPTSession(secretStore: self.secrets, transport: openAI.transport, gate: self.gate).accessToken() == Secret("access-1"))
+            return redirect
         }
-        #expect(try await flow.signIn() == .connected(email: "ana@example.com"))
-        #expect(await browser.results() == [200])
-
-        let redirect = try #require(browser.redirectURI)
-        #expect(redirect.host == "127.0.0.1")
-        #expect(redirect.path == "/auth/callback")
-        #expect(!isListening(redirect))
-        // The verifier sent to the token endpoint is the one whose challenge the browser carried.
-        #expect(PKCE.challenge(for: Secret(try #require(openAI.tokenFields["code_verifier"]))) == browser.query["code_challenge"])
-        #expect(openAI.tokenFields["redirect_uri"] == redirect.absoluteString)
-        #expect(try await ChatGPTSession(secretStore: secrets, transport: openAI.transport, gate: gate).accessToken() == Secret("access-1"))
     }
 
     @Test func foreignRequestsAreRefusedAndTheRealOneStillWorks() async throws {
@@ -154,68 +167,100 @@ struct ChatGPTSignInFlowTests {
         #expect(openAI.tokenFields["code"] == "good")
     }
 
-    @Test func onlyAForgedStateNeverExchangesACode() async throws {
-        let openAI = try await FakeOpenAI()
-        let browser = FakeBrowser()
-        let flow = makeFlow(openAI, timeout: .milliseconds(400)) { url in
-            browser.visit(url, steps: [{ _ in "/auth/callback?state=forged&code=evil&client_id=oaiapp_evil" }])
+    @Test func onlyAForgedStateNeverExchangesACode() async {
+        await expectClosedPort {
+            let openAI = try await FakeOpenAI()
+            let browser = FakeBrowser()
+            let flow = self.makeFlow(openAI, timeout: .milliseconds(400)) { url in
+                browser.visit(url, steps: [{ _ in "/auth/callback?state=forged&code=evil&client_id=oaiapp_evil" }])
+            }
+            await #expect(throws: ChatGPTSignInError.timedOut) { try await flow.signIn() }
+            #expect(openAI.transport.recordedRequests().isEmpty)
+            return try #require(browser.redirectURI)
         }
-        await #expect(throws: ChatGPTSignInError.timedOut) { try await flow.signIn() }
-        #expect(openAI.transport.recordedRequests().isEmpty)
-        #expect(!isListening(try #require(browser.redirectURI)))
     }
 
-    @Test func cancellingClosesThePort() async throws {
-        let openAI = try await FakeOpenAI()
-        let browser = FakeBrowser()
-        let flow = makeFlow(openAI) { url in browser.visit(url, steps: []) }
-        let attempt = Task { try await flow.signIn() }
-        await pollWhile { browser.redirectURI == nil }
-        let redirect = try #require(browser.redirectURI)
-        #expect(isListening(redirect))
-        attempt.cancel()
-        await #expect(throws: ChatGPTSignInError.cancelled) { try await attempt.value }
-        #expect(!isListening(redirect))
+    @Test func cancellingClosesThePort() async {
+        await expectClosedPort {
+            let openAI = try await FakeOpenAI()
+            let browser = FakeBrowser()
+            let flow = self.makeFlow(openAI) { url in browser.visit(url, steps: []) }
+            let attempt = Task { try await flow.signIn() }
+            await pollWhile { browser.redirectURI == nil }
+            let redirect = try #require(browser.redirectURI)
+            #expect(isListening(redirect))
+            attempt.cancel()
+            await #expect(throws: ChatGPTSignInError.cancelled) { try await attempt.value }
+            return redirect
+        }
     }
 
     @Test func closeWaitsForThePortEvenIfStartWasCancelled() async throws {
         for _ in 0..<30 {
-            let listener = try LoopbackCallbackListener(path: "/auth/callback")
+            let path = "/auth/callback-" + UUID().uuidString
+            let listener = try LoopbackCallbackListener(path: path)
             let start = Task { try await listener.start() }
             start.cancel()
             let uri = try? await start.value
             await listener.close()
             if let port = listener.port {
-                #expect(!isListening(try #require(URL(string: "http://127.0.0.1:\(port)"))))
+                let redirect = try #require(URL(string: "http://127.0.0.1:\(port)\(path)"))
+                #expect(!answersCallback(redirect), "the cancelled listener still answers its own path")
             }
             #expect(uri == nil)
         }
     }
 
-    @Test func failuresCloseThePortToo() async throws {
-        // Browser that does not open.
-        let openAI = try await FakeOpenAI()
-        let closed = FakeBrowser()
-        let noBrowser = makeFlow(openAI) { url in
-            _ = closed.visit(url, steps: [])
-            return false
-        }
-        await #expect(throws: ChatGPTSignInError.browserUnavailable) { try await noBrowser.signIn() }
-        #expect(!isListening(try #require(closed.redirectURI)))
+    @Test func thePortProbeKnowsItsOwnPath() async throws {
+        let path = "/auth/callback-" + UUID().uuidString
+        let listener = try LoopbackCallbackListener(path: path)
+        let redirect = try #require(URL(string: try await listener.start()))
+        #expect(answersCallback(redirect), "the open listener must fail a closed-port check")
+        await listener.close()
+        #expect(!answersCallback(redirect))
+    }
 
-        // Refusal in the browser.
-        let refusing = FakeBrowser()
-        let declined = makeFlow(openAI) { url in refusing.visit(url) { $0 + "&error=access_denied" } }
-        await #expect(throws: ChatGPTSignInError.declined) { try await declined.signIn() }
-        #expect(!isListening(try #require(refusing.redirectURI)))
+    #if canImport(WinSDK)
+    @Test func anotherListenerOnTheSamePortIsNotOurs() async throws {
+        let firstPath = "/auth/callback-" + UUID().uuidString
+        let first = try LoopbackCallbackListener(path: firstPath)
+        let redirect = try #require(URL(string: try await first.start()))
+        let port = try #require(first.port)
+        await first.close()
+        let second = try LoopbackCallbackListener(path: "/auth/callback-" + UUID().uuidString, port: port)
+        _ = try await second.start()
+        defer { Task { await second.close() } }
+        #expect(isListening(redirect), "the other listener holds the port")
+        #expect(!answersCallback(redirect), "another listener's 404 is not our callback path")
+    }
+    #endif
 
-        // Token endpoint failing after the callback.
-        let broken = FakeBrowser()
-        let failing = makeFlow(try await FakeOpenAI(tokenStatus: 500)) { url in
-            broken.visit(url) { $0 + "&code=c1&client_id=oaiapp_new" }
+    @Test func failuresCloseThePortToo() async {
+        // A port the flow leaves open stays open in all three scenes; a stranger does not appear three times.
+        await expectClosedPort {
+            let openAI = try await FakeOpenAI()
+            let closed = FakeBrowser()
+            let noBrowser = self.makeFlow(openAI) { url in
+                _ = closed.visit(url, steps: [])
+                return false
+            }
+            await #expect(throws: ChatGPTSignInError.browserUnavailable) { try await noBrowser.signIn() }
+            return try #require(closed.redirectURI)
         }
-        await #expect(throws: ChatGPTSignInError.exchangeFailed) { try await failing.signIn() }
-        #expect(!isListening(try #require(broken.redirectURI)))
+        await expectClosedPort {
+            let refusing = FakeBrowser()
+            let declined = self.makeFlow(try await FakeOpenAI()) { url in refusing.visit(url) { $0 + "&error=access_denied" } }
+            await #expect(throws: ChatGPTSignInError.declined) { try await declined.signIn() }
+            return try #require(refusing.redirectURI)
+        }
+        await expectClosedPort {
+            let broken = FakeBrowser()
+            let failing = self.makeFlow(try await FakeOpenAI(tokenStatus: 500)) { url in
+                broken.visit(url) { $0 + "&code=c1&client_id=oaiapp_new" }
+            }
+            await #expect(throws: ChatGPTSignInError.exchangeFailed) { try await failing.signIn() }
+            return try #require(broken.redirectURI)
+        }
     }
 
     @Test func anIdleConnectionDoesNotBlockTheCallback() async throws {
@@ -299,6 +344,8 @@ struct ChatGPTSignInFlowTests {
     @Test func theReturnPageUsesTheFontOfTheSystem() {
         #if canImport(Network)
         let font = "-apple-system,sans-serif"
+        #elseif os(Linux)
+        let font = "system-ui,sans-serif"
         #else
         let font = "'Segoe UI',sans-serif"
         #endif
@@ -340,21 +387,23 @@ struct ChatGPTSignInFlowTests {
     }
 
     /// The person shuts the browser: nothing ever comes back, and only the deadline ends the wait.
-    @Test func aBrowserThatNeverComesBackEndsInAMessageAndTheButton() async throws {
-        let browser = FakeBrowser()
-        let clock = ManualClock()
-        let model = ChatGPTSignInModel(
-            secretStore: secrets, transport: try await FakeOpenAI().transport, gate: gate,
-            openBrowser: { url in browser.visit(url, steps: []) }, clock: clock
-        )
-        await model.load()
-        model.signIn()
-        await pollWhile { await clock.pendingCount == 0 }
-        await clock.advance(by: .seconds(300))
-        await model.settle()
-        #expect(model.phase == .signedOut(lastEmail: nil))
-        #expect(model.message == ChatGPTSignInError.timedOut.messagePtBR)
-        #expect(!isListening(try #require(browser.redirectURI)))
+    @Test func aBrowserThatNeverComesBackEndsInAMessageAndTheButton() async {
+        await expectClosedPort {
+            let browser = FakeBrowser()
+            let clock = ManualClock()
+            let model = ChatGPTSignInModel(
+                secretStore: self.secrets, transport: try await FakeOpenAI().transport, gate: self.gate,
+                openBrowser: { url in browser.visit(url, steps: []) }, clock: clock
+            )
+            await model.load()
+            model.signIn()
+            await pollWhile { await clock.pendingCount == 0 }
+            await clock.advance(by: .seconds(300))
+            await model.settle()
+            #expect(model.phase == .signedOut(lastEmail: nil))
+            #expect(model.message == ChatGPTSignInError.timedOut.messagePtBR)
+            return try #require(browser.redirectURI)
+        }
     }
 
     @Test func modelReturnsToTheButtonAfterCancelling() async throws {
@@ -672,6 +721,60 @@ private func isListening(_ url: URL) -> Bool {
     let descriptor = connectSocket(to: url)
     if descriptor >= 0 { closeSocket(descriptor) }
     return descriptor >= 0
+}
+
+/// Whether the listener that owns this exact callback path still holds it. Its callback waits for a sign-in consumer;
+/// any other listener answers 404 for this path at once.
+private func answersCallback(_ url: URL) -> Bool {
+    guard let port = url.port else { return false }
+    let descriptor = connectSocket(ipv4: "127.0.0.1", port: UInt16(port))
+    guard descriptor >= 0 else { return false }
+    defer { closeSocket(descriptor) }
+    let request = Data("GET \(url.path) HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".utf8)
+    #if !canImport(WinSDK)
+    let socket = Int32(descriptor)
+    #if canImport(Darwin)
+    var on: Int32 = 1
+    setsockopt(socket, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+    let quietly: Int32 = 0
+    #else
+    let quietly = Int32(MSG_NOSIGNAL)
+    #endif
+    _ = request.withUnsafeBytes { send(socket, $0.baseAddress, $0.count, quietly) }
+    var limit = timeval(tv_sec: 1, tv_usec: 0)
+    setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
+    var buffer = [UInt8](repeating: 0, count: 2048)
+    let count = recv(socket, &buffer, buffer.count, 0)
+    if count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) { return true }
+    guard count > 0 else { return false }
+    let text = String(decoding: buffer.prefix(count), as: UTF8.self)
+    #else
+    let socket = SOCKET(descriptor)
+    _ = request.withUnsafeBytes { send(socket, $0.bindMemory(to: CChar.self).baseAddress, Int32($0.count), 0) }
+    var limit: DWORD = 1000
+    _ = withUnsafeBytes(of: &limit) { setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, $0.bindMemory(to: CChar.self).baseAddress, Int32(MemoryLayout<DWORD>.size)) }
+    var buffer = [CChar](repeating: 0, count: 2048)
+    let count = recv(socket, &buffer, Int32(buffer.count), 0)
+    if count < 0 && WSAGetLastError() == WSAETIMEDOUT { return true }
+    guard count > 0 else { return false }
+    let text = String(decoding: buffer.prefix(Int(count)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    #endif
+    // With a consumer, our own callback is refused as a bad request; a missing page is somebody else's listener.
+    return !text.hasPrefix("HTTP/1.1 404 ")
+}
+
+/// A flow chooses its own fixed path and port, and another test may take the port it freed. So the whole scene is
+/// done again on a new port: one the flow leaves open is open in all three.
+private func expectClosedPort(_ scene: @MainActor () async throws -> URL, sourceLocation: SourceLocation = #_sourceLocation) async {
+    for _ in 1...3 {
+        do {
+            if !isListening(try await scene()) { return }
+        } catch {
+            Issue.record("the scene failed before the port check: \(error)", sourceLocation: sourceLocation)
+            return
+        }
+    }
+    Issue.record("the port was left open in three scenes", sourceLocation: sourceLocation)
 }
 
 private extension Data {

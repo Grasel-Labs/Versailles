@@ -165,7 +165,7 @@ public struct KeyCombo: Hashable, Codable, Sendable {
 
     static func isValidKeyName(_ key: String, on system: HostSystem) -> Bool {
         KeyName(rawValue: key.lowercased()) != nil || SystemSetting(key: key) != nil
-            || WindowsCommand(rawValue: key.lowercased()).map { system == .windows || $0.isOnAMac } == true
+            || WindowsCommand(rawValue: key.lowercased())?.isKnown(on: system) == true
     }
 
     /// A key named in the code.
@@ -608,6 +608,9 @@ public struct ActionStep: Hashable, Codable, Sendable {
     /// The item this step deletes, to be looked at again right before it goes: another one there, or another one chosen, and nothing is sent.
     /// Set by the loop, never decoded, as above. It only refuses.
     public var deletedItem: AskedDeletion.Item?
+    /// For opening an application: the next step only puts its window in a place, which needs the window and nothing that has the focus in it.
+    /// Set by the loop, never decoded, as above. It only waits for less.
+    public var isForItsWindow: Bool = false
 
     /// What this step takes out of a field, and what it puts in its place: a whole text of the assistant's, or the one stretch that changes
     /// in a text of the person's (`TextChange.difference`). Nil when it takes nothing away, as when a correction found nothing wrong.

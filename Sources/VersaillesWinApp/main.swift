@@ -51,9 +51,6 @@ fileprivate let freedom = SessionFreedom()
 @MainActor
 func showUpdate() {
     let text = UpdateText()
-    let status: String
-    if let refusal = updates.lastRefusal { status = text.refusal(refusal) }
-    else { status = text.status(updates.phase, restartsWhenFree: updates.restartsWhenFree, lastCheck: updates.lastCheck) }
     let title: String
     switch updates.phase {
     case let .ready(version): title = updates.restartsWhenFree ? text.restartsSoon : text.restart(version)
@@ -61,14 +58,7 @@ func showUpdate() {
     default: title = text.look
     }
     tray.show(update: title, updated: updates.updatedTo.map(text.updated))
-    let action: (String, String)
-    switch updates.phase {
-    case .checking, .downloading: action = ("", "")
-    case .ready: action = (updates.restartsWhenFree ? text.cancel : text.restartNow, "general.updates.restart")
-    case .available: action = (text.openPage, "general.updates.page")
-    default: action = (text.lookNow, "general.updates.look")
-    }
-    settings.showUpdates(status: status, action: action.0, actionId: action.1, automatic: updates.automatic, canReplace: updates.canReplace)
+    settings.show(updates)
 }
 
 MainActor.assumeIsolated {

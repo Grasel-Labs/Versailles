@@ -27,7 +27,11 @@ struct MacFoldersAndSettingsTests {
 
     private func evaluate(_ text: String, system: HostSystem = .mac, on snapshot: AccessibilitySnapshot? = nil) -> FastPathDecision {
         var config = FastPathConfig.default
-        config.systemFolders = system == .mac ? FastPathConfig.macSystemFolders(home: Self.home) : FastPathConfig.windowsSystemFolders
+        config.systemFolders = switch system {
+        case .mac: FastPathConfig.macSystemFolders(home: Self.home)
+        case .windows: FastPathConfig.windowsSystemFolders
+        case .linux: ["musicas": "Músicas", "music": "Músicas"]
+        }
         let now = Date()
         return FastPathEngine(config: config, appResolver: Apps(), system: system).evaluate(
             transcript: Transcript(id: UUID(), text: text, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now,
@@ -47,6 +51,17 @@ struct MacFoldersAndSettingsTests {
     ])
     func folders(text: String, folder: String) {
         #expect(lines(evaluate(text)) == ["open-url file:///Users/ana/\(folder)/"], "\(text)")
+    }
+
+    /// The same words where a folder opens by its name, as on Linux: each system keeps its own way, and a question opens nothing.
+    @Test("One's own folder opens in the way of each system", arguments: [
+        ("abre a pasta minhas músicas", "Music", "Músicas"), ("open my music folder", "Music", "Músicas"),
+        ("abre a pasta minhas músicas?", nil, nil), ("open my music folder?", nil, nil),
+        ("abre a pasta minhas músicas antigas", nil, nil), ("open my old music folder", nil, nil),
+    ] as [(String, String?, String?)])
+    func ownFolder(text: String, onTheMac: String?, onLinux: String?) {
+        #expect(lines(evaluate(text)) == (onTheMac.map { ["open-url file:///Users/ana/\($0)/"] } ?? []), "\(text)")
+        #expect(lines(evaluate(text, system: .linux)) == (onLinux.map { ["open \"\($0)\""] } ?? []), "\(text)")
     }
 
     @Test("The folders with a key keep it", arguments: ["abre a pasta Downloads", "open the Documents folder", "abre a pasta Mesa"])

@@ -64,10 +64,10 @@ struct ThinkingChoiceTests {
         // A question: sorted by a bare word, then answered or searched.
         for note in ["\n  # fact\n", "\n  # screen\n", "\n  # changes\n"] { #expect(text.contains(note)) }
         #expect(!text.contains("Emit only plan lines"), "the note line is not a plan line")
-        for (isWindows, most) in [(false, 5_000), (true, 6_100)] {
-            let builder = PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: isWindows))
+        for (isWindows, isLinux, most) in [(false, false, 5_000), (true, false, 6_100), (false, true, 6_100)] {
+            let builder = PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: isWindows, isLinux: isLinux))
             let bytes = system(builder.makeRequest(transcript: Fixtures.transcript("abre a aba do meio"), snapshot: Fixtures.snapshot(), canTurnThinkingOff: true)).utf8.count
-            #expect(bytes <= most, "\(bytes) bytes, Windows: \(isWindows)")
+            #expect(bytes <= most, "\(bytes) bytes, Windows: \(isWindows), Linux: \(isLinux)")
         }
     }
 

@@ -23,6 +23,20 @@ public extension Notification.Name {
 
 /// General: the app and the computer.
 extension WindowsSettings {
+    /// What this page shows of the updates now.
+    @MainActor public func show(_ updates: UpdateModel) {
+        let words = UpdateText(preferredLanguages: languages)
+        let status = updates.lastRefusal.map(words.refusal)
+            ?? words.status(updates.phase, restartsWhenFree: updates.restartsWhenFree, lastCheck: updates.lastCheck)
+        let action = switch updates.phase {
+        case .checking, .downloading, .installing, .installed: ("", "")
+        case .ready: (updates.restartsWhenFree ? words.cancel : HostSystem.current == .linux ? words.install : words.restartNow, "general.updates.restart")
+        case .available: (words.openPage, "general.updates.page")
+        default: (words.lookNow, "general.updates.look")
+        }
+        showUpdates(status: status, action: action.0, actionId: action.1, automatic: updates.automatic, canReplace: updates.canReplace)
+    }
+
     func takeGeneral(_ id: String, _ value: String) async -> Taken {
         switch id {
         case "general.welcome":

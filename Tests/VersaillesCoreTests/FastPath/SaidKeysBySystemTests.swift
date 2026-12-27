@@ -21,7 +21,12 @@ struct SaidKeysBySystemTests {
     func keys(said: String, onWindows: String, onTheMac: String) {
         #expect(step(said, on: .windows) == Action(line: "press \(onWindows)"), "\(said)")
         #expect(step(said, on: .mac) == Action(line: "press \(onTheMac)"), "\(said)")
+        #expect(step(said, on: .linux) == Action(line: "press \(onWindows)"), "\(said)")
     }
+
+    /// There ⌘M and ⌘H put the window away, which nobody asked for with these.
+    @Test(arguments: [("aperta control h", "ctrl+h"), ("aperta control m", "ctrl+m")])
+    func onLinux(said: String, line: String) { #expect(step(said, on: .linux) == Action(line: "press \(line)"), "\(said)") }
 
     @Test func backspaceIsAKeyThere() {
         #expect(step("aperta backspace", on: .windows) == Action(line: "press delete"))
@@ -54,7 +59,7 @@ struct SaidKeysBySystemTests {
         ("Aperta control d não", true, false), ("Aperta control t", false, false),
     ])
     func waitsForTheEnd(said: String, onWindows: Bool, onTheMac: Bool) {
-        for (system, waits) in [(HostSystem.windows, onWindows), (.mac, onTheMac)] {
+        for (system, waits) in [(HostSystem.windows, onWindows), (.linux, onWindows), (.mac, onTheMac)] {
             let clock = Clock()
             var live = LiveSpeechCoordinator(fastPath: FastPathEngine(system: system), now: { clock.instant })
             var requests = live.ingest(transcript(said + ", abre as notas.")) + live.poll()
@@ -68,7 +73,7 @@ struct SaidKeysBySystemTests {
     @Test("other words are not taken for them")
     func inThePlaceOfOthers() {
         for (said, onWindows, onTheMac) in [("aperta control d", true, false), ("aperta delete", true, true), ("aperta control b", false, false)] {
-            for (system, deletes) in [(HostSystem.windows, onWindows), (.mac, onTheMac)] {
+            for (system, deletes) in [(HostSystem.windows, onWindows), (.linux, onWindows), (.mac, onTheMac)] {
                 let decision = FastPathEngine(system: system).evaluate(transcript: transcript(said, final: true), sessionOpen: true, snapshot: nil, lastActionLine: nil)
                 #expect(decision.consequences(saying: said, on: system).contains(.deleteRecoverably) == deletes, "\(system) \(said)")
             }

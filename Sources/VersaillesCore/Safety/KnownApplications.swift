@@ -18,7 +18,16 @@ public enum KnownApplications {
         "com.mitchellh.ghostty",
         "org.alacritty", "io.alacritty",
         "co.zeit.hyper", "co.hypercare.hyper",
+        // Linux: the names of their desktop files.
+        "org.gnome.terminal", "org.gnome.console", "org.gnome.ptyxis", "org.gnome.ptyxis.devel", "app.devsuite.ptyxis",
+        "org.kde.konsole", "org.kde.yakuake", "com.gexperts.tilix", "org.wezfurlong.wezterm", "com.raggesilver.blackbox",
+        "org.codeberg.dnkl.foot", "foot", "footclient", "foot-server", "xterm", "uxterm", "debian-xterm", "debian-uxterm",
+        "terminator", "guake", "xfce4-terminal", "xfce4-terminal-emulator", "lxterminal", "qterminal", "rxvt", "urxvt",
+        "tabby", "rio", "cool-retro-term", "gnome-terminal", "gnome-terminal-server", "ptyxis", "kgx", "konsole", "tilix",
+        "io.elementary.terminal", "deepin-terminal", "mate-terminal",
     ]
+    /// The ones that only the name of their program tells.
+    private static let terminalProgramNamesOfLinux: Set<String> = ["st", "stterm", "wezterm-gui", "terminology", "blackbox-terminal"]
 
     /// The same on Windows, by the name of the executable ("powershell", "windowsterminal"), which is also how the application is called there.
     public static let terminalExecutableNames = terminalNamesEverywhere.union([
@@ -52,15 +61,22 @@ public enum KnownApplications {
         "shutdown", "logoff", "tsdiscon", "slidetoshutdown",
     ]
 
-    public static func isTerminal(_ bundleIdentifier: String?) -> Bool {
-        guard let id = bundleIdentifier?.lowercased() else { return false }
-        return terminalBundleIdentifiers.contains(id) || isExecutable(id, in: terminalExecutableNames)
+    public static func isTerminal(_ bundleIdentifier: String?, on system: HostSystem = .current) -> Bool {
+        guard let id = bundleIdentifier.map({ named($0, on: system) }) else { return false }
+        return terminalBundleIdentifiers.contains(id) || isExecutable(id, in: terminalExecutableNames, on: system)
+            || system == .linux && (terminalNamesEverywhere.contains(id) || terminalProgramNamesOfLinux.contains(id))
+    }
+
+    /// `identifier` as the lists have it. On Linux a program without a desktop file goes by the path of its file, `/usr/bin/xterm`: its last part.
+    private static func named(_ identifier: String, on system: HostSystem) -> String {
+        let id = identifier.lowercased()
+        return system == .linux && id.hasPrefix("/") ? id.split(separator: "/").last.map(String.init) ?? id : id
     }
 
     /// The same, also by the displayed name, for an app whose identifier could not be read.
     public static func isTerminal(app: AppRef?, on system: HostSystem = .current) -> Bool {
         guard let app else { return false }
-        return isTerminal(app.bundleID) || terminals(on: system).contains(app.name.lowercased())
+        return isTerminal(app.bundleID, on: system) || terminals(on: system).contains(app.name.lowercased())
     }
 
     private static let codeEditorBundleIdentifiers: Set<String> = [
@@ -72,18 +88,25 @@ public enum KnownApplications {
         "rubymine64", "datagrip64", "rustrover64", "studio64", "sublime_text", "devenv", "notepad++",
     ]
 
+    /// The same on Linux, by the names of their desktop files or of their programs. A snap says its own name first: `code_code`.
+    private static let codeEditorNamesOfLinux: Set<String> = [
+        "code", "code_code", "code-insiders", "code-oss", "com.visualstudio.code", "codium", "codium_codium", "vscodium", "com.vscodium.codium", "cursor",
+        "windsurf", "zed", "sublime_text", "com.sublimetext.three", "android-studio", "org.gnome.builder", "org.kde.kate", "org.kde.kdevelop", "geany",
+    ]
+
     /// An editor of code: a terminal may be open beside the text, and a cut with nothing selected takes the whole line.
-    public static func isCodeEditor(_ bundleIdentifier: String?) -> Bool {
-        guard let id = bundleIdentifier?.lowercased() else { return false }
+    public static func isCodeEditor(_ bundleIdentifier: String?, on system: HostSystem = .current) -> Bool {
+        guard let id = bundleIdentifier.map({ named($0, on: system) }) else { return false }
         return codeEditorBundleIdentifiers.contains(id) || id.hasPrefix("com.jetbrains.") || isExecutable(id, in: codeEditorExecutableNames)
+            || system == .linux && (codeEditorNamesOfLinux.contains(id) || id.hasPrefix("jetbrains-"))
     }
 
     /// A terminal or an app that runs scripts or automations.
-    public static func runsCommands(_ bundleIdentifier: String?) -> Bool {
+    public static func runsCommands(_ bundleIdentifier: String?, on system: HostSystem = .current) -> Bool {
         guard let id = bundleIdentifier?.lowercased() else { return false }
-        return isTerminal(id)
+        return isTerminal(id, on: system)
             || scriptRunnerBundleIdentifiers.contains(id)
-            || isExecutable(id, in: scriptRunnerExecutableNames)
+            || isExecutable(id, in: scriptRunnerExecutableNames, on: system)
     }
 
     /// Whether `identifier`, in lowercase, is of one of these executables. On Windows what reaches the gate is a resolved path
@@ -149,9 +172,10 @@ public enum KnownApplications {
     }
 
     /// Whether `identifier` is of the calculator that comes with the system, by where it lives and never by its name: another one, or one on
-    /// a page, may do anything with a key.
-    static func isSystemCalculator(_ identifier: String?) -> Bool {
+    /// a page, may do anything with a key. On Linux it is the one of GNOME, by its desktop file: the package's and Flatpak's, or the snap's.
+    package static func isSystemCalculator(_ identifier: String?, on system: HostSystem = .current) -> Bool {
         guard let id = identifier?.lowercased() else { return false }
+        if system == .linux { return ["org.gnome.calculator", "gnome-calculator_gnome-calculator", "/usr/bin/gnome-calculator"].contains(id) }
         if id == "com.apple.calculator" { return true }
         if isSystemStoreProgram(id) { return id.contains(#"\windowsapps\microsoft.windowscalculator_"#) }
         return comesWithWindows(id) && ["calc", "win32calc"].contains(executableName(id, on: .windows) ?? "")
@@ -179,14 +203,74 @@ public enum KnownApplications {
         "bdeunlock",
     ]
 
+    /// The same on Linux, by the names of their desktop files or of their programs: the windows through which an application is let out of its box
+    /// (`xdg-desktop-portal-gnome`), what Ubuntu asks before a snap goes on, and the ones that want the password of a key, of a server or of the
+    /// administrator. What GNOME asks by itself never gets this far: nothing is done meanwhile.
+    package static func isSecurityDialogOfLinux(_ bundleIdentifier: String?, on system: HostSystem = .current) -> Bool {
+        guard system == .linux, let id = bundleIdentifier.map({ named($0, on: system) }) else { return false }
+        return securityDialogNamesOfLinux.contains(id) || securityDialogPrefixesOfLinux.contains(where: id.hasPrefix)
+    }
+
+    private static let securityDialogPrefixesOfLinux = [
+        "xdg-desktop-portal-", "org.freedesktop.impl.portal.", "prompting-client_", "desktop-security-center_", "pinentry-", "org.gnupg.pinentry-",
+    ]
+    private static let securityDialogNamesOfLinux: Set<String> = [
+        "prompting_client_ui", "security_center", "pinentry",
+        "ssh-askpass", "x11-ssh-askpass", "sshaskpass", "gnome-ssh-askpass", "ksshaskpass", "org.kde.ksshaskpass", "lxqt-openssh-askpass",
+        "gcr-prompter", "gcr-ssh-askpass", "gcr4-ssh-askpass",
+        "lxpolkit", "xfce-polkit", "lxqt-policykit-agent", "polkit-mate-authentication-agent-1", "polkit-gnome-authentication-agent-1",
+        "polkit-kde-authentication-agent-1", "org.kde.polkit-kde-authentication-agent-1",
+    ]
+
+    /// The tools that change the system on Linux, by the names of their desktop files.
+    public static let systemToolDesktopNames: Set<String> = [
+        "org.gnome.settings", "gnome-control-center", "org.gnome.diskutility", "gparted", "org.gnome.tweaks",
+        "ca.desrt.dconf-editor", "software-properties-gtk", "software-properties-drivers", "software-properties-livepatch",
+        "org.gnome.extensions", "com.mattjakeman.extensionmanager", "org.gnome.firmware", "nm-connection-editor",
+        "nvidia-settings", "gufw", "timeshift-gtk", "org.kde.partitionmanager", "firmware-updater_firmware-updater",
+        "gnome-language-selector", "system-config-printer",
+    ]
+
+    /// The ones whose program is called something else.
+    private static let systemToolProgramNamesOfLinux: Set<String> = [
+        "gnome-disks", "gpartedbin", "gnome-tweaks", "dconf-editor", "gnome-extensions-app", "extension-manager", "gnome-firmware", "partitionmanager",
+        "systemsettings", "org.kde.systemsettings",
+    ]
+
+    /// A tool that changes machine-wide settings, by an identifier in any of the systems.
+    public static func isSystemTool(_ identifier: String?, on system: HostSystem = .current) -> Bool {
+        guard let id = identifier.map({ named($0, on: system) }) else { return false }
+        return systemToolDesktopNames.contains(id) || isExecutable(id, in: systemToolExecutableNames, on: system)
+            || system == .linux && systemToolProgramNamesOfLinux.contains(id)
+    }
+
+    /// Where Linux installs programs from, by the names of their desktop files.
+    public static let installerDesktopNames: Set<String> = [
+        "snap-store_snap-store", "snap-store_ubuntu-software", "org.gnome.software", "org.kde.discover", "gdebi", "gdebi-gtk",
+        "synaptic", "com.github.donadigo.eddy", "update-manager", "io.elementary.appcenter",
+    ]
+
+    /// One of them, also by the path of its program.
+    static func isInstaller(_ identifier: String, on system: HostSystem = .current) -> Bool {
+        let id = named(identifier, on: system)
+        return installerDesktopNames.contains(id) || system == .linux && ["gnome-software", "plasma-discover", "snap-store"].contains(id)
+    }
+
     // MARK: Password managers
 
-    public static let passwordManagerBundleIdentifiers: Set<String> = ["com.apple.passwords"]
+    public static let passwordManagerBundleIdentifiers: Set<String> = [
+        "com.apple.passwords",
+        // Linux: the keyring of GNOME, the one of KDE and what keeps the codes of two steps.
+        "org.gnome.seahorse.application", "org.gnome.seahorse", "org.gnome.world.secrets", "org.gnome.passwordsafe",
+        "org.kde.kwalletmanager", "org.kde.kwalletmanager5", "com.belmoussaoui.authenticator", "com.yubico.yubioath",
+    ]
 
     /// Pieces of a bundle identifier that name a password manager, in any vendor's prefix.
     public static let passwordManagerBundleNeedles: [String] = [
         "1password", "onepassword", "bitwarden", "lastpass", "dashlane", "keepass", "keychain",
     ]
+    /// The ones that also name one on Linux.
+    private static let passwordManagerDesktopNeedles = ["enpass", "nordpass", "proton-pass", "protonpass"]
 
     public static let passwordManagerNames: Set<String> = [
         "1password", "bitwarden", "lastpass", "dashlane", "keychain access", "passwords", "senhas",
@@ -195,6 +279,7 @@ public enum KnownApplications {
     public static func isPasswordManager(_ bundleIdentifier: String?) -> Bool {
         guard let id = bundleIdentifier?.lowercased() else { return false }
         return passwordManagerBundleIdentifiers.contains(id) || passwordManagerBundleNeedles.contains { id.contains($0) }
+            || HostSystem.current == .linux && passwordManagerDesktopNeedles.contains { id.contains($0) }
     }
 
     /// The same, also by the displayed name, for an app whose identifier says nothing.
@@ -218,15 +303,41 @@ public enum KnownApplications {
         "duckduckgo", "thorium", "floorp", "iexplore",
     ]
 
-    /// The system's file manager: the Finder, or the Explorer of Windows. It never quits.
-    /// The one of Windows, which its program calls "explorer" in any language.
-    package static func isExplorer(_ bundleIdentifier: String?) -> Bool {
-        bundleIdentifier.map { $0.lowercased() != "com.apple.finder" && isFileManager($0) } == true
+    /// The same families on Linux, by the names of their desktop files. A snap says its own name first: `firefox_firefox`.
+    public static let browserDesktopNames: Set<String> = [
+        "firefox", "firefox-esr", "firefox_firefox", "google-chrome", "google-chrome-beta", "google-chrome-unstable", "chromium",
+        "chromium_chromium", "microsoft-edge", "microsoft-edge-beta", "microsoft-edge-dev", "com.microsoft.edge", "brave_brave",
+        "vivaldi-stable", "vivaldi-snapshot", "opera", "opera_opera", "com.opera.opera", "org.gnome.epiphany", "librewolf",
+        "io.gitlab.librewolf-community", "org.kde.falkon", "org.kde.konqueror", "net.waterfox.waterfox", "waterfox", "zen",
+        "one.ablaze.floorp", "io.github.ungoogled_software.ungoogled_chromium", "midori", "thorium",
+    ]
+
+    /// A browser of Linux without a desktop file of its own: one taken out of its archive, by the name of its program, or a site that one installed as
+    /// an application, `chrome-<32 letters>-Default` or `chrome-mail.example.com__-Default`.
+    private static func isLooseBrowser(_ identifier: String) -> Bool {
+        if identifier.hasPrefix("/") {
+            let name = named(identifier, on: .linux)
+            return browserExecutableNames.contains(name) || browserDesktopNames.contains(name) || ["firefox-bin", "epiphany", "epiphany-browser", "falkon", "konqueror"].contains(name)
+        }
+        let parts = identifier.split(separator: "-", maxSplits: 1)
+        guard parts.count == 2, ["chrome", "chromium", "msedge", "brave", "vivaldi", "opera"].contains(parts[0]) else { return false }
+        return parts[1].hasSuffix("-default") || parts[1].contains("-profile_") || parts[1].contains("-profile ")
     }
 
+    /// The file managers of Linux, by the names of their desktop files.
+    public static let fileManagerDesktopNames: Set<String> = [
+        "org.gnome.nautilus", "org.kde.dolphin", "nemo", "thunar", "pcmanfm", "pcmanfm-qt", "io.elementary.files", "caja",
+    ]
+
+    /// The one of Windows, which its program calls "explorer" in any language.
+    package static func isExplorer(_ bundleIdentifier: String?) -> Bool {
+        bundleIdentifier.map { $0.lowercased().hasSuffix(".exe") && isFileManager($0) } == true
+    }
+
+    /// The system's file manager: the Finder, the Explorer of Windows, or the one of the Linux desktop. It never quits.
     public static func isFileManager(_ bundleIdentifier: String?) -> Bool {
         guard let id = bundleIdentifier?.lowercased() else { return false }
-        return id == "com.apple.finder" || id.hasSuffix(".exe") && isExecutable(id, in: ["explorer"])
+        return id == "com.apple.finder" || fileManagerDesktopNames.contains(id) || id.hasSuffix(".exe") && isExecutable(id, in: ["explorer"])
     }
 
     /// The applications of e-mail on Windows. In them Ctrl+D deletes what is open, and Alt+S sends it.
@@ -238,6 +349,32 @@ public enum KnownApplications {
         guard let id = bundleIdentifier?.lowercased() else { return false }
         return isExecutable(id, in: mailExecutableNames)
     }
+
+    /// The ones of Linux, by the names of their desktop files and of their programs. In Evolution Ctrl+D deletes the message.
+    private static let mailNamesOfLinux: Set<String> = [
+        "org.gnome.evolution", "evolution", "org.gnome.geary", "geary", "thunderbird", "thunderbird-bin", "thunderbird_thunderbird", "org.mozilla.thunderbird",
+        "eu.betterbird.betterbird", "betterbird", "org.kde.kmail2", "org.kde.kmail", "kmail", "org.kde.kontact", "kontact", "claws-mail", "org.claws_mail.claws-mail",
+        "mailspring", "mailspring_mailspring", "com.getmailspring.mailspring", "sylpheed", "balsa", "org.desktop.balsa", "io.elementary.mail", "trojita",
+        "bluemail", "bluemail_bluemail", "me.bluemail.bluemail", "tutanota-desktop", "com.tutanota.tutanota", "proton-mail",
+    ]
+
+    /// An application of e-mail of `system`; on the Mac the keys that need to know it say which by themselves.
+    static func isMail(_ identifier: String?, on system: HostSystem) -> Bool {
+        guard system == .linux else { return isMailOfWindows(identifier) }
+        return identifier.map { mailNamesOfLinux.contains(named($0, on: system)) } == true
+    }
+
+    /// The same for the spreadsheets, where Ctrl+D copies the cell above. The whole LibreOffice may answer for its own.
+    static func isSpreadsheet(_ identifier: String?, on system: HostSystem) -> Bool {
+        guard system == .linux else { return isSpreadsheetOfWindows(identifier) }
+        return identifier.map { spreadsheetNamesOfLinux.contains(named($0, on: system)) } == true
+    }
+
+    private static let spreadsheetNamesOfLinux: Set<String> = [
+        "libreoffice-calc", "org.libreoffice.libreoffice.calc", "org.libreoffice.libreoffice", "libreoffice_calc", "libreoffice-startcenter", "soffice", "soffice.bin",
+        "org.gnumeric.gnumeric", "gnumeric", "org.kde.calligrasheets", "org.kde.calligra.sheets", "calligrasheets", "onlyoffice-desktopeditors",
+        "org.onlyoffice.desktopeditors", "onlyoffice-desktopeditors_onlyoffice-desktopeditors", "wps-office-et", "et",
+    ]
 
     /// The spreadsheets of Windows, where Ctrl+D copies the cell above.
     static func isSpreadsheetOfWindows(_ bundleIdentifier: String?) -> Bool {
@@ -268,10 +405,11 @@ public enum KnownApplications {
     /// A browser by bundle identifier: a known family, or the generic rule that a component of the identifier
     /// is or ends with "browser" (`com.ardia.browser`, `app.zen-browser.zen`, a new one tomorrow). An app
     /// wrongly taken as a browser only makes the gate stricter (its fields count as connected).
-    public static func isBrowser(_ bundleIdentifier: String?) -> Bool {
+    public static func isBrowser(_ bundleIdentifier: String?, on system: HostSystem = .current) -> Bool {
         guard let id = bundleIdentifier?.lowercased(), !id.isEmpty else { return false }
-        if browserBundlePrefixes.contains(where: { id.hasPrefix($0) }) { return true }
+        if browserBundlePrefixes.contains(where: { id.hasPrefix($0) }) || browserDesktopNames.contains(id) { return true }
         if id.hasSuffix(".exe"), isExecutable(id, in: browserExecutableNames) { return true }
+        if system == .linux, isLooseBrowser(id) { return true }
         return id.split(separator: ".").contains { $0.hasSuffix("browser") }
     }
 }

@@ -1,0 +1,1 @@
+../../VersaillesMac/Updates/UpdateText.swift

@@ -1,6 +1,6 @@
 import Foundation
 
-/// What a key does on Windows, by the name of the key that does the same on the Mac.
+/// What a key does on Windows and on Linux, whose keyboard is the same one, by the name of the key that does the same on the Mac.
 ///
 /// The rules of the gate know a key by what it does on the Mac: ⌘W closes, ⌘Return sends, ⌘Delete puts an item in the Trash. On
 /// Windows the same letters may do something else: Ctrl+D deletes a file in the Explorer, Alt+← leaves the page, Enter opens the
@@ -22,10 +22,13 @@ extension KeyCombo {
         }
     }
 
-    /// Whether it may delete the item it lands on, for who does not know yet where that is: the delete keys, and on Windows Ctrl+D.
+    /// The same for one written on Linux. There ⌘M and ⌘H put the window away, and in an application Ctrl+M and Ctrl+H are other commands.
+    package var fromLinux: KeyCombo { modifiers == [.control] && ["m", "h"].contains(key) ? self : fromWindows }
+
+    /// Whether it may delete the item it lands on, for who does not know yet where that is: the delete keys and, off the Mac, Ctrl+D.
     package func mayDelete(on system: HostSystem = .current) -> Bool {
         if ["delete", "forward-delete"].contains(key) { return true }
-        return system == .windows && key == "d" && !modifiers.isDisjoint(with: [.command, .control])
+        return system != .mac && key == "d" && !modifiers.isDisjoint(with: [.command, .control])
     }
 
     /// The key of the Mac that does what this one does at `target`; this one itself on the Mac.
@@ -33,16 +36,27 @@ extension KeyCombo {
     /// A key that does nothing known keeps its own name, and the gate asks about it as about any other. In doubt between two, the one
     /// that asks more.
     public func meaning(at target: TargetContext) -> KeyCombo {
+        // GNOME shows every window with it, as the Mac does with ⌃↑.
+        if target.system == .linux, self == KeyCombo(.startMenu) { return with("up", [.control]) }
         // The desktop, the Start menu and the sound have keys of their own, with no other name.
-        guard target.system == .windows, !SuspiciousPagePolicy.isSystemKey(self) else { return self }
-        let chord = typedOnWindows, app = target.app?.bundleID
+        guard target.system != .mac, !SuspiciousPagePolicy.isSystemKey(self) else { return self }
+        let isLinux = target.system == .linux
+        // GNOME takes these before any application does, and puts the window where the Mac's own keys put it. Ctrl+M and Ctrl+H are for the
+        // application, and in none of them what those letters do with ⌘.
+        if isLinux, isTypedWithSuper || modifiers == [.control] && ["m", "h"].contains(key) { return self }
+        let chord = isLinux ? typedOnLinux : typedOnWindows, app = target.app?.bundleID
         // ⌘ and Control are the same key there, and fn is none.
         var held = chord.modifiers.subtracting([.function])
         if held.remove(.command) != nil { held.insert(.control) }
         let isInText = RiskClassifier.isTextInput(target.element)
-        let isInFiles = KnownApplications.isFileManager(app), isMail = KnownApplications.isMailOfWindows(app)
+        let isInFiles = KnownApplications.isFileManager(app), isMail = KnownApplications.isMail(app, on: target.system)
 
         switch (chord.key, held) {
+        // The file managers of Linux keep the folder among the favourites with it.
+        case ("d", [.control]) where isLinux && isInFiles: return with("d", [.control])
+        // GNOME ends the session a minute after it, unless somebody says no; and the next desktop, which it takes before any application.
+        case ("forward-delete", [.control, .option]) where isLinux: return with("escape", [.command, .option])
+        case ("left", [.control, .option]) where isLinux, ("right", [.control, .option]) where isLinux: return with(chord.key, [.control])
         case ("f4", [.option]): return with("q", [.command])
         case ("f4", [.control]): return with("w", [.command])
         // The list of what is running, where it is ended.
@@ -58,16 +72,16 @@ extension KeyCombo {
         case ("forward-delete", [.control]): return isInText ? with("forward-delete", [.option]) : with("delete", [.command])
         case ("delete", [.control]): return isInText ? with("delete", [.option]) : with("delete", [.command])
         // The lines chosen in a spreadsheet, where it is not the size of the picture.
-        case ("minus", [.control]) where !isInText && KnownApplications.isSpreadsheetOfWindows(app): return with("delete", [.command])
+        case ("minus", [.control]) where !isInText && KnownApplications.isSpreadsheet(app, on: target.system): return with("delete", [.command])
 
-        // In the Explorer Backspace goes back, Alt+↑ goes to the folder around, Enter opens, Alt+Enter tells about the item, F2 lets its name be
-        // written and Alt+P shows what is in it.
+        // In the Explorer, and in the file managers of Linux, Backspace goes back, Alt+↑ goes to the folder around, Enter opens, Alt+Enter tells
+        // about the item and F2 lets its name be written. In the Explorer Alt+P shows what is in it.
         case ("delete", []) where isInFiles && !isInText && target.element != nil: return with("left-bracket", [.command])
         case ("up", [.option]) where isInFiles: return with("up", [.command])
         case ("return", []) where isInFiles && target.isAnItemAlone: return with("o", [.command])
         case ("return", [.option]) where isInFiles && target.isAnItemAlone: return with("i", [.command])
         case ("f2", []) where isInFiles && target.isAnItemAlone: return with("return", [])
-        case ("p", [.option]) where isInFiles && target.isAnItemAlone: return with("y", [.command])
+        case ("p", [.option]) where !isLinux && isInFiles && target.isAnItemAlone: return with("y", [.command])
 
         // Alt+← and Alt+→ go through the pages, from inside a field too.
         case ("left", [.option]): return with("left-bracket", [.command])
@@ -127,10 +141,10 @@ extension TargetContext {
     /// Whether the person said the keys of `combo`, by the names they have on their keyboard.
     func isDictated(_ combo: KeyCombo, by intent: RequestIntent) -> Bool { intent.dictates(pressed ?? combo, on: system) }
 
-    /// On Windows a letter by itself presses the button of a dialog or of an installer that has it underlined, or picks the command of an open
+    /// On Windows and on Linux a letter by itself presses the button of a dialog or of an installer that has it underlined, or picks the command of an open
     /// menu; with Alt, from inside a field too. Nothing that was read says which one it is. In a list the letter goes to the name that starts with it.
     func answersToALetter(_ action: Action) -> Bool {
-        guard system == .windows, !isInsidePage else { return false }
+        guard system != .mac, !isInsidePage else { return false }
         let holdsAlt: Bool
         switch action {
         case let .press(combo):
@@ -152,10 +166,10 @@ extension TargetContext {
     /// An item of a list that may be deleted by itself: not a line of a page, nor a cell of a spreadsheet, where Ctrl+D copies the one above.
     fileprivate var isAnItemOfAList: Bool {
         [.row, .cell].contains(element?.role) && !isWebPage && !surroundings.isACellOfATable
-            && !KnownApplications.isSpreadsheetOfWindows(app?.bundleID)
+            && !KnownApplications.isSpreadsheet(app?.bundleID, on: system)
     }
 
-    /// An item of the Explorer with nothing over it that takes the key for a button.
+    /// An item of the file manager with nothing over it that takes the key for a button.
     fileprivate var isAnItemAlone: Bool {
         guard let role = element?.role else { return false }
         return [.list, .row, .cell, .image].contains(role) && sensitiveFlows.isEmpty && dialogText == nil && !isInsideNotice

@@ -1,0 +1,1 @@
+../../VersaillesWindows/WindowsWakeTestSnapshot.swift

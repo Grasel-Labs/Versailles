@@ -27,10 +27,11 @@ struct GeneralSettingsView: View {
 
     @ViewBuilder private func action(_ text: UpdateText) -> some View {
         switch updates.phase {
-        case .checking, .downloading: MareProgress()
+        case .checking, .downloading, .installing: MareProgress()
         case .ready:
             Button(updates.restartsWhenFree ? text.cancel : text.restartNow, action: updates.restart)
         case let .available(version): Button(text.openPage) { updates.openChanges(of: version) }
+        case .installed: EmptyView()
         case .idle, .upToDate, .failed, .waiting: Button(text.lookNow, action: updates.check)
         }
     }

@@ -306,6 +306,10 @@ extension CommandGrammar {
         }
         guard let name else { return nil }
         let spoken = Self.withoutPossessive(Array(name)).joined(separator: " ")
+        // The file manager of Linux has no such shortcuts: the folder itself is what opens, by its name.
+        if system == .linux {
+            return isAskedBack ? .noMatch(.openEndedTask) : config.systemFolders[spoken].map { .local([.openApplication(name: $0)]) } ?? .noMatch(.openEndedTask)
+        }
         if !isAskedBack, let address = config.systemFolders[spoken].flatMap(URL.init(string:)) { return .local([.openURL(address)]) }
         guard let folder = Self.folderShortcuts.first(where: { $0.names.contains(spoken) }),
               let combo = try? KeyCombo(key: folder.key, modifiers: folder.modifiers) else {

@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import VersaillesCore
 @testable import VersaillesRuntime
 import VersaillesTestSupport
 
@@ -112,6 +113,16 @@ struct WakeSettingsTests {
             + (1...10).map { "Nome\($0)" })
         #expect(Array(settings.phrases.prefix(2)) == ["Versailles", "Oi Versailles"])
         #expect(settings.phrases.count == WakeSettings.maximumPhrases)
+    }
+
+    @Test func eachSystemHasItsOwnSignOfAnOpenMicrophone() {
+        let said = [HostSystem.mac, .windows, .linux].map { system in
+            ["pt-BR", "en-US"].map { WakeSettingsText.explanation(preferredLanguages: [$0], on: system) }
+        }
+        #expect(said[2][0].contains("GNOME mostra um microfone no alto da tela") && said[2][1].contains("GNOME shows a microphone at the top of the screen"))
+        for (of, name) in ["macOS", "Windows", "GNOME"].enumerated() {
+            for (index, texts) in said.enumerated() { #expect(texts.allSatisfy { $0.contains(name) == (index == of) }) }
+        }
     }
 
     @Test func settingsTextFollowsTheLanguageAndWarnsAboutTheMicrophone() {

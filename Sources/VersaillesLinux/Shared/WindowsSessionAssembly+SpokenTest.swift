@@ -1,0 +1,1 @@
+../../VersaillesWindows/WindowsSessionAssembly+SpokenTest.swift

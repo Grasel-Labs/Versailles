@@ -26,7 +26,7 @@ public enum DecisionKeyHelp {
         _ missing: Missing, preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current
     ) -> String {
         // An app that is always there, by the name the person sees.
-        let app = system == .windows ? ("Bloco de Notas", "Notepad") : ("Notas", "Notes")
+        let names = SystemNames.on(system), app = (names.notes, names.englishNotes)
         return switch missing {
         case .key:
             appText("Para entender pedidos, o Versailles precisa de uma chave do Jev, Gemini, OpenCode ou QuebraGalho. Sem ela, só comandos simples funcionam, como “abre o \(app.0)”.",

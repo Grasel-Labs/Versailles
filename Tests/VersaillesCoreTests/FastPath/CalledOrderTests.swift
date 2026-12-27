@@ -27,7 +27,7 @@ struct CalledOrderTests {
         let (bundle, focused): (String, ScreenElement?) = switch place {
         case .page: ("com.google.Chrome", nil)
         case .field: ("com.apple.TextEdit", field)
-        case .files: (system == .windows ? #"C:\Windows\explorer.exe"# : "com.apple.finder", row)
+        case .files: (system == .windows ? #"C:\Windows\explorer.exe"# : system == .linux ? "org.gnome.Nautilus" : "com.apple.finder", row)
         case .list: ("com.apple.mail", row)
         case .secret: ("com.google.Chrome", element("secret", .textField, "AXTextField", subrole: "AXSecureTextField", isFocused: true))
         case .terminal: (system == .windows ? #"C:\Windows\System32\cmd.exe"# : "com.apple.Terminal", field)
@@ -101,7 +101,8 @@ struct CalledOrderTests {
         for place in [Place.page, .files, .list] { #expect(keys(text, on: Self.screen(place)) == nil, "\(text) \(place)") }
     }
 
-    @Test func onlyWindowsCutsAFile() {
+    @Test func onlyTheMacDoesNotCutAFile() {
+        #expect(keys("recorta isso", on: Self.screen(.files, on: .linux), system: .linux) == "press cmd+x")
         #expect(keys("recorta isso", on: Self.screen(.files, on: .windows), system: .windows) == "press cmd+x")
         #expect(keys("recorta isso", on: Self.screen(.files)) == nil)
     }
@@ -145,6 +146,11 @@ struct CalledOrderTests {
         for editor in [#"C:\Programs\Microsoft VS Code\Code.exe"#, #"C:\Programs\Notepad++\notepad++.exe"#] {
             #expect(keys(text, on: screen(editor, nil), system: .windows) == nil, "\(text) \(editor)")
         }
+        // There Ctrl+C ends what runs in the terminal beside the text, as on Windows.
+        for editor in ["code", "com.visualstudio.code", "jetbrains-idea-ce", "org.gnome.Builder", "/usr/bin/geany"] {
+            #expect(keys(text, on: screen(editor, nil), system: .linux) == nil, "\(text) \(editor)")
+        }
+        #expect(keys(text, on: screen("org.gnome.TextEditor", nil), system: .linux) != nil)
     }
 
     // MARK: - The page and the song

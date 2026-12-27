@@ -57,6 +57,12 @@ public enum WindowsCommand: String, CaseIterable, Hashable, Sendable {
         [.windowTop, .windowBottom, .windowTopLeft, .windowTopRight, .windowBottomLeft, .windowBottomRight].contains(self)
     }
 
+    /// Whether a step may name it there. The shell of Linux has the first three, where the Start menu is the overview, and the places a Mac
+    /// names too.
+    package func isKnown(on system: HostSystem) -> Bool {
+        system == .windows || isOnAMac || system == .linux && [.printScreen, .showDesktop, .startMenu].contains(self)
+    }
+
     /// It is done to a window or to the session, and no key goes out.
     public var isDoneWithoutKeys: Bool { pressedWithTheWindowsKey == nil }
 

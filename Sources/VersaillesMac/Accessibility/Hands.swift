@@ -36,17 +36,23 @@ final class Hands: Sendable {
         var held = (0..<128).map(CGKeyCode.init).filter { CGEventSource.keyState(.hidSystemState, key: $0) }
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
+    private let read: @Sendable (inout State) -> Reading
+
+    /// `reading`: what stands in for the keys and the mouse of this Mac.
+    init(reading: (@Sendable () -> Reading)? = nil) {
+        if let reading { read = { _ in reading() } } else { read = Self.readTheMac }
+    }
 
     func haveTouched(_ window: @autoclosure () -> Rect?) -> Bool {
         // The window is asked outside of the lock, and only when it matters.
-        let reading = state.withLock { Self.read(&$0) }, frame = reading.press == nil ? nil : window()
+        let reading = state.withLock { read(&$0) }, frame = reading.press == nil ? nil : window()
         return state.withLock { state in
             state.memory.see(reading, window: frame)
             return state.memory.hasTouched
         }
     }
 
-    private static func read(_ state: inout State) -> Reading {
+    @Sendable private static func readTheMac(_ state: inout State) -> Reading {
         let since = state.since
         state.since = ContinuousClock.now
         func came(_ event: CGEventType) -> Bool {

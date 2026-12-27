@@ -294,7 +294,7 @@ extension WindowPlace {
             }
         }
         guard !Task.isCancelled, mayPress || movesFirst else { return false }
-        if mayPress, await menu.pressMenuItem(titledAnyOf: itemTitles, inSubmenuTitledAnyOf: Self.menuTitles, in: app, timeout: .milliseconds(800)) != .notPressed {
+        if mayPress, await press(app, by: menu) {
             await menu.watchWindow(of: app, goingTo: self)
             return true
         }
@@ -302,6 +302,11 @@ extension WindowPlace {
         guard !Task.isCancelled else { return isThere }
         let isKept = await menu.keepWindow(of: app, at: self, isThere: isThere)
         return isThere || isKept
+    }
+
+    /// The item of the Window menu for this place. False when nothing was pressed.
+    public func press(_ app: AppRef, by menu: any MenuCommandPressing) async -> Bool {
+        await menu.pressMenuItem(titledAnyOf: itemTitles, inSubmenuTitledAnyOf: Self.menuTitles, in: app, timeout: .milliseconds(800)) != .notPressed
     }
 
     /// An item that was pressed may do nothing, and a window may stop on its way: one that is not there is moved by itself. False when that failed too, and nil

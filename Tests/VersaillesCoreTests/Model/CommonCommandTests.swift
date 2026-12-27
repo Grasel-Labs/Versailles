@@ -22,6 +22,23 @@ struct CommonCommandTests {
         (.sendMail, "cmd+shift+d", ["cmd+return"]),
     ]
 
+    /// The ones of GNOME, by what goes down there. None where no key does it.
+    static let ofLinux: [CommonCommand: [String]] = [
+        .redo: ["cmd+shift+z"], .lineStart: ["home"], .lineEnd: ["end"], .previousWord: ["cmd+left"], .nextWord: ["cmd+right"], .deleteWord: ["ctrl+delete"],
+        .renameFile: ["f2"], .openItem: ["return"], .folderAround: ["opt+up"], .duplicateFile: ["cmd+c", "cmd+v"], .properties: ["opt+return"], .previewFile: ["space"],
+        .deleteItem: ["forward-delete"], .eraseItem: ["cmd+opt+delete"], .hideApp: ["cmd+h"], .minimizeWindow: ["cmd+m"], .maximizeWindow: ["ctrl+fn+f"],
+        .windowLeft: ["ctrl+fn+left"], .windowRight: ["ctrl+fn+right"], .windowTop: ["window-top"], .windowBottom: ["window-bottom"],
+        .windowTopLeft: ["window-top-left"], .windowTopRight: ["window-top-right"], .windowBottomLeft: ["window-bottom-left"], .windowBottomRight: ["window-bottom-right"],
+        .allWindows: ["start-menu"], .desktopLeft: ["ctrl+opt+left"], .desktopRight: ["ctrl+opt+right"],
+        .switchApp: ["opt+tab"], .forceQuit: [], .lockScreen: [], .search: ["start-menu"], .captureArea: [], .captureScreen: ["print-screen"], .emoji: ["cmd+period"],
+        .sendMail: ["cmd+return"],
+    ]
+
+    @Test func everyCommandHasItsKeyOnLinux() {
+        #expect(Self.ofLinux.count == CommonCommand.allCases.count)
+        for (command, lines) in Self.ofLinux { #expect(command.keys(on: .linux) == lines.map { Self.key($0, on: .linux) }, "\(command)") }
+    }
+
     private static func key(_ line: String, on system: HostSystem) -> KeyCombo? {
         if case let .press(combo)? = Action(line: "press \(line)", on: system) { combo } else { nil }
     }
@@ -38,7 +55,7 @@ struct CommonCommandTests {
     @Test(arguments: [("maximiza essa janela", CommonCommand.maximizeWindow), ("maximiza esta janela", .maximizeWindow), ("Maximize essa janela.", .maximizeWindow),
                       ("minimiza essa janela", .minimizeWindow), ("minimiza a janela", .minimizeWindow), ("Minimize essa janela.", .minimizeWindow)])
     func theWindowInFrontIsSaidInBothWays(_ request: String, _ command: CommonCommand) {
-        for system in [HostSystem.mac, .windows] {
+        for system in HostSystem.allCases {
             #expect(Self.done(request, on: system) == command.keys(on: system).map(Action.press), "\(system)")
             #expect(Self.done("não " + request, on: system).isEmpty, "\(system)")
         }
@@ -65,6 +82,17 @@ struct CommonCommandTests {
         for (command, wrong) in [(CommonCommand.renameFile, "return"), (.duplicateFile, "cmd+d"), (.hideApp, "cmd+h"), (.minimizeWindow, "cmd+m"), (.lockScreen, "ctrl+cmd+q")] {
             #expect(!command.keys(on: .windows).contains { $0 == Self.key(wrong, on: .windows) }, "\(command)")
         }
+        for (command, wrong) in [(CommonCommand.renameFile, "return"), (.duplicateFile, "cmd+d"), (.maximizeWindow, "ctrl+cmd+f"), (.openItem, "cmd+down")] {
+            #expect(!command.keys(on: .linux).contains { $0 == Self.key(wrong, on: .linux) }, "\(command)")
+        }
+    }
+
+    /// Super+H does both there, and Ctrl+H and Ctrl+M are other commands: a window is never put away by a key that the application hears.
+    @Test func theWindowsOfLinuxGoWithSuper() throws {
+        for command in [CommonCommand.hideApp, .minimizeWindow, .maximizeWindow, .windowLeft, .windowRight, .allWindows] {
+            #expect(command.keys(on: .linux).allSatisfy { $0.isTypedWithSuper }, "\(command)")
+        }
+        for (key, held) in [("h", Modifier.control), ("m", .control), ("f", .command), ("left", .command)] { #expect(try !KeyCombo(key: key, modifiers: [held]).isTypedWithSuper) }
     }
 
     /// The table is for what was asked for. A key that somebody wrote is that key: Ctrl+H stays the history, and the gate judges it as such.

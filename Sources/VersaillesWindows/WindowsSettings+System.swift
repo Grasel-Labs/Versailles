@@ -112,6 +112,8 @@ extension WindowsSettings {
                         UINT(MB_OK) | UINT(MB_ICONWARNING) | UINT(MB_SETFOREGROUND) | UINT(MB_TOPMOST))
     }
 
+    static let missing: Set<Outside.Missing> = []
+
     static func copyText(_ text: String) -> Bool {
         let units = Array(text.utf16) + [0]
         let byteCount = units.count * MemoryLayout<WCHAR>.stride
@@ -146,8 +148,17 @@ extension WindowsSettings {
 
     func text(_ portuguese: String, _ english: String) -> String { appText(portuguese, english, preferredLanguages: languages) }
 
+    /// Windows shows only how loud its microphone hears.
+    var ownMicrophoneLines: [SettingsLine] { [] }
+
     /// What only this system has, at the end of a page: here, nothing.
     func ownLines(of section: SettingsSection) -> [SettingsLine] { [] }
+
+    /// Settings opens on the list of the providers here.
+    func openOnTheMain() async {}
+
+    /// If the editor of a provider has around it what the list has.
+    var editsWithinTheList: Bool { false }
 
     func takeOwn(_ id: String, _ value: String) async -> Taken { .elsewhere }
 

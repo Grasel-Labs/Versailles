@@ -427,7 +427,7 @@ extension WindowsSettings {
         await readChatGPT()
     }
 
-    private func openProviderEditor(_ id: ProviderID) async {
+    func openProviderEditor(_ id: ProviderID) async {
         guard let entry = provider.configuration.providers.first(where: { $0.id == id }) else { return }
         cancelProviderTask()
         provider.notice = nil
@@ -1059,7 +1059,11 @@ extension WindowsSettings {
     }
 
     private var unreadableMessage: String {
+        #if os(Windows)
         let file = store.fileURL.path.replacingOccurrences(of: "/", with: "\\")
+        #else
+        let file = store.fileURL.path
+        #endif
         return text("Não deu para ler os provedores salvos, então nada muda. O arquivo é \(file)",
                     "The saved providers could not be read, so nothing changes. The file is \(file)")
     }
@@ -1116,9 +1120,7 @@ extension WindowsSettings {
         }
 
         // The guide has a button for this at the bottom.
-        if provider.tab == .decision, !welcome, provider.localOnly || provider.onboardingCompleted || !provider.hasSavedFile {
-            lines += localOnlyLines
-        }
+        lines += localOnlyLines
 
         if let notice = provider.notice {
             lines += [.row("", on: .bare), .status(notice.tone, notice.message)]
@@ -1130,11 +1132,13 @@ extension WindowsSettings {
             lines.append(.note(text("Arraste pela alça ou use as setas para ordenar as reservas.",
                                     "Drag the handle or use the arrow keys to reorder backups.")))
         }
-        if !welcome {
-            lines.append(.row("", text("Provedores de decisão e geração podem receber seu comando, textos e imagens da tela.",
-                                       "Decision and text providers may receive your command, text and images from your screen."), on: .bare))
-        }
-        return lines
+        return lines + whatTheyReceive
+    }
+
+    private var whatTheyReceive: [SettingsLine] {
+        guard !welcome else { return [] }
+        return [.row("", text("Provedores de decisão e geração podem receber seu comando, textos e imagens da tela.",
+                              "Decision and text providers may receive your command, text and images from your screen."), on: .bare)]
     }
 
     /// Where the Claude subscription stands, and the notice again. `active` as on the Mac: turned on and risk accepted.
@@ -1152,6 +1156,7 @@ extension WindowsSettings {
     }
 
     private var localOnlyLines: [SettingsLine] {
+        guard provider.tab == .decision, !welcome, provider.localOnly || provider.onboardingCompleted || !provider.hasSavedFile else { return [] }
         var lines: [SettingsLine] = [
             .row("", text("Usar só o modo local, sem internet", "Use only local mode, no internet"), on: .bare),
             .toggle("provider.localOnly", provider.localOnly, enabled: !provider.localOnlyUnreadable, side: .left),
@@ -1204,8 +1209,8 @@ extension WindowsSettings {
             ? text("Chave salva. Deixe em branco para manter.", "Key saved. Leave blank to keep it.")
             : text("Cole sua chave de API", "Paste your API key")
 
-        var lines: [SettingsLine] = [
-            explanation(of: entry.functionGroup),
+        var lines = [explanation(of: entry.functionGroup)] + (editsWithinTheList ? localOnlyLines : [])
+        lines += [
             .group(name),
             .button("provider.back", text("Voltar à lista", "Back to list"), .link),
             .row(text("Ativo", "Enabled"), state.hasUnsavedChanges ? text("Alterações ainda não salvas.", "Unsaved changes.") : ""),
@@ -1356,7 +1361,7 @@ extension WindowsSettings {
             lines.append(.note(DecisionKeyHelp.geminiFreeTier(preferredLanguages: languages)))
         }
 
-        return lines
+        return lines + (editsWithinTheList ? whatTheyReceive : [])
     }
 
     private var addChoicesLines: [SettingsLine] {

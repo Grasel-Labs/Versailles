@@ -1346,14 +1346,18 @@ public struct CommandGrammar: Sendable {
 
     /// "Delete" on the keyboard of a PC is the key that deletes a file, called forward delete here, and what is called delete here is "Backspace".
     private func keyName(_ said: String) -> String {
-        guard system == .windows else { return said }
+        guard system != .mac else { return said }
         return ["delete": "forward-delete", "del": "forward-delete", "backspace": "delete"][said] ?? said
     }
 
-    /// The keys the person said. A step has the ones of Windows by the Mac's names for them: "aperta control v" pastes, and is checked as a paste.
+    /// The keys the person said. A step has the ones of a PC by the Mac's names for them: "aperta control v" pastes, and is checked as a paste.
     private func saidCombo(key: String, modifiers: [Modifier] = []) -> Action? {
         guard case let .press(combo)? = comboAction(key: key, modifiers: modifiers) else { return nil }
-        return .press(system == .windows ? combo.fromWindows : combo)
+        switch system {
+        case .mac: return .press(combo)
+        case .windows: return .press(combo.fromWindows)
+        case .linux: return .press(combo.fromLinux)
+        }
     }
 
     private func spokenKeyAction(key: String, modifiers: [Modifier]) -> Action? {
@@ -1367,7 +1371,7 @@ public struct CommandGrammar: Sendable {
             "f1": "f1", "f2": "f2", "f3": "f3", "f4": "f4", "f5": "f5", "f6": "f6",
             "f7": "f7", "f8": "f8", "f9": "f9", "f10": "f10", "f11": "f11", "f12": "f12"
         ]
-        if system == .windows, case let named = keyName(key), named != key { return saidCombo(key: named, modifiers: modifiers) }
+        if system != .mac, case let named = keyName(key), named != key { return saidCombo(key: named, modifiers: modifiers) }
         if let mapped = spoken[key] { return saidCombo(key: mapped, modifiers: modifiers) }
         if key.count == 1 { return saidCombo(key: key, modifiers: modifiers) }
         if KeyCombo.isValidKeyName(key) { return saidCombo(key: key, modifiers: modifiers) }

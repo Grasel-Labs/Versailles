@@ -1,0 +1,37 @@
+// The private way of the extension, with the real `channel.js` and no GNOME Shell: each program it starts asks one thing and is answered.
+// `gjs -m scripts/tests/linux-channel.js`; started by the test with `ask`, it is the program.
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import System from 'system';
+// Not a dynamic import: after an `await` here the main loop would hold back every promise of the channel.
+import {Program} from '../../Resources/linux/versailles@versailles.dev/channel.js';
+
+const PROGRAMS = 40;
+
+if (System.programArgs[0] === 'ask') {
+    const stream = Gio.Socket.new_from_fd(3).connection_factory_create_connection();
+    const bus = Gio.DBusConnection.new_sync(stream, null, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT, null, null);
+    const answer = bus.call_sync(null, '/dev/versailles/Shell', 'dev.versailles.Shell', 'Call',
+        new GLib.Variant('(ss)', ['Windows', '{}']), null, Gio.DBusCallFlags.NONE, 5000, null);
+    System.exit(answer.deepUnpack()[0] === '"here"' ? 0 : 1);
+}
+
+// What only the shell has.
+globalThis.global = {create_app_launch_context: () => ({get_environment: () => GLib.get_environ()})};
+const hands = {call: () => 'here', picture: () => {}, left: () => {}};
+const [self] = GLib.filename_from_uri(import.meta.url);
+const loop = new GLib.MainLoop(null, false);
+let answered = 0;
+const next = () => {
+    // As in the shell, where what the last program left behind is thrown away at any time.
+    System.gc();
+    const {process} = new Program(['gjs', '-m', self, 'ask'], hands, '');
+    process.wait_async(null, () => {
+        if (process.get_if_exited() && process.get_exit_status() === 0 && ++answered < PROGRAMS) next();
+        else loop.quit();
+    });
+};
+next();
+loop.run();
+print(`${answered} of ${PROGRAMS} programs answered`);
+System.exit(answered === PROGRAMS ? 0 : 1);
