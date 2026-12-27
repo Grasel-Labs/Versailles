@@ -52,6 +52,14 @@ jobs:
           restore-keys: ${{ steps.kept.outputs.name }}
       - name: Check portable imports
         run: ./scripts/check-portable.sh
+      # The tests of the scripts that need a Mac. The others run in the Linux job.
+      - name: Test the scripts
+        run: |
+          failed=0
+          for test in release-test verify-app-test; do
+            sh "scripts/tests/$test.sh" || failed=1
+          done
+          exit $failed
       # On main everything is always compiled from nothing: what main keeps never comes from an older build.
       - name: Build the app and the tests
         run: swift build --build-tests $SWIFT_FLAGS
@@ -112,8 +120,16 @@ jobs:
           what=$({ swift --version 2>&1; dpkg-query -W; uname -m; pwd; env | grep -E '^(VERSAILLES_|FileSystemMode)' | sort; cat Package.swift; } | sha256sum | cut -c1-16)
           echo "name=build-1-linux-$what-" >> "$GITHUB_OUTPUT"
       # The image has no zstd, and without it the cache is packed with gzip, which is several times slower.
-      - name: Install zstd
-        run: apt-get -qq update && apt-get -qq install -y zstd > /dev/null
+      # The tests of the scripts need python3 and xxd. Without python3 one of them skips itself and passes.
+      - name: Install zstd, python3 and xxd
+        run: apt-get -qq update && apt-get -qq install -y zstd python3 xxd > /dev/null
+      - name: Test the scripts
+        run: |
+          failed=0
+          for test in ci-runner-test test-filter-test release-files-test; do
+            sh "scripts/tests/$test.sh" || failed=1
+          done
+          exit $failed
       - name: Bring the build of main
         if: github.event_name == 'pull_request'
         uses: actions/cache/restore@v4
@@ -206,9 +222,12 @@ jobs:
         if: runner.os == 'Windows'
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
-        if: runner.os == 'Windows'
         with:
           persist-credentials: false
+      # Also when the desktop gave the verdict, which does not run this one: PowerShell is all it needs.
+      - name: Test what the Windows packaging refuses
+        shell: pwsh
+        run: scripts/tests/package-windows.ps1
       - name: Install Swift 6.4.4
         if: runner.os == 'Windows'
         run: |
