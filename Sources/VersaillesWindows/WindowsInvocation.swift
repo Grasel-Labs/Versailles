@@ -99,7 +99,7 @@ public final class WindowsInvocation: @unchecked Sendable {
             host.showInvocation(focusVoice: true)
             Task {
                 guard let keys else { return }
-                let listens = await assembly.listenForTheBar(held: true, inTurn: {
+                let listens = await assembly.listenForTheBar(held: true, inTurn: { [assembly] in
                     // One that was stopped before this began, and is still ending, says nothing of what is said now.
                     let before = await assembly.currentSession()?.wasStopped == true
                     if await keys.waits(for: $0) {
