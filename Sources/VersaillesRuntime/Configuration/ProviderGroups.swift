@@ -273,22 +273,6 @@ public extension ProvidersConfiguration {
         return try add(entry)
     }
 
-    /// Adds the ready-made "QuebraGalho" option in Anthropic format
-    /// (`https://api.quebragalho.dev`, `/v1/messages`), also in the Texto group.
-    @discardableResult
-    mutating func addQuebraGalhoAnthropic(model: String = "muse-ember-1.1") throws -> ConfiguredProvider {
-        let preset = ConfiguredProvider.quebraGalhoAnthropic(
-            model: model,
-            priority: Self.nextReservePriority(in: .text, configuration: self)
-        )
-        var entry = preset
-        entry.id = Self.uniqueID(base: preset.id.rawValue, in: self)
-        if entry.id != preset.id, entry.secretRef != nil {
-            entry.secretRef = SecretRef(name: "provider.\(entry.id.rawValue).apiKey")
-        }
-        return try add(entry)
-    }
-
     /// Adds the person's own ChatGPT plan (Texto group) as the last reserve. There is one ChatGPT
     /// account per app, so a second entry is refused.
     @discardableResult
@@ -340,8 +324,11 @@ public extension ProvidersConfiguration {
             throw VersaillesError.invalidInput("provider.displayName must not be empty")
         }
         let base = slug(from: trimmedName)
-        // A new address never starts on a key saved for another one.
-        let id = uniqueID(base: base, in: configuration, avoidingSavedKeys: secretRef == nil)
+        // A new address never starts on a key saved for another one, and the key of a service is for its address alone.
+        var probe = ConfiguredProvider.quebraGalho()
+        probe.baseURL = baseURL
+        let id = uniqueID(base: base, in: configuration, avoidingSavedKeys: secretRef == nil,
+                          reserved: Set(SharedKeyService.allCases.filter { !$0.isOrigin(of: probe) }.map(\.rawValue)))
         let priority = nextReservePriority(in: .text, configuration: configuration)
         let resolvedRef = secretRef ?? SecretRef(name: "provider.\(id.rawValue).apiKey")
         switch type {
@@ -437,12 +424,12 @@ public extension ProvidersConfiguration {
 
     /// First unused id for `base` inside this configuration kind-agnostically:
     /// `base`, `base-b`, `base-c`, … (letter suffixes only; see `slug(from:)`).
-    /// `avoidingSavedKeys`: an id whose `provider.<id>.apiKey` some entry already reads is taken too.
+    /// `avoidingSavedKeys`: an id whose `provider.<id>.apiKey` some entry already reads is taken too, and so is a `reserved` one.
     static func uniqueID(
-        base: String, in configuration: ProvidersConfiguration, avoidingSavedKeys: Bool = false
+        base: String, in configuration: ProvidersConfiguration, avoidingSavedKeys: Bool = false, reserved: Set<String> = []
     ) -> ProviderID {
         let baseID = ConfigurationValidator.isValidIdentifier(base) ? base : "provider"
-        var existing = Set(configuration.providers.map { $0.id.rawValue })
+        var existing = Set(configuration.providers.map { $0.id.rawValue }).union(reserved)
         if avoidingSavedKeys {
             existing.formUnion(configuration.providers.compactMap(\.secretRef?.name).filter {
                 $0.hasPrefix("provider.") && $0.hasSuffix(".apiKey")

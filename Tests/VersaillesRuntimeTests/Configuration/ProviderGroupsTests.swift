@@ -168,19 +168,10 @@ struct ProviderGroupsTests {
         #expect(openAI.secretRef == SecretRef(name: "provider.quebragalho.apiKey"))
         #expect(ConfigurationValidator.validate(openAI) == nil)
 
-        let anthropic = ConfiguredProvider.quebraGalhoAnthropic()
-        #expect(anthropic.baseURL == URL(string: "https://api.quebragalho.dev"))
-        #expect(anthropic.type == .anthropic)
-        #expect(anthropic.functionGroup == .text)
-        #expect(ConfigurationValidator.validate(anthropic) == nil)
-
         var config = ProvidersConfiguration.defaults
         let added = try config.addQuebraGalho()
         #expect(added.id.rawValue == "quebragalho")
         #expect(added.baseURL == URL(string: "https://api.quebragalho.dev/v1"))
-        let addedAnthropic = try config.addQuebraGalhoAnthropic(model: "claude-haiku-5.5")
-        #expect(addedAnthropic.model == "claude-haiku-5.5")
-        #expect(addedAnthropic.baseURL == URL(string: "https://api.quebragalho.dev"))
         try ConfigurationValidator.validate(config)
     }
 

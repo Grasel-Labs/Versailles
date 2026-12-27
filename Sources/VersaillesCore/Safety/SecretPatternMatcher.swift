@@ -18,6 +18,20 @@ public enum SecretPatternMatcher {
     static let paymentCardRegex: NSRegularExpression? = try? NSRegularExpression(
         pattern: #"(?<!\d)(?:\d[ .-]?){11,18}\d(?!\d)"#
     )
+    /// The groups a card is written in, with one separator all through, starting as the cards in use do. Each is looked for at every group, so
+    /// that the numbers beside it do not matter. All together it is no fraction of another number ("46.4111111111111111").
+    private static let groupedCardRegexes: [NSRegularExpression] = [
+        #"(?<!\d[.,])(?=(\d{13,19})"#,
+        #"(?=(\d{4}([ .-])\d{4}\2\d{4}\2\d{4})"#,
+        #"(?=(\d{4}([ .-])\d{4}\2\d{4}\2\d{4}\2\d{3})"#,
+        #"(?=(\d{4}([ .-])\d{6}\2\d{4,5})"#,
+    ].compactMap { groups in
+        try? NSRegularExpression(pattern: #"(?<![\p{L}\d_])(?<![\p{L}_][.-])(?=[3-6]|2[2-7])"# + groups + #"(?![\p{L}\d_])(?![.-][\p{L}_]))"#)
+    }
+    /// Eleven groups of four or more: the key of an invoice, and no card with numbers beside it.
+    private static let longCodeRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"(?<!\d)\d{4}([ .-])\d{4}(?:\1\d{4}){9,}(?!\d)"#
+    )
     static let privateKeyRegex: NSRegularExpression? = try? NSRegularExpression(
         pattern: #"(?is)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----"#
     )
@@ -37,7 +51,7 @@ public enum SecretPatternMatcher {
         pattern: #"(?i)\b(?:session[_-]?token|sessionid|sid|cookie)\b\s*[:=]\s*[^\s,;]+"#
     )
     static let apiKeyRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"(?i)(sk-ant-[A-Za-z0-9_\-]{8,}|sk-or-[A-Za-z0-9_\-]{8,}|sk-proj-[A-Za-z0-9_\-]{8,}|sk-live-[A-Za-z0-9_\-]{8,}|sk_live_[A-Za-z0-9]{8,}|rk_live_[A-Za-z0-9]{8,}|sk-[A-Za-z0-9_\-]{8,}|github_pat_[A-Za-z0-9_]{8,}|gh[opusra]_[A-Za-z0-9_]{8,}|glpat-[A-Za-z0-9_\-]{8,}|hf_[A-Za-z0-9]{8,}|npm_[A-Za-z0-9]{8,}|pypi-[A-Za-z0-9_\-]{8,}|AIza[0-9A-Za-z_\-]{8,}|(?:AKIA|ASIA)[0-9A-Z]{8,}|xox[baprs]-[A-Za-z0-9\-]{8,}|gsk_[A-Za-z0-9_\-]{8,}|xai-[A-Za-z0-9_\-]{8,})|(?i)\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret|password|passwd)\b\s*[:=]\s*[^\s,;]+"#
+        pattern: #"(?i)(qg-sk-[A-Za-z0-9_\-]+|sk-ant-[A-Za-z0-9_\-]{8,}|sk-or-[A-Za-z0-9_\-]{8,}|sk-proj-[A-Za-z0-9_\-]{8,}|sk-live-[A-Za-z0-9_\-]{8,}|sk_live_[A-Za-z0-9]{8,}|rk_live_[A-Za-z0-9]{8,}|sk-[A-Za-z0-9_\-]{8,}|github_pat_[A-Za-z0-9_]{8,}|gh[opusra]_[A-Za-z0-9_]{8,}|glpat-[A-Za-z0-9_\-]{8,}|hf_[A-Za-z0-9]{8,}|npm_[A-Za-z0-9]{8,}|pypi-[A-Za-z0-9_\-]{8,}|AIza[0-9A-Za-z_\-]{8,}|(?:AKIA|ASIA)[0-9A-Z]{8,}|xox[baprs]-[A-Za-z0-9\-]{8,}|gsk_[A-Za-z0-9_\-]{8,}|xai-[A-Za-z0-9_\-]{8,})|(?i)\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret|password|passwd)\b\s*[:=]\s*[^\s,;]+"#
     )
     static let otpRegex: NSRegularExpression? = try? NSRegularExpression(
         pattern: #"(?i)\b(?:otp|2fa|verification code|security code|código(?: de verificação)?|codigo(?: de verificacao)?)\s*(?:is|é|:)?\s*\d{6,8}\b"#
@@ -73,7 +87,7 @@ public enum SecretPatternMatcher {
         pattern: #"(?i)\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|session[_-]?token|secret|password|passwd|cookie)\b\s*[:=]\s*[^\s,;]+"#
     )
     private static let containsAPIKeyShapesRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"(?i)(sk-ant-[A-Za-z0-9_\-]{8,}|sk-or-[A-Za-z0-9_\-]{8,}|sk-proj-[A-Za-z0-9_\-]{8,}|sk-live-[A-Za-z0-9_\-]{8,}|sk_live_[A-Za-z0-9]{8,}|rk_live_[A-Za-z0-9]{8,}|sk-[A-Za-z0-9_\-]{8,}|github_pat_[A-Za-z0-9_]{8,}|gh[opusra]_[A-Za-z0-9_]{8,}|glpat-[A-Za-z0-9_\-]{8,}|hf_[A-Za-z0-9]{8,}|npm_[A-Za-z0-9]{8,}|pypi-[A-Za-z0-9_\-]{8,}|AIza[0-9A-Za-z_\-]{8,}|(?:AKIA|ASIA)[0-9A-Z]{8,}|xox[baprs]-[A-Za-z0-9\-]{8,}|gsk_[A-Za-z0-9_\-]{8,}|xai-[A-Za-z0-9_\-]{8,})"#
+        pattern: #"(?i)(qg-sk-[A-Za-z0-9_\-]+|sk-ant-[A-Za-z0-9_\-]{8,}|sk-or-[A-Za-z0-9_\-]{8,}|sk-proj-[A-Za-z0-9_\-]{8,}|sk-live-[A-Za-z0-9_\-]{8,}|sk_live_[A-Za-z0-9]{8,}|rk_live_[A-Za-z0-9]{8,}|sk-[A-Za-z0-9_\-]{8,}|github_pat_[A-Za-z0-9_]{8,}|gh[opusra]_[A-Za-z0-9_]{8,}|glpat-[A-Za-z0-9_\-]{8,}|hf_[A-Za-z0-9]{8,}|npm_[A-Za-z0-9]{8,}|pypi-[A-Za-z0-9_\-]{8,}|AIza[0-9A-Za-z_\-]{8,}|(?:AKIA|ASIA)[0-9A-Z]{8,}|xox[baprs]-[A-Za-z0-9\-]{8,}|gsk_[A-Za-z0-9_\-]{8,}|xai-[A-Za-z0-9_\-]{8,})"#
     )
 
     /// Bounded cache for patterns built dynamically by callers. All access is locked;
@@ -162,6 +176,27 @@ public enum SecretPatternMatcher {
         return regex.matches(in: text, range: range).filter { match in
             guard let swiftRange = Range(match.range, in: text) else { return false }
             return isLikelyPaymentCardNumber(String(text[swiftRange]))
+        }
+    }
+
+    /// `paymentCardMatches`, and the numbers written as a card is that have other numbers beside them ("15 4111 1111 1111 1111"),
+    /// from left to right. Beside another number only the usual groups count, and only whole ones: a coordinate, a telephone, a date
+    /// or a piece of a longer number is none.
+    static func paymentCardRanges(in text: String) -> [NSRange] {
+        let whole = NSRange(text.startIndex..<text.endIndex, in: text)
+        let codes = longCodeRegex?.matches(in: text, range: whole).map(\.range) ?? []
+        let grouped = groupedCardRegexes.flatMap { $0.matches(in: text, range: whole) }.map { $0.range(at: 1) }.filter { card in
+            guard let range = Range(card, in: text), isLikelyPaymentCardNumber(String(text[range])) else { return false }
+            return !codes.contains { NSIntersectionRange($0, card).length > 0 }
+        }
+        let cards = paymentCardMatches(in: text).map(\.range) + grouped
+        // A card is covered before the numbers of documents are looked for: one it reaches into goes with it whole, or its end would stay.
+        let cut = (governmentIDRegex?.matches(in: text, range: whole).map(\.range) ?? []).filter { id in
+            cards.contains { NSIntersectionRange($0, id).length > 0 }
+        }
+        // Two that share digits are one place to cover.
+        return (cards + cut).sorted { $0.location < $1.location }.reduce(into: []) { ranges, next in
+            if let last = ranges.last, next.location < NSMaxRange(last) { ranges[ranges.count - 1] = NSUnionRange(last, next) } else { ranges.append(next) }
         }
     }
 

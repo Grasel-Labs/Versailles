@@ -70,7 +70,8 @@ public final class MicrophoneTail: @unchecked Sendable {
     public static let afterTheRelease: Duration = .milliseconds(250)
     /// After the last word of the assistant the loudspeaker (or a Bluetooth headset) still plays for a moment.
     public static let afterSpeech: Duration = .milliseconds(400)
-    /// A microphone that opens waits at most this much of its own audio for the one before it to reach it.
+    /// The microphone before brings nothing more once the one that opens heard this much of its own audio with no news of it, and
+    /// this much beyond how late that one comes. On a busy computer it may be seconds behind, and still have the first words.
     private static let patience = 0.3
     /// The same for "pare", which nothing holds back for long.
     private static let patienceToStop = 0.1
@@ -93,6 +94,10 @@ public final class MicrophoneTail: @unchecked Sendable {
         var line: [Heard] = []
         /// Up to where the owner was heard, kept in the line or not.
         var heardUntil: UInt64 = 0
+        /// How long after it was heard the owner's last sound came, in seconds.
+        var late = 0.0
+        /// How much of its own the microphone that joins had heard by then.
+        var asideAtTheLast = 0.0
         /// Nothing from before this is handed on.
         var begins: UInt64 = 0
         /// What came after this waits longer.
@@ -253,6 +258,7 @@ public final class MicrophoneTail: @unchecked Sendable {
             state.changesHands = changesHands
             if microphone == .request { state.limit = nil }
             state.aside = []
+            state.asideAtTheLast = 0
         }
     }
 
@@ -282,12 +288,14 @@ public final class MicrophoneTail: @unchecked Sendable {
     /// Takes what an open microphone heard and returns what whoever listens to it gets now: the same, or, when it just
     /// opened, first what came before it. `keeps`: the line goes on with it. `isRead`: somebody reads it now.
     public func take(_ chunk: AudioChunk, level: Float, from microphone: Microphone, keeps: Bool, isRead: Bool = true) -> [Heard] {
-        let heard = Heard(chunk: chunk, level: level, microphone: microphone)
+        let heard = Heard(chunk: chunk, level: level, microphone: microphone), moment = now()
+        let late = moment > heard.end ? Double(moment - heard.end) / 1e9 : 0
         let (given, waiting, reads) = withState { state -> ([Heard], [AsyncStream<Void>.Continuation], Bool) in
             if state.joining == microphone {
                 state.aside.append(heard)
                 guard mayJoin(microphone, state) else { return ([], [], false) }
                 let given = join(microphone, keeps: keeps, isRead: isRead, in: &state)
+                state.late = late
                 return (given, Self.joined(&state), false)
             }
             if state.owner == nil { state.owner = microphone }
@@ -295,6 +303,8 @@ public final class MicrophoneTail: @unchecked Sendable {
             guard state.owner == microphone else { return (isRead ? [heard] : [], [], false) }
             guard let heard = heard.since(state.seam) else { return ([], [], false) }
             state.heardUntil = heard.end
+            state.late = late
+            state.asideAtTheLast = Self.seconds(of: state.aside)
             if keeps { Self.append(heard, to: &state) }
             // The listening for the name reads the sound itself.
             let reads = keeps && !(isRead && microphone == .wake) && Self.isTimeToRead(heard, &state)
@@ -310,6 +320,14 @@ public final class MicrophoneTail: @unchecked Sendable {
     /// Whether the line goes on with `microphone`.
     public func goesOn(with microphone: Microphone) -> Bool {
         withState { $0.owner == microphone && $0.joining == nil }
+    }
+
+    /// The next one is open and hears already, and still waits for what `microphone` brings.
+    func waits(for microphone: Microphone) -> Bool {
+        withState { state in
+            guard let joining = state.joining, state.owner == microphone else { return false }
+            return !mayJoin(joining, state)
+        }
     }
 
     /// Returns once the audio of the microphone that opens follows the line: the one before it may close.
@@ -369,8 +387,12 @@ public final class MicrophoneTail: @unchecked Sendable {
     private func mayJoin(_ microphone: Microphone, _ state: State) -> Bool {
         guard let first = state.aside.first, let owner = state.owner, owner != microphone,
               let reached = Self.reached(state), reached < first.start else { return true }
-        return state.aside.reduce(0) { $0 + $1.duration } >= (state.isToStop ? Self.patienceToStop : Self.patience)
+        let own = Self.seconds(of: state.aside)
+        if state.isToStop { return own >= Self.patienceToStop }
+        return own >= Self.patience + max(state.late, state.asideAtTheLast)
     }
+
+    private static func seconds(of heard: [Heard]) -> Double { heard.reduce(0) { $0 + $1.duration } }
 
     /// Up to where the microphone before has nothing more to give; nil when all it brings is for nobody. The line is empty right
     /// after a request, whose words are not kept, and what is said next may still be on its way.

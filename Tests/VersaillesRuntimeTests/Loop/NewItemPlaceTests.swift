@@ -693,6 +693,26 @@ struct NewItemHeldSpeechTests {
         #expect(mac.pages("Editor de Texto") == [text], "\(mac.done) \(room.lines)")
         #expect(mac.pages("Notas") == [ItemMac.oldNote, ""], "\(mac.done)")
     }
+
+    /// The reading behind the note has its screen already and is handed over only after the next request began, which may find the person in
+    /// another application by then.
+    @Test("Even with the screen of the note read and not handed over yet", arguments: [true, false])
+    func noteStillBeingRead(leaves: Bool) async {
+        var editor = ItemMac.textEdit
+        (editor.pages, editor.cursor) = ([""], 0)
+        let apps = [ItemMac.browser, editor, ItemMac.notes], mac = ItemMac(front: "Ardia", apps), room = ItemRoom(mac, installed: apps), reading = LoopLatch()
+        mac.afterReading = { if $0.done.contains("cmd+n Notas") { await reading.enterAndWait() } }
+        await room.coordinator.runClauseTurn(transcript: ItemRoom.heard("cria uma nota", provider: LiveSpeechCoordinator.clauseProviderID))
+        await room.coordinator.endUtterance()
+        #expect(await reading.waitUntilEntered(), "\(mac.done) \(room.lines)")
+        if leaves { mac.goes(to: "Editor de Texto") }
+        let next = Task { await room.say("Escreve um poema sobre o mar") }
+        #expect(await waitUntil { await room.coordinator.state == .thinking }, "\(room.lines)")
+        await reading.open()
+        await next.value
+        #expect(mac.pages("Editor de Texto") == [leaves ? written : ""], "\(mac.done) \(room.lines)")
+        #expect(mac.pages("Notas") == [ItemMac.oldNote, leaves ? "" : written], "\(mac.done)")
+    }
 }
 
 /// "Só escreve na nota aberta" when they say so, or when they are writing in it already.

@@ -30,6 +30,8 @@ enum EndCheck {
         /// The system the new round is told in: its keys, not the other one's.
         let system: HostSystem
         private let goesOn: Bool
+        /// The sum the request asks for, when it asks for one and no more.
+        private let sum: (keys: String, results: Set<String>, text: String)?
         private(set) var isSpent = false
         private var doubted: PlannedStep?
         private var round = 0
@@ -37,11 +39,13 @@ enum EndCheck {
         private var planned: [Int: AccessibilitySnapshot] = [:]
         private var first: [Int32: AccessibilitySnapshot] = [:]
 
-        init(request: String, copiesBefore: Int?, after earlier: RecentConversation.Exchange? = nil, system: HostSystem = .current) {
+        init(request: String, copiesBefore: Int?, after earlier: RecentConversation.Exchange? = nil, system: HostSystem = .current,
+             locale: String = "pt-BR") {
             self.request = request
             self.copiesBefore = copiesBefore
             self.system = system
             goesOn = EndCheck.goesOn(request, after: earlier)
+            sum = CalculatorRequest.sum(of: request, locale: locale)
         }
 
         mutating func asked(round: Int, on screen: AccessibilitySnapshot?) {
@@ -50,8 +54,20 @@ enum EndCheck {
             if let screen, first[screen.app.pid] == nil { first[screen.app.pid] = screen }
         }
 
+        /// The calculator's display is what counts: a number on it, and not the one of the sum asked.
+        func wrongSum(on screen: AccessibilitySnapshot?) -> Doubt? {
+            guard let sum, let screen, TurnRouterEngine.isCalculator(screen.app), SeenDone.showsANumber(on: screen),
+                  SeenDone.displays(of: sum.results, on: screen) == 0 else { return nil }
+            return .wrongSum(keys: sum.keys, sum: String(sum.text.prefix { !"=≈".contains($0) }).trimmingCharacters(in: .whitespaces))
+        }
+
         func doubt(_ end: End, now: AccessibilitySnapshot?, worked: [RepeatedStepGuard.Worked], copies: Int?) -> Doubt? {
-            EndCheck.doubt(end, of: request, seen: Seen(
+            // "Done", or an answer with the number: neither stands over another number on the display.
+            switch end {
+            case .done, .answer: if let wrong = wrongSum(on: now) { return wrong }
+            case .ask, .cannot: break
+            }
+            return EndCheck.doubt(end, of: request, seen: Seen(
                 planned: planned[round], first: now.flatMap { first[$0.app.pid] }, beforeWriting: EndCheck.writing(worked).flatMap { planned[$0.round] },
                 now: now, worked: worked, round: round, copied: copiesBefore.flatMap { before in copies.map { $0 != before } }, goesOn: goesOn
             ))
@@ -92,6 +108,8 @@ enum EndCheck {
 
     enum Doubt: Equatable, Sendable {
         case nothingCopied, saveStillAsked, nothingChanged, noTimeOnReminder
+        /// The sum asked for is not what the calculator's display shows.
+        case wrongSum(keys: String, sum: String)
         /// Pasted, or typed, with no field to take it.
         case nothingWritten(pasted: Bool)
         /// It was written before the screen it is about was there.
@@ -104,7 +122,7 @@ enum EndCheck {
         /// Seen on the screen, which may be a moment behind: it is read again before it is held against the end.
         var isReadOnTheScreen: Bool {
             switch self {
-            case .nothingWritten, .saveStillAsked, .nothingChanged, .noTimeOnReminder: true
+            case .nothingWritten, .saveStillAsked, .nothingChanged, .noTimeOnReminder, .wrongSum: true
             case .nothingCopied, .unseen, .offered, .offeredMore: false
             }
         }
@@ -550,6 +568,9 @@ extension EndCheck.Doubt {
         case .noTimeOnReminder:
             "The reminder shows no day or hour on this screen yet. Set what the request says in its date and time controls and see it there. If it "
                 + "is there, write only done."
+        case let .wrongSum(keys, _):
+            "The calculator's display does not show the result of the sum asked for, so it is not done. Never click its keys one by one: press "
+                + "escape, then type \"\(keys)\" whole into the focused field, then done. What it is asked to be told is the number then on the display."
         case .unseen:
             "Your last answer ended before you saw the screen its steps left. This is it: go on with what the request still asks for, and what it "
                 + "asks to be told goes in answer. Ask only for a fact the person alone has. If nothing is left, write only done."
@@ -578,6 +599,9 @@ extension EndCheck.Doubt {
             appText("Cliquei, mas nada mudou na tela.", "I clicked, but nothing changed on the screen.")
         case .noTimeOnReminder:
             appText("Não vi a data no lembrete. Confira se ela ficou marcada.", "I did not see the date on the reminder. Check that it was set.")
+        case let .wrongSum(_, sum):
+            appText("A conta não deu certo: o visor não mostra o resultado de \(sum).",
+                    "The sum did not come out: the display does not show the result of \(sum).")
         case .unseen, .offered, .offeredMore:
             nil
         }
@@ -594,6 +618,7 @@ extension EndCheck.Doubt {
         case .unseen: "unseen"
         case .offered: "offered"
         case .offeredMore: "offered-more"
+        case .wrongSum: "wrong-sum"
         }
     }
 }

@@ -68,6 +68,8 @@ struct VoiceChoices: View {
         if let recommendation = model.recommendation {
             if onboarding {
                 MicrophonePreview(active: active && !model.busy, granted: model.state.permissionStatuses[.microphone] == .granted)
+                    // The wave has air of its own around it, and the page of the setup has no height to spare.
+                    .padding(.bottom, -8)
             }
             if !onboarding { Text(recommendation.hardwareSummary).font(.callout).foregroundStyle(Color.setupSecondary) }
             ForEach(recommendation.options, id: \.option) { option in
@@ -104,7 +106,12 @@ struct VoiceChoices: View {
                                 .font(.system(size: 18))
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(option.title).bold()
-                                Text(option.summary).foregroundStyle(Color.setupSecondary)
+                                // Said in the row itself once the cloud is chosen: a line under the list would not fit
+                                // the window of the setup.
+                                Text(option.option == .cloudBYOK && model.state.selectedSpeechEngine == .cloudBYOK
+                                     ? appText("Seu áudio será enviado ao provedor. Adicione e ative OpenAI Speech-to-Text em Provedores.", "Your audio will be sent to the provider. Add and turn on OpenAI Speech-to-Text in Providers.")
+                                     : option.summary)
+                                    .foregroundStyle(Color.setupSecondary)
                                 if let note = option.note { Text(note).font(.caption) }
                             }.fixedSize(horizontal: false, vertical: true)
                             Spacer()
@@ -113,9 +120,6 @@ struct VoiceChoices: View {
                     }.buttonStyle(.plain).disabled(!option.isAvailableNow || model.busy)
                         .accessibilityAddTraits(selected ? .isSelected : [])
                 }
-            }
-            if model.state.selectedSpeechEngine == .cloudBYOK {
-                Text(appText("Seu áudio será enviado ao provedor. Adicione e ative OpenAI Speech-to-Text em Provedores.", "Your audio will be sent to the provider. Add and turn on OpenAI Speech-to-Text in Providers."))
             }
         }
         Toggle(appText("Modo silencioso · desativar respostas faladas", "Silent mode · turn off spoken replies"),

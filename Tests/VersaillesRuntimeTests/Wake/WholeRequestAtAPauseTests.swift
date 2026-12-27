@@ -99,6 +99,21 @@ struct WholeRequestAtAPauseTests {
         #expect(opened(machine.handle(.transcript("Versailles, abre o Notas", isFinal: true)))?.request == "abre o Notas")
     }
 
+    @Test("the name written at the pause is still the name when it is read again as something else", arguments: [
+        ("Versaíris, abre", "Versaíris, abre o Notas.", "abre o Notas."), ("Nessa fica", "Nessa fica na França.", nil),
+        ("Versalhes fica", "Versalhes fica na França.", nil),
+    ] as [(String, String, String?)])
+    func theNameReadAgain(partial: String, whole: String, request: String?) {
+        var machine = machine()
+        _ = speak(to: &machine)
+        _ = machine.handle(.transcript("Versailles.", isFinal: true))
+        _ = machine.handle(.voiceWentOn)
+        _ = machine.handle(.transcript(partial, isFinal: false))
+        clock.advance(by: .milliseconds(1_000))
+        _ = machine.handle(.voiceEnded)
+        #expect(opened(machine.handle(.transcript(whole, isFinal: true)))?.request == request)
+    }
+
     @Test func whatIsShownDoesNotGoBackWhileItIsReadAgain() {
         var machine = machine()
         _ = machine.handle(.voiceStarted)

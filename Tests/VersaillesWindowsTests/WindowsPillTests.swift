@@ -79,6 +79,7 @@ private struct ShownPill {
 }
 
 /// The colours at these points of the pill, once it came in: it falls from the top and opens before it is there to be read.
+/// Two equal, non-black readings are required, so a frame caught in the middle of that motion is not accepted.
 private func stillColours(_ window: HWND, _ points: (_ width: Int, _ dpi: Int) -> [(x: Int, y: Int)]) async -> [UInt32] {
     var last: [UInt32] = []
     var black = 0, unread = 0
@@ -89,7 +90,7 @@ private func stillColours(_ window: HWND, _ points: (_ width: Int, _ dpi: Int) -
         let now = OwnWindows.leftOut([]) { _ in colours(window, points) }
         if now.isEmpty { unread += 1 }
         else if now.allSatisfy({ $0 == 0 }) { black += 1 }
-        else if now == last { return now }
+        else if now == last && now.contains(where: { $0 != 0 }) { return now }
         last = now
     }
     if last.allSatisfy({ $0 == 0 }) {
@@ -112,11 +113,18 @@ private func colours(_ window: HWND, _ points: (_ width: Int, _ dpi: Int) -> [(x
     guard GetWindowDisplayAffinity(window, &previousAffinity),
           SetWindowDisplayAffinity(window, DWORD(WDA_NONE)) else { return [] }
     defer { _ = SetWindowDisplayAffinity(window, previousAffinity) }
-    _ = DwmFlush()
-    guard PrintWindow(window, dc, UINT(PW_RENDERFULLCONTENT)) else { return [] }
-    var affinity = DWORD.max
-    guard GetWindowDisplayAffinity(window, &affinity), affinity == DWORD(WDA_NONE) else { return [] }
-    let pixels = points(Int(r.right - r.left), Int(GetDpiForWindow(window))).map { UInt32(GetPixel(dc, Int32($0.x), Int32($0.y))) }
+    RedrawWindow(window, nil, nil, UINT(RDW_UPDATENOW | RDW_ALLCHILDREN))
+    let at = points(Int(r.right - r.left), Int(GetDpiForWindow(window)))
+    var pixels: [UInt32] = []
+    // As the Settings picture test: black means Windows has not assembled the painted frame yet, never a colour to accept.
+    for frame in 0..<10 {
+        _ = DwmFlush()
+        guard PrintWindow(window, dc, UINT(PW_RENDERFULLCONTENT)) else { return [] }
+        var affinity = DWORD.max
+        guard GetWindowDisplayAffinity(window, &affinity), affinity == DWORD(WDA_NONE) else { return [] }
+        pixels = at.map { UInt32(GetPixel(dc, Int32($0.x), Int32($0.y))) }
+        if frame >= 2 && pixels.contains(where: { $0 != 0 && $0 != UInt32.max }) { break }
+    }
     // CLR_INVALID looks white if only its colour channels are read.
     return pixels.contains(UInt32.max) ? [] : pixels
 }

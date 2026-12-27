@@ -152,6 +152,8 @@ public struct LiveSpeechSegmenter: Sendable {
     static let objectVerbs: Set<String> = [
         "toca", "toque", "play", "abre", "abra", "abrir", "open", "mostra", "mostre", "show",
     ]
+    /// Verbs whose object may be the name of a button. "Toca" plays.
+    private static let buttonVerbs = RequestIntent.pressVerbs.subtracting(ActionVerbs.forms(["tocar"]))
     /// Imperatives (not infinitives) that may start a clause with no connector before them.
     static let bareImperatives: Set<String> = actionVerbs.subtracting(["abrir", "criar", "rolar"])
         .union(["pare", "stop", "halt", "cancela", "cancele", "cancel"])
@@ -231,10 +233,12 @@ public struct LiveSpeechSegmenter: Sendable {
             || Self.startsRepeat(words, at: clauseStart)
         let bareAllowed = Self.shortObjectVerbs.contains(verb) || opensWithCommand
         let minimumLength = opensWithCommand ? 1 : 2
+        let pressesAButton = Self.buttonVerbs.contains(verb)
         var index = clauseStart + 1
         while index < words.count {
             let word = words[index]
-            if Self.connectors.contains(word), let verbIndex = verbIndex(in: words, after: index, clauseStart: clauseStart) {
+            if Self.connectors.contains(word), let verbIndex = verbIndex(in: words, after: index, clauseStart: clauseStart),
+               !((pressesAButton || index == clauseStart + 1 && !opensWithCommand) && Self.mayEndAName(words, at: verbIndex)) {
                 return (index, verbIndex)
             }
             if Self.opensClause(words, at: index, clauseStart: clauseStart), tokens[index - 1].punctuationAfter,
@@ -257,6 +261,11 @@ public struct LiveSpeechSegmenter: Sendable {
             index += 1
         }
         return nil
+    }
+
+    /// "Clica em salvar e sair", "save and close": one button, until something comes after the second verb. A stop is never a name.
+    private static func mayEndAName(_ words: [String], at verb: Int) -> Bool {
+        ["e", "and"].contains(words[verb - 1]) && !stopVerbs.contains(words[verb]) && (verb == words.count - 1 || SearchSites.isInfinitive(words[verb]))
     }
 
     /// "Pode cancelar abre o Safari", "chega de rolar, aumenta o volume": what is said to stop ends where an order begins,
@@ -732,7 +741,7 @@ public struct LiveSpeechCoordinator: Sendable {
         }
         let paused = createsAfterPause && !speaksAgain
             && lastChange.duration(to: now()) >= LiveSpeechSegmenter.pauseDelay
-        if let windows = placeWindows(isOver: paused) { return windows }
+        if let windows = placeWindows(isOver: paused, isCut: isCut) { return windows }
         let ingested = segmenter.ingestTokens(lastPartial)
         if !paused, let tail = ingested.tail, classify(tail.text, lastActionLine: lastLocalActionLine).isStop,
            ingested.ready.contains(where: { classify($0.text, lastActionLine: lastLocalActionLine).isForTheSession }) {
@@ -771,6 +780,10 @@ public struct LiveSpeechCoordinator: Sendable {
             if let opening {
                 segmenter.consumeTail()
                 requests.append(opening)
+            } else if isCut, !hasDeferred, let (whole, length) = requestBeforeAnother(tail) {
+                let words = LiveSpeechTokens(lastPartial).words
+                segmenter.consumed = Array(words.prefix(words.count - tail.words.count + length))
+                requests.append(whole)
             }
         }
         let read = segmenter.consumedWords.count
@@ -781,9 +794,9 @@ public struct LiveSpeechCoordinator: Sendable {
     /// The name of the application and the beginning of a place open it; the side, said later, only moves its window
     /// (Apple's words come in blocks 0.9 s apart, and "na" often ends one). Once windows have run, leave everything else for the final,
     /// including an order with no verb the segmenter knows ("e faz várias contas").
-    private mutating func placeWindows(isOver: Bool) -> [LiveSpeechRequest]? {
+    private mutating func placeWindows(isOver: Bool, isCut: Bool = false) -> [LiveSpeechRequest]? {
         guard !hasDeferred else { return nil }
-        let windows = SpokenWindow.prefix(of: lastPartial, using: fastPath, isOver: isOver)
+        let windows = isCut ? windowsBeforeACutWord() : SpokenWindow.prefix(of: lastPartial, using: fastPath, isOver: isOver)
         guard !windows.isEmpty else { return nil }
         let tokens = LiveSpeechTokens(lastPartial), words = tokens.words, read = segmenter.consumedWords.count
         guard words.starts(with: segmenter.consumedWords), !RequestAtAPause.held(lastPartial, locale: source.locale),
@@ -806,6 +819,17 @@ public struct LiveSpeechCoordinator: Sendable {
             requests.append(request)
         }
         return requests
+    }
+
+    /// "Na" may be the beginning of "não, o Chrome": without the last word, a place that is begun still opens the application. The cut word
+    /// counts when it is a side, or comes after a name that opens by itself.
+    private func windowsBeforeACutWord() -> [SpokenWindow] {
+        let tokens = LiveSpeechTokens(lastPartial), words = tokens.words, windows = SpokenWindow.prefix(of: lastPartial, using: fastPath)
+        guard let last = words.last, !WindowPlace.mayBeSaid(in: [last]) else { return windows }
+        if let begun = windows.last, begun.isBegun, isOnlyName(endingIn: words[begun.start..<begun.nameEnd], of: begun.application.displayName) { return windows }
+        let before = SpokenWindow.prefix(of: tokens.text(of: 0..<(words.count - 1)), using: fastPath)
+        // "Na direita nã…": whole without it, and it may take the side back.
+        return before.last?.isBegun == true ? before : windows.filter { !$0.isBegun }
     }
 
     /// The requests in `partial`, after which the person paused.
@@ -1080,15 +1104,36 @@ public struct LiveSpeechCoordinator: Sendable {
     }
 
     /// A request whose last word is whole although the voice goes on: a way to scroll, or the whole name of an application that no
-    /// other installed name begins with. The top and the end are not: Parakeet read the "to" of "topo" as "fim" (26/12/2026).
+    /// other installed name begins with. The top and the end are not: Parakeet read the "to" of "topo" as "fim" (26/12/2026). Nor is
+    /// what is paused: "pausa a música em dez minutos".
     private mutating func tailOfWholeWords(_ tail: LiveSpeechSegment) -> LiveSpeechRequest? {
         guard case let .openApplication(name)? = classify(tail.text, lastActionLine: lastLocalActionLine).action else {
             return tail.words.last.map(Self.wholeWords.contains) == true ? reversibleTailClause(tail) : nil
         }
-        let said = (1..<tail.words.count).lazy.map { tail.words.suffix($0).joined(separator: " ") }
+        return isOnlyName(endingIn: tail.words[...], of: name) ? stableTailOpening(tail, paused: false) : nil
+    }
+
+    /// `words` end in the whole name of the application `name`, and no other installed name begins with it.
+    private func isOnlyName(endingIn words: ArraySlice<String>, of name: String) -> Bool {
+        let said = (1..<(words.count + 1)).lazy.map { words.suffix($0).joined(separator: " ") }
             .first { fastPath.appResolver?.application(wholeNamed: $0)?.displayName == name }
-        guard let said, applicationNames?().map(LiveSpeechSegmenter.identity).contains(where: { $0 != said && $0.hasPrefix(said) }) == false else { return nil }
-        return stableTailOpening(tail, paused: false)
+        guard let said else { return false }
+        return applicationNames?().map(LiveSpeechSegmenter.identity).contains { $0 != said && $0.hasPrefix(said) } == false
+    }
+
+    /// "Aumenta o volume e abaixa o…": another order after the "e" says that the one before it is over. Only for an opening by the whole
+    /// name, or for what the opposite request takes back and ends in a word that closes it: "avança vinte e" goes on. The last word may be
+    /// cut ("e" for "em"), and "e o brilho" says nothing without the verb before it.
+    private mutating func requestBeforeAnother(_ tail: LiveSpeechSegment) -> (request: LiveSpeechRequest, length: Int)? {
+        guard let length = tail.words.firstIndex(where: ["e", "and"].contains), length > 1 else { return nil }
+        let next = Array(tail.words[(length + 1)...].dropLast())
+        // "Para o fim" says where to; the "para" that stops something is a clause of its own already.
+        guard next.first != "para", StopPhrases.opensWithAnOrder(next) else { return nil }
+        let before = LiveSpeechSegment(text: LiveSpeechTokens(tail.text).text(of: 0..<length), words: Array(tail.words[..<length]))
+        let clause = classify(before.text, lastActionLine: lastLocalActionLine)
+        if case .openApplication? = clause.action { return tailOfWholeWords(before).map { ($0, length) } }
+        guard clause.isReversible, clause.intent != .media(.play), Self.closingWords.contains(tail.words[length - 1]) else { return nil }
+        return immediate(before, clause: clause).map { ($0, length) }
     }
 
     /// A stop said last, about what was asked before it or with a clause held for the release: it still runs after a pause.
@@ -1131,6 +1176,7 @@ public struct LiveSpeechCoordinator: Sendable {
     private static let edgeWords: Set<String> = [
         "topo", "fim", "final", "inicio", "comeco", "top", "bottom", "end", "beginning", "start",
     ]
+    private static let closingWords = wholeWords.union(edgeWords).union(["musica", "music", "video", "volume", "som", "sound", "cheia", "screen"])
 
     /// "pausa" alone, which names a player; "para" and "pare" may still become "para… o vídeo" or stop the assistant.
     private static func isPlayerPause(_ words: [String]) -> Bool {

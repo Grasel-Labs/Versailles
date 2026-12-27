@@ -110,6 +110,11 @@ struct WindowRequestTests {
         "turn the music up to the top", "open the top link", "open the link at the top", "click the bottom button", "volume at the bottom", "put Lumora at the top of the list",
         "put the letters at the bottom", "put Lumora in the corner", "put Lumora in the right corner", "scroll to the top", "go to the bottom", "Lumora top right",
         "put Lumora at the bottom of", "put it at the top", "open the top right one",
+        // What follows the opening names something else, asks for something else, or goes on.
+        "abre o Bloco Azul e põe as fotos na direita", "abre o Bloco Azul e põe o título em cima", "abre o Bloco Azul e escreve na direita",
+        "abre o Bloco Azul e põe na direita o que está escrito", "abre o Bloco Azul e põe na lista", "abre o Bloco Azul e põe o Cartas na direita",
+        "fecha o Lumora e põe na direita", "abre o link e põe na direita", "abre o Bloco Azul e deixa em cima",
+        "open Bloco Azul and put it right", "open Bloco Azul and keep it on top", "open Bloco Azul and put the photo on the right", "close Lumora and put it on the left",
     ])
     func notAPlace(_ request: String) { #expect(lines(request) == nil) }
 
@@ -157,6 +162,15 @@ struct WindowRequestTests {
             #expect(Self.browsers(other, front: safari, on: .mac) == nil, "\(other)")
         }
     }
+
+    @Test("Opened, and put in its place by what is said next", arguments: [
+        ("abre o Bloco Azul e põe na direita", ["open \"Bloco Azul\"", right]), ("Abre o Bloco Azul e coloca ele na esquerda.", ["open \"Bloco Azul\"", left]),
+        ("abre o Bloco Azul e depois põe a janela em cima", ["open \"Bloco Azul\"", "press window-top"]), ("abra o Cartas, e joga essa janela pra direita", ["open \"Cartas\"", right]),
+        ("abre o Lumora e põe na direita", [right]),
+        ("abre o Bloco Azul e põe na direita e o Cartas na esquerda", ["open \"Bloco Azul\"", right, "open \"Cartas\"", left]),
+        ("open Bloco Azul and put it on the right", ["open \"Bloco Azul\"", right]), ("open Letters and then snap the window to the left", ["open \"Cartas\"", left]),
+    ])
+    func openedThenPlaced(_ request: String, _ expected: [String]) { #expect(lines(request) == expected) }
 
     @Test("Two windows, each on its side", arguments: [
         "põe o Lumora na esquerda e o Cartas na direita", "abre o Lumora e o Cartas lado a lado", "deixa Lumora e Cartas um do lado do outro",
@@ -261,6 +275,23 @@ struct WindowRequestTests {
         await coordinator.stop()
     }
 
+    /// What types or presses any other key in it still waits for the focus (`ActionExecutor.awaitWindow`).
+    @Test("An application opened to have its window placed is waited for only until the window is there", arguments: [
+        (right, HostSystem.mac, true), (named(.topLeft), .mac, true), (right, .windows, false), ("press Cmd+T", .mac, false), ("type \"oi\"", .mac, false), (nil, .mac, false),
+    ] as [(String?, HostSystem, Bool)])
+    func opensForItsWindow(_ next: String?, _ system: HostSystem, isForItsWindow: Bool) async throws {
+        let lines = ["open \"Cartas\""] + (next.map { [$0] } ?? [])
+        let steps = try lines.map { ActionStep(id: UUID(), action: try #require(Action(line: system == .mac ? $0 : Self.onWindows($0), on: system)), origin: .fastPath) }
+        let executor = FakeStepExecutor()
+        let coordinator = SessionCoordinator(
+            dependencies: .init(router: FakeTurnRouter(routeHandler: { _, _ in .local(steps: steps, spokenReply: nil) }), gate: FakeStepGate(), executor: executor,
+                                observer: FakeObserver(snapshot: Self.screen()), voice: FakeVoiceIO(), overlay: FakeOverlay(), journal: ActionJournal(), eventBus: EventBus()),
+            applicationResolver: Self.installed, system: system)
+        await coordinator.runTurn(transcript: RoutingFixtures.transcript("abre o Cartas"))
+        #expect(await executor.executedSteps.first?.isForItsWindow == isForItsWindow)
+        await coordinator.stop()
+    }
+
     /// Said on, the sentence may take back what ran at a pause in it (`WaysBack`).
     @Test("A window goes back with an application that the same request started, and not with one that was open already", arguments: [true, false])
     func takenBack(isStarted: Bool) async throws {
@@ -273,6 +304,35 @@ struct WindowRequestTests {
             applications: applications))
         #expect(isBack == isStarted)
         #expect(await executor.forgottenWindows == 1, "no window is moved behind it any more")
+    }
+
+    @Test("leaving the opened app does not reactivate the previous one", arguments: [false, true])
+    func doesNotReactivateAfterLeavingOpenedApp(isStarted: Bool) async {
+        let previous = AppRef(bundleID: "com.example.previous", name: "Previous", pid: 6)
+        let mail = AppRef(bundleID: "com.apple.mail", name: "Mail", pid: 8)
+        let applications = FakeApplicationController(runningApplications: [previous, Self.front, mail])
+        let ways = WaysBack(opening: .init(app: Self.front, launchedSince: isStarted ? Date() : nil, frontBefore: previous))
+        let isBack = await ways.takeBack(with: .init(
+            router: InvokedRouter(engine: TurnRouterEngine(fastPath: FastPathEngine(system: .mac), generator: FakeGeneratorProvider(events: [])), agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }),
+            gate: FakeStepGate(), executor: FakeStepExecutor(), observer: FakeObserver(snapshot: AccessibilitySnapshot(app: mail, windowTitle: "", elements: [], capturedAt: Date())),
+            voice: FakeVoiceIO(), overlay: FakeOverlay(), journal: ActionJournal(), eventBus: EventBus(), applications: applications))
+        #expect(isBack)
+        #expect(applications.recordedActivatedApplications().isEmpty)
+        #expect(applications.recordedQuitApplications() == (isStarted ? [Self.front] : []))
+    }
+
+    @Test("closing the opened app in front does not reactivate the previous one", arguments: [false, true])
+    func closesWithoutReactivating(isStarted: Bool) async {
+        let previous = AppRef(bundleID: "com.example.previous", name: "Previous", pid: 6)
+        let applications = FakeApplicationController(runningApplications: [previous, Self.front])
+        let ways = WaysBack(opening: .init(app: Self.front, launchedSince: isStarted ? Date() : nil, frontBefore: previous))
+        let isBack = await ways.takeBack(with: .init(
+            router: InvokedRouter(engine: TurnRouterEngine(fastPath: FastPathEngine(system: .mac), generator: FakeGeneratorProvider(events: [])), agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }),
+            gate: FakeStepGate(), executor: FakeStepExecutor(), observer: FakeObserver(snapshot: AccessibilitySnapshot(app: Self.front, windowTitle: "", elements: [], capturedAt: Date())),
+            voice: FakeVoiceIO(), overlay: FakeOverlay(), journal: ActionJournal(), eventBus: EventBus(), applications: applications))
+        #expect(isBack)
+        #expect(applications.recordedActivatedApplications() == [previous])
+        #expect(applications.recordedQuitApplications() == (isStarted ? [Self.front] : []))
     }
 
     /// (the menu's answer, whether the window goes by itself, whether that comes first) and what is tried, in order, each once.

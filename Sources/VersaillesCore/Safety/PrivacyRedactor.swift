@@ -411,11 +411,11 @@ public struct PrivacyRedactor: Sendable {
     }
 
     private func redactPaymentCards(in text: String) -> RedactedText {
-        let matches = SecretPatternMatcher.paymentCardMatches(in: text)
+        let matches = SecretPatternMatcher.paymentCardRanges(in: text)
         guard !matches.isEmpty else { return RedactedText(text: text, report: .empty) }
         var redacted = text
         for match in matches.reversed() {
-            guard let range = Range(match.range, in: redacted) else { continue }
+            guard let range = Range(match, in: redacted) else { continue }
             redacted.replaceSubrange(range, with: placeholder(for: .paymentCard))
         }
         return RedactedText(

@@ -278,16 +278,22 @@ public actor SharedMicrophone {
         if capture.hasListener { await close(capture) }
     }
 
-    private func wait(_ limit: Duration, for capture: Capture) {
+    /// `again`: how many times more, while the next one waits for its sound (``gaveUp(on:again:)``).
+    private func wait(_ limit: Duration, for capture: Capture, again: Int = SharedMicrophone.waitsForItsSound) {
         waiting?.cancel()
         waiting = Task { [weak self, sleep] in
             guard (try? await sleep(limit)) != nil, !Task.isCancelled else { return }
-            await self?.gaveUp(on: capture)
+            await self?.gaveUp(on: capture, again: again)
         }
     }
 
-    private func gaveUp(on capture: Capture) async {
+    /// With the first, about 5 s: later than that, neither of the two microphones brings anything any more.
+    private static let waitsForItsSound = 7
+
+    private func gaveUp(on capture: Capture, again: Int = 0) async {
         guard self.capture === capture, !capture.hasListener else { return }
+        // Behind the next one, which hears already: closed now, what was said in between would be lost.
+        if again > 0, tail.waits(for: .request) { return wait(limits.handover, for: capture, again: again - 1) }
         await close(capture)
     }
 

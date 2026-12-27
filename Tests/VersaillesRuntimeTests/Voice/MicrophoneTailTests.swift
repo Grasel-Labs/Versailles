@@ -154,6 +154,48 @@ struct MicrophoneTailTests {
         #expect(window(560, 640) == all(400, 640))
     }
 
+    /// The one before is late by more than any fixed wait, and goes on bringing sound: piece by piece, or all of it at once.
+    @Test("it waits for a microphone that is behind, however far", arguments: [400, 1_040, 3_040], [true, false])
+    func farBehind(late: Int, pieceByPiece: Bool) {
+        func window(_ from: Int, _ to: Int) -> [Int] {
+            samples(tail.take(room(from, to), level: 0.1, from: .wake, keeps: true).map(\.chunk))
+        }
+        func before(_ from: Int, _ to: Int) {
+            _ = tail.take(room(from, to), level: 0.1, from: .request, keeps: true, isRead: false)
+        }
+        tail.opening(.request)
+        // What it hears comes this much later.
+        time.value = moment(400 + late)
+        _ = request(0, 400)
+        tail.opening(.wake)
+        // The window opens now, with the last words of the room still on their way from the other one.
+        let opens = 400 + late
+        var heard: [Int] = [], brought = 400
+        for from in stride(from: opens, to: opens + late + 240, by: 80) {
+            time.value = moment(from + 80)
+            if pieceByPiece { while brought + 80 + late <= from + 80, brought < opens + 80 { before(brought, brought + 80); brought += 80 } }
+            else if from + 80 >= opens + late, brought == 400 { before(400, opens + 80); brought = opens + 80 }
+            heard += window(from, from + 80)
+        }
+        #expect(heard == all(400, opens + late + 240).map { $0 % 30_000 }, "every sample once, in order")
+    }
+
+    /// Its own lateness is all it is waited for: one that died says nothing of it, and whoever speaks is not kept waiting.
+    @Test("a microphone that brings nothing more is given up by its own lateness", arguments: [0, 1_000])
+    func gone(late: Int) {
+        tail.opening(.request)
+        time.value = moment(400 + late)
+        _ = request(0, 400)
+        tail.opening(.wake)
+        let opens = 480 + late
+        var given: Int?
+        for from in stride(from: opens, to: opens + 4_000, by: 80) where given == nil {
+            time.value = moment(from + 80)
+            if !tail.take(room(from, from + 80), level: 0.1, from: .wake, keeps: true).isEmpty { given = from + 80 - opens }
+        }
+        #expect(given == (300 + late + 79) / 80 * 80)
+    }
+
     /// A reply is nobody's words, and with the name off nothing is kept: there is nothing to wait for.
     @Test("a microphone waits only for what it may be given", arguments: [true, false])
     func nothingToWaitFor(speaks: Bool) {
@@ -390,6 +432,47 @@ struct SharedMicrophoneTests {
             #expect(await eventually { request.isOver })
             #expect(request.heard == all(0, 600))
         }
+    }
+
+    /// The time it is left open for the window is over, and what it heard is still on its way.
+    @Test func itStaysOpenWhileTheNextOneWaitsForItsSound() async throws {
+        tail.keep(true)
+        let waits = Box(0)
+        let shared = SharedMicrophone(device, tail: tail, sleep: { [stream = limits.stream] _ in
+            waits.update { $0 += 1 }
+            for await _ in stream { return }
+            throw CancellationError()
+        })
+        let request = Ear(try await shared.requests.start(configuration))
+        device.hear(0, 80)
+        #expect(await eventually { request.heard == all(0, 80) })
+        await shared.requests.stop(leavingItFor: .nextRequest)
+        tail.opening(.wake)
+        #expect(tail.take(room(480, 560), level: 0.1, from: .wake, keeps: true).isEmpty)
+        limits.continuation.yield()
+        #expect(await eventually { waits.value == 2 || device.opens.count == 2 })
+        #expect(device.opens == ["open"], "what was said in between is still to come")
+        device.hear(80, 480)
+        #expect(await eventually { !tail.waits(for: .request) })
+        let heard = samples(tail.take(room(560, 640), level: 0.1, from: .wake, keeps: true).map(\.chunk))
+        #expect(heard == all(80, 640))
+        limits.continuation.yield()
+        #expect(await eventually { device.opens == ["open", "close"] }, "then nobody needs it")
+    }
+
+    /// Both went silent: nothing will ever say that the sound arrived.
+    @Test func itIsNotLeftOpenForASoundThatNeverComes() async throws {
+        tail.keep(true)
+        let waited = Box(Duration.zero)
+        let shared = SharedMicrophone(device, tail: tail, sleep: { limit in waited.update { $0 += limit } })
+        let request = Ear(try await shared.requests.start(configuration))
+        device.hear(0, 80)
+        #expect(await eventually { request.heard == all(0, 80) })
+        tail.opening(.wake)
+        #expect(tail.take(room(480, 560), level: 0.1, from: .wake, keeps: true).isEmpty)
+        await shared.requests.stop(leavingItFor: .nextRequest)
+        #expect(await eventually { device.opens == ["open", "close"] })
+        #expect((.seconds(5)...(.seconds(6))).contains(waited.value), "closed at once, there was nothing to wait for: \(waited.value)")
     }
 
     @Test func anotherKindOfMicrophoneOpensAnew() async throws {

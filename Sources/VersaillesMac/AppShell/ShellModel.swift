@@ -9,7 +9,8 @@ import VersaillesRuntime
 @MainActor @Observable
 public final class ShellModel {
     let flow: OnboardingFlow
-    let parakeet: ParakeetControl
+    /// Set once, in `init`. A test swaps it to put the card of the voice page in each of its states.
+    @ObservationIgnored var parakeet: ParakeetControl
     /// "Acionar pela voz": what Ajustes changed, and why the listening cannot run.
     public let wake = WakeStatusModel()
     /// The final test of the setup, said with the shortcut held.
@@ -21,6 +22,13 @@ public final class ShellModel {
     private let factory: ProviderFactory
     let modelTransport: any HTTPTransport
     let secrets: any SecretStore
+    @ObservationIgnored var openBrowser: (URL) -> Bool = { SignInSystem.openBrowser($0) }
+    @ObservationIgnored private(set) lazy var quebraGalho = QuebraGalhoAccount(
+        client: QuebraGalhoSignIn(secrets: secrets, transport: modelTransport, version: AppVersion.current, device: SignInSystem.deviceLabel),
+        defaults: defaults, open: { [weak self] in self?.openBrowser($0) ?? false },
+        changed: { [weak self] in await self?.quebraGalhoChanged() },
+        modelsLoaded: { [weak self] in await self?.updateQuebraGalhoModels() }
+    )
     @ObservationIgnored private(set) lazy var chatGPT = ChatGPTSignInModel(
         secretStore: secrets, transport: modelTransport, defaults: defaults,
         onChange: { [weak self] _ in Task { await self?.chatGPTAccountChanged() } }
@@ -134,7 +142,7 @@ public final class ShellModel {
         busy = true
         defer { busy = false }
         do {
-            configuration = try store.loadIfPresent() ?? .defaults
+            configuration = try await store.loadIfPresent(migratingKeysIn: secrets) ?? .defaults
             _ = try await flow.restoreIfPresent()
             // The system language, never the one a past launch saved.
             await flow.setLocale(.system())
@@ -507,6 +515,38 @@ public final class ShellModel {
         notice = appText("Teste pulado. Você pode refazê-lo em Ajustes, na aba Atalho.", "Test skipped. You can run it again in Settings, on the Shortcut tab.")
     }
 
+    /// One key for both uses: another account can change the models of each, even with the editor of only one open.
+    private func updateQuebraGalhoModels() async {
+        // The list may arrive while the person saves something else: one after the other, or one undoes the other.
+        while busy {
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+        }
+        let entries = quebraGalho.replacements(in: configuration)
+        guard !entries.isEmpty else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            try await save(entries, key: nil)
+            let names = entries.map(\.model).joined(separator: ", ")
+            notice = appText("O QuebraGalho não libera o modelo que estava escolhido. Agora em uso: \(names).",
+                             "QuebraGalho doesn't allow the model that was chosen. Now in use: \(names).")
+        } catch {
+            notice = appText("Não foi possível salvar os modelos do QuebraGalho.", "Couldn’t save the QuebraGalho models.")
+        }
+    }
+
+    private func quebraGalhoChanged() async {
+        for entry in configuration.providers where entry.secretRef == SharedKeyService.quebraGalho.secretRef {
+            await flow.invalidateConnectionStatus(for: entry.id)
+            connectionErrors[entry.id] = nil
+            modelListErrors[entry.id] = nil
+        }
+        await refreshConnectionStatuses()
+        await inspectProviders()
+        do { try await flow.persist() }
+        catch { notice = appText("Não foi possível atualizar a conexão do QuebraGalho.", "Couldn’t update the QuebraGalho connection.") }
+    }
+
     private func chatGPTAccountChanged() async {
         let id = ChatGPTSubscriptionGenerator.Configuration.defaultID
         await flow.invalidateConnectionStatus(for: id)
@@ -609,7 +649,12 @@ public final class ShellModel {
         configuration = proposed
         if let key {
             // Entries turned on again may each have a reference of their own.
-            do { for ref in Set(entries.compactMap(\.secretRef)) { try await flow.saveAPIKey(key.reveal(), for: ref) } }
+            do {
+                for ref in Set(entries.compactMap(\.secretRef)) {
+                    try await flow.saveAPIKey(key.reveal(), for: ref)
+                    if ref == SharedKeyService.quebraGalho.secretRef { quebraGalho.forgetLogin() }
+                }
+            }
             catch {
                 // The configuration may already have invalidated an earlier test.
                 for entry in entries { await refreshConnectionStatuses(afterSaving: entry.id) }

@@ -15,6 +15,13 @@ private actor InvocationVoiceFake: InvocationVoiceControlling {
     private(set) var starts = 0
     private(set) var stops = 0
     private(set) var eventsTerminated = false
+    private(set) var openings = 0
+    private var isOpen = false
+    private var holdsOpening = false
+    private var opening: CheckedContinuation<Void, Never>?
+
+    /// Asked of the microphone, not counted in stops: a panel that closes while it opens asks for it back twice.
+    var isClosedAfterOpening: Bool { openings == 1 && !isOpen }
 
     init() {
         (events, continuation) = AsyncStream.makeStream(of: VoiceEvent.self)
@@ -23,8 +30,20 @@ private actor InvocationVoiceFake: InvocationVoiceControlling {
         }
     }
 
-    func startListening(locale: String, format: AudioFormat) async throws { starts += 1 }
-    func stopListening() async { stops += 1 }
+    func startListening(locale: String, format: AudioFormat) async throws {
+        starts += 1
+        if holdsOpening { await withCheckedContinuation { opening = $0 } }
+        openings += 1
+        isOpen = true
+    }
+    func stopListening() async { stops += 1; isOpen = false }
+    /// The next opening takes until `finishOpening`, whoever gives up meanwhile.
+    func holdOpening() { holdsOpening = true }
+    func finishOpening() {
+        holdsOpening = false
+        opening?.resume()
+        opening = nil
+    }
     nonisolated func emit(_ event: VoiceEvent) { continuation.yield(event) }
     private func markEventsTerminated() { eventsTerminated = true }
 }
@@ -402,7 +421,7 @@ struct InvocationPanelControllerTests {
         voice.emit(.endpointReached)
         await waitUntil("voice event consumer termination") { await voice.eventsTerminated }
         #expect(model.phase == .typing)
-        await waitUntil("microphone stop after typing") { await voice.stops == 1 }
+        await waitUntil("microphone closed after typing") { await voice.isClosedAfterOpening }
         #expect(await coordinator.transcripts.isEmpty)
         // Words in the field: the idle timeout no longer runs, so it cannot throw them away (21/12/2026).
         #expect(!controller.hasIdleTimer)
@@ -440,7 +459,7 @@ struct InvocationPanelControllerTests {
         controller.open()
         await waitUntil("microphone start") { await voice.starts == 1 }
         controller.cancel()
-        await waitUntil("microphone stop after cancellation") { await voice.stops == 1 }
+        await waitUntil("microphone closed after cancellation") { await voice.isClosedAfterOpening }
         #expect(model.phase == .hidden)
         #expect(!controller.hasIdleTimer)
         #expect(await coordinator.transcripts.isEmpty)
@@ -454,9 +473,21 @@ struct InvocationPanelControllerTests {
         await waitWhile(every: .milliseconds(2)) { model.phase != .hidden }
         #expect(model.phase == .hidden)
         #expect(!controller.hasIdleTimer)
-        await waitWhile(every: .milliseconds(2)) { await voice.stops != 1 }
-        #expect(await voice.stops == 1)
+        await waitUntil("microphone closed after the timeout") { await voice.isClosedAfterOpening }
         #expect(await coordinator.transcripts.isEmpty)
+    }
+
+    /// The panel can close before the microphone finished opening: whoever opens it late closes it.
+    @Test func aMicrophoneThatOpensAfterThePanelClosedIsClosed() async {
+        let (controller, model, voice, _) = fixture()
+        await voice.holdOpening()
+        controller.open()
+        await waitUntil("microphone opening") { await voice.starts == 1 }
+        controller.cancel()
+        await waitUntil("the close to ask for the microphone back") { await voice.stops == 1 }
+        await voice.finishOpening()
+        await waitUntil("the late microphone to close") { await voice.isClosedAfterOpening }
+        #expect(model.phase == .hidden)
     }
 
     @Test func reopeningStartsWithAnEmptyDraft() async {

@@ -150,7 +150,16 @@ private enum HTTPSafeDescription {
 /// redirects are followed with headers intact. As defense in depth, if a
 /// future code path ever follows a redirect to another origin, it must go
 /// through ``requestByStrippingSensitiveHeaders(_:)`` first.
-enum HTTPRedirectPolicy {
+package enum HTTPRedirectPolicy {
+    private static let downgrade = "The server tried to redirect from https to http; refused"
+    private static let otherOrigin = "The server tried to redirect to another origin; refused"
+
+    /// A transport that refused to follow a redirect: trying again gives the same answer.
+    package static func isRefusal(_ error: any Error) -> Bool {
+        guard case let .network(reason)? = error as? VersaillesError else { return false }
+        return reason == downgrade || reason == otherOrigin
+    }
+
     /// Statuses URLSession would normally follow when a Location is present.
     static let redirectStatusCodes: Set<Int> = [301, 302, 303, 307, 308]
 
@@ -177,9 +186,9 @@ enum HTTPRedirectPolicy {
     static func refusalReason(from original: URL, to target: URL) -> String? {
         if sameOrigin(original, target) { return nil }
         if isDowngrade(from: original, to: target) {
-            return "The server tried to redirect from https to http; refused"
+            return downgrade
         }
-        return "The server tried to redirect to another origin; refused"
+        return otherOrigin
     }
 
     /// A copy of the request without any credential-carrying header. Defense
@@ -219,31 +228,29 @@ public extension HTTPTransport {
 ///
 /// With a `KeepAlivePolicy` (the default), every https host it talks to keeps its connection open while the app
 /// is in use and for `linger` after (one key-less HEAD when the connection has been quiet for `interval`); then
-/// nothing more is sent. `nil` turns that off.
+/// nothing more is sent. `nil` turns that off. A connection that died in silence is left behind (`LiveSession`).
 public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
     #if os(Windows)
-    private typealias Session = WindowsHTTPSession
+    typealias Session = WindowsHTTPSession
     #else
-    private typealias Session = URLSession
-    private let streamDelegate: HTTPStreamDelegate
+    typealias Session = HTTPConnections
     #endif
-    private let session: Session
+    let live: LiveSession<Session>
     let keepAlive: ConnectionKeepAlive?
 
-    public init(configuration: URLSessionConfiguration = .default, keepAlive policy: KeepAlivePolicy? = .standard) {
+    public convenience init(configuration: URLSessionConfiguration = .default, keepAlive policy: KeepAlivePolicy? = .standard) {
         #if os(Windows)
-        let session = WindowsHTTPSession(timeout: configuration.timeoutIntervalForRequest)
+        let timeout = configuration.timeoutIntervalForRequest
+        self.init(live: LiveSession(open: { WindowsHTTPSession(timeout: timeout) }, answers: Self.answers), keepAlive: policy)
         #else
-        let delegate = HTTPStreamDelegate()
-        self.streamDelegate = delegate
-        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        let configuration = configuration.copy() as? URLSessionConfiguration ?? configuration
+        self.init(live: LiveSession(open: { HTTPConnections(configuration) }, answers: Self.answers), keepAlive: policy)
         #endif
-        self.session = session
-        keepAlive = policy.map { policy in
-            ConnectionKeepAlive(policy: policy, ping: { endpoint in
-                await Self.head(session: session, host: endpoint.host, port: endpoint.port)
-            })
-        }
+    }
+
+    init(live: LiveSession<Session>, keepAlive policy: KeepAlivePolicy?) {
+        self.live = live
+        keepAlive = policy.map { ConnectionKeepAlive(policy: $0, ping: { await live.check($0) }) }
     }
 
     deinit {
@@ -260,10 +267,10 @@ public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
     public func send(_ request: HTTPRequest) async throws -> HTTPResponse {
         noteUse(request.url)
         #if os(Windows)
-        return try await session.send(request)
+        return try await live.current.send(request)
         #else
         let urlRequest = makeURLRequest(request)
-        let (data, response) = try await session.data(for: urlRequest)
+        let (data, response) = try await live.current.data(for: urlRequest)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw VersaillesError.network("Response was not HTTP")
         }
@@ -289,15 +296,18 @@ public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
         let fresh = HTTPConnectionScope.requiresFreshConnection
         if fresh { freshSessionsLock.withLock { freshSessions += 1 } }
         #if os(Windows)
-        return session.stream(request, fresh: fresh)
+        return live.current.stream(request, fresh: fresh)
         #else
-        if fresh { return freshStream(request) }
+        // A session keeps its own connections, so a request on one made for it cannot land on a connection of another.
+        let current = live.current
+        let connections = fresh ? current.others() : current
+        let urlRequest = makeURLRequest(request)
         return AsyncThrowingStream<Data, Error> { continuation in
-            let task = self.session.dataTask(with: self.makeURLRequest(request))
-            self.streamDelegate.register(continuation, for: task.taskIdentifier)
+            let task = connections.session.dataTask(with: urlRequest)
+            connections.delegate.register(continuation, for: task.taskIdentifier)
             continuation.onTermination = { _ in
                 task.cancel()
-                self.streamDelegate.unregister(task.taskIdentifier)
+                connections.delegate.unregister(task.taskIdentifier)
             }
             task.resume()
         }
@@ -309,53 +319,28 @@ public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
     private let freshSessionsLock = NSLock()
     private var freshSessions = 0
 
-    #if !os(Windows)
-    /// One request on a session made for it: a session keeps its own connections, so this one cannot land on
-    /// the warm connection of `session`. Same configuration (proxy, timeouts) and the same redirect rules
-    /// through a delegate of its own (task identifiers are per session). The session is let go once its one
-    /// task ends.
-    private func freshStream(_ request: HTTPRequest) -> AsyncThrowingStream<Data, Error> {
-        let configuration: URLSessionConfiguration = session.configuration.copy() as? URLSessionConfiguration
-            ?? .default
-        let delegate = HTTPStreamDelegate()
-        let freshSession = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
-        let urlRequest = makeURLRequest(request)
-        return AsyncThrowingStream<Data, Error> { continuation in
-            let task = freshSession.dataTask(with: urlRequest)
-            delegate.register(continuation, for: task.taskIdentifier)
-            continuation.onTermination = { _ in
-                task.cancel()
-                delegate.unregister(task.taskIdentifier)
-            }
-            task.resume()
-            freshSession.finishTasksAndInvalidate()
-        }
-    }
-    #endif
-
     /// Establishes transport connectivity without credentials, a request body, or model usage. The pill opening
     /// counts as a use: the connection is then kept for the keep-alive's `linger`.
     public func warmUp(host: String, port: Int) async {
         guard !host.isEmpty else { return }
         await keepAlive?.noteUse(host: host, port: port)
-        await Self.head(session: session, host: host, port: port)
+        await live.check(.init(host: host, port: port))
     }
 
-    /// One HEAD with no credentials and no body; its answer does not matter, only the connection it leaves open.
-    private static func head(session: Session, host: String, port: Int) async {
-        guard !host.isEmpty else { return }
+    /// One HEAD with no credentials and no body. What it answers does not matter, only that it did and the connection it leaves open.
+    private static func answers(on session: Session, at endpoint: ConnectionKeepAlive.Endpoint) async -> Bool {
         var components = URLComponents()
         components.scheme = "https"
-        components.host = host
-        components.port = port
-        guard let url = components.url else { return }
+        components.host = endpoint.host
+        components.port = endpoint.port
+        guard !endpoint.host.isEmpty, let url = components.url else { return false }
         #if os(Windows)
-        _ = try? await session.send(HTTPRequest(url: url, method: "HEAD", timeout: .seconds(3)))
+        return (try? await session.send(HTTPRequest(url: url, method: "HEAD", timeout: .seconds(3)))) != nil
         #else
         var request = URLRequest(url: url)
         request.httpMethod = "HEAD"
         request.timeoutInterval = 3
-        _ = try? await session.data(for: request)
+        return (try? await session.data(for: request)) != nil
         #endif
     }
 
@@ -394,6 +379,77 @@ public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
     }
     #endif
 }
+
+#if !os(Windows)
+/// A `URLSession` with its delegate. Whoever sends on it holds it, so one that was changed for another is let go when its last
+/// request ends (task identifiers are per session, so each has a delegate of its own).
+final class HTTPConnections: Sendable {
+    let session: URLSession
+    let delegate: HTTPStreamDelegate
+    private let configuration: URLSessionConfiguration
+
+    init(_ configuration: URLSessionConfiguration) {
+        self.configuration = configuration
+        #if canImport(FoundationNetworking)
+        if let spare = SpareSessions.shared.take(for: configuration) {
+            (session, delegate) = (spare.session, spare.delegate)
+            return
+        }
+        #endif
+        delegate = HTTPStreamDelegate()
+        session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+    }
+
+    /// Others like these, with no connection of theirs.
+    func others() -> HTTPConnections { HTTPConnections(configuration) }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        // Let go before the task exists, the session would refuse to make it.
+        defer { withExtendedLifetime(self) {} }
+        return try await session.data(for: request)
+    }
+
+    deinit {
+        #if canImport(FoundationNetworking)
+        SpareSessions.shared.keep(.init(session: session, delegate: delegate, configuration: configuration))
+        #else
+        session.finishTasksAndInvalidate()
+        #endif
+    }
+}
+
+#if canImport(FoundationNetworking)
+/// Sessions nobody sends on any more, to be used again. On Linux one that goes away with a connection still open ends the
+/// program (Swift 6.4.4: "_MultiHandle deallocated with non-zero retain count"), so none ever goes away, and each keeps a socket.
+///
+/// The first `limit` are kept as they are. From then on the one let go the longest ago is used again: the one whose old
+/// connections are the least likely to be tried, since the system does not use one idle for about two minutes.
+final class SpareSessions: @unchecked Sendable {
+    struct Spare {
+        let session: URLSession
+        let delegate: HTTPStreamDelegate
+        let configuration: URLSessionConfiguration
+    }
+
+    static let shared = SpareSessions()
+    /// Of each configuration: a session cannot change its own.
+    static let limit = 8
+
+    private let lock = NSLock()
+    private var spares: [Spare] = []
+
+    func keep(_ spare: Spare) { lock.withLock { spares.append(spare) } }
+
+    func take(for configuration: URLSessionConfiguration) -> Spare? {
+        lock.withLock {
+            let like = spares.indices.filter { spares[$0].configuration === configuration }
+            guard like.count >= Self.limit, let oldest = like.first else { return nil }
+            return spares.remove(at: oldest)
+        }
+    }
+}
+#endif
+#endif
 
 /// Multiplexes URLSession data-task callbacks into independent async streams.
 final class HTTPStreamDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {

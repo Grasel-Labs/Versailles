@@ -153,10 +153,12 @@ public actor ParakeetModelManager {
         if offset >= file.size, fileManager.fileExists(atPath: partial.path) { try fileManager.removeItem(at: partial) }
         var request = URLRequest(url: ParakeetModelManifest.remoteURL(for: file, baseURL: remoteBaseURL))
         if offset > 0, offset < file.size { request.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range") }
-        let bytes: URLSession.AsyncBytes
+        let transfer = ParakeetTransfer(request, in: session)
+        // Whatever stops this before the file is whole stops the transfer too.
+        defer { transfer.cancel() }
         let response: URLResponse
         do {
-            (bytes, response) = try await session.bytes(for: request)
+            response = try await transfer.response()
         } catch {
             if offset > 0, (error as? URLError)?.code == .cancelled { throw CancellationError() }
             throw error
@@ -188,25 +190,16 @@ public actor ParakeetModelManager {
         var lastPublished = written
         do {
             if resumed { try handle.seekToEnd() }
-            var buffer = Data()
-            buffer.reserveCapacity(64 * 1024)
-            for try await byte in bytes {
-                buffer.append(byte)
-                if buffer.count < 64 * 1024 { continue }
-                try Task.checkCancellation()
-                try handle.write(contentsOf: buffer)
-                written += Int64(buffer.count)
-                buffer.removeAll(keepingCapacity: true)
+            for await count in transfer.write(to: handle) {
+                written += Int64(count)
                 if written - lastPublished >= 4 * 1024 * 1024 || written == file.size {
                     lastPublished = written
                     publish(.downloading(progress: progress(completedFile: file, currentBytes: written)))
                 }
             }
-            if !buffer.isEmpty {
-                try Task.checkCancellation()
-                try handle.write(contentsOf: buffer)
-                written += Int64(buffer.count)
-            }
+            // A cancelled loop ends at once; the file is closed only after the last piece was written.
+            try await transfer.finished()
+            try Task.checkCancellation()
             try handle.close()
         } catch {
             try? handle.close()

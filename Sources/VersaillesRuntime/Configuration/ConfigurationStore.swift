@@ -824,7 +824,8 @@ public enum ConfigurationValidator: Sendable {
         "maxOutputTokens",
     ]
 
-    private static let identifierRegex = try? NSRegularExpression(pattern: #"^[a-z0-9][a-z0-9._-]{0,63}$"#)
+    // `\z`, not `$`, which also matches before a line break at the end.
+    private static let identifierRegex = try? NSRegularExpression(pattern: #"^[a-z0-9][a-z0-9._-]{0,63}\z"#)
     private static let modelRegex = try? NSRegularExpression(pattern: #"^[A-Za-z0-9][A-Za-z0-9._:/@+\-]{0,127}$"#)
     private static let geminiModelSegmentRegex = try? NSRegularExpression(pattern: #"^[A-Za-z0-9][A-Za-z0-9._:\-]{0,127}$"#)
     private static let displayNameRegex = try? NSRegularExpression(pattern: #"^[A-Za-z0-9À-ÖØ-öø-ÿ][A-Za-z0-9À-ÖØ-öø-ÿ ._()\-+/]{0,63}$"#)
@@ -869,7 +870,7 @@ public enum ConfigurationValidator: Sendable {
     /// `provider.<id>.apiKey` references generated for user-added compatible providers
     /// (the `<id>` segment is a closed lowercase identifier, total length at most 63).
     private static let generatedSecretRefRegex = try? NSRegularExpression(
-        pattern: #"^provider\.[a-z0-9][a-z0-9._-]{0,46}\.apiKey$"#
+        pattern: #"^provider\.[a-z0-9][a-z0-9._-]{0,46}\.apiKey\z"#
     )
 
     /// True when `host` (lowercased) is an exact allowed loopback address.
@@ -950,7 +951,7 @@ public enum ConfigurationValidator: Sendable {
         var seenKeys: Set<String> = []
         for (index, entry) in configuration.providers.enumerated() {
             let path = "providers[\(index)]"
-            if let error = validate(entry, path: path) {
+            if let error = formatIssue(in: entry, path: path) {
                 throw VersaillesError.invalidInput(error)
             }
             let key = "\(entry.effectiveKind.rawValue):\(entry.id.rawValue)"
@@ -967,6 +968,12 @@ public enum ConfigurationValidator: Sendable {
 
     /// Validates a single provider entry with an explicit field path prefix (e.g. `providers[2]`).
     public static func validate(_ entry: ConfiguredProvider, path: String) -> String? {
+        if let service = entry.borrowedKey { return "\(path).secretRef only goes to the address of \(service.displayName)" }
+        return formatIssue(in: entry, path: path)
+    }
+
+    /// What makes a file unreadable. A key kept from its entry is not in here: it stops that entry, never the whole list.
+    private static func formatIssue(in entry: ConfiguredProvider, path: String) -> String? {
         if !isValidIdentifier(entry.id.rawValue) {
             return "\(path).id must match ^[a-z0-9][a-z0-9._-]{0,63}$ and contain no secret-like material"
         }
@@ -1138,6 +1145,7 @@ public enum ConfigurationValidator: Sendable {
 
         components.scheme = scheme
         components.host = host
+        if scheme == "https", components.port == 443 { components.port = nil }
 
         if encodedPath.isEmpty {
             components.percentEncodedPath = ""
@@ -1378,6 +1386,36 @@ public struct ConfigurationStore: Sendable {
             }
         }
         return copy
+    }
+
+    /// The one that opens the app's settings: it turns the old QuebraGalho option into the current one, and gives a reference
+    /// of their own to the providers of other addresses that read the key of a service.
+    /// Commits the new references only once their keys are safe: while the vault refuses, the old entry goes on working and
+    /// the next opening tries again. The old item stays available for rollback.
+    public func loadIfPresent(migratingKeysIn secrets: any SecretStore) async throws -> ProvidersConfiguration? {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
+        let original = try load()
+        let (separated, moved) = original.separatingBorrowedKeys()
+        let upgraded = separated.upgradingQuebraGalho()
+        guard original != upgraded else { return original }
+        let destination = SharedKeyService.quebraGalho.secretRef
+        do {
+            var kept = try await secrets.secret(for: destination)
+            // A key of QuebraGalho says so and stays; another one saved there was typed for these addresses, and goes with them.
+            // Nothing tells whose key the one of OpenCode is: it stays, and the person pastes theirs again.
+            let borrowers = moved.filter { $0.service == .quebraGalho }
+            if !borrowers.isEmpty, let foreign = kept, !foreign.reveal().hasPrefix("qg-sk-") {
+                for borrower in borrowers { try await secrets.setSecret(foreign, for: borrower.own) }
+                // With nobody of the service reading it, the old option brings its own.
+                if !original.providers.contains(where: { $0.secretRef == destination && $0.borrowedKey == nil }) { kept = nil }
+            }
+            if kept?.reveal().isEmpty != false,
+               let key = try await secrets.secret(for: ProvidersConfiguration.oldQuebraGalhoKey), !key.reveal().isEmpty {
+                try await secrets.setSecret(key, for: destination)
+            }
+            try save(upgraded)
+            return upgraded
+        } catch { return original }
     }
 
     /// Returns the loaded configuration if the file exists, or `nil` when missing.

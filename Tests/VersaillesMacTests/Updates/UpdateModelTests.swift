@@ -344,6 +344,9 @@ final class UpdateModelTests {
         // Off the Mac any test that saves its own preferences writes these too.
         defaults.synchronize()
         model.updateWasSeen()
+        defaults.synchronize()
+        // cfprefsd can publish the removal after the writer returns. Wait for every reader, but never accept the old value.
+        await pollWhile { model.updatedTo != nil || settings.updatedTo != nil || self.model().updatedTo != nil }
         #expect(model.updatedTo == nil && settings.updatedTo == nil)
         #expect(self.model().updatedTo == nil)
     }

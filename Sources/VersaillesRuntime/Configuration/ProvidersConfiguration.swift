@@ -492,7 +492,6 @@ public extension ConfiguredProvider {
 
     // Invariant: static compile-time URL literals for the QuebraGalho presets.
     private static let quebraGalhoBaseURL = URL(string: "https://api.quebragalho.dev/v1")!
-    private static let quebraGalhoAnthropicBaseURL = URL(string: "https://api.quebragalho.dev")!
 
     /// User-defined OpenAI-compatible generator built from the onboarding form fields
     /// (name, base URL, model, key reference). Validated by `ConfigurationValidator`.
@@ -583,28 +582,6 @@ public extension ConfiguredProvider {
         guard host == Self.quebraGalhoBaseURL.host else { return nil }
         return model.lowercased().hasPrefix("gpt-") ? "none" : "low"
     }
-
-    /// Ready-made "QuebraGalho" option in Anthropic format (Texto group):
-    /// `https://api.quebragalho.dev` serving `/v1/messages` via `AnthropicGenerator`.
-    static func quebraGalhoAnthropic(
-        model: String = "muse-ember-1.1",
-        priority: Int = 84,
-        enabled: Bool = true
-    ) -> ConfiguredProvider {
-        ConfiguredProvider(
-            id: ProviderID(rawValue: "quebragalho-anthropic"),
-            type: .anthropic,
-            displayName: "QuebraGalho (Anthropic)",
-            capabilities: [.textInput, .textGeneration, .streamingOutput],
-            priority: priority,
-            enabled: enabled,
-            baseURL: quebraGalhoAnthropicBaseURL,
-            model: model,
-            secretRef: SecretRef(name: "provider.quebragalho-anthropic.apiKey"),
-            limits: ProviderLimits(maxOutputTokens: AnthropicGenerator.defaultMaxOutputTokens, timeoutSeconds: 60),
-            options: ["apiVersion": AnthropicGenerator.defaultAPIVersion]
-        )
-    }
 }
 
 public extension ProvidersConfiguration {
@@ -636,5 +613,44 @@ public extension ProvidersConfiguration {
     /// The ones that are not in this list.
     func remainingPresets(on system: HostSystem = .current) -> [ConfiguredProvider] {
         Self.presets(on: system).filter { preset in !providers.contains { $0.id == preset.id } }
+    }
+}
+
+extension ProvidersConfiguration {
+    static let oldQuebraGalhoKey = SecretRef(name: "provider.quebragalho-anthropic.apiKey")
+
+    /// Every entry that reads the key of a service from another address, now with a reference of its own.
+    func separatingBorrowedKeys() -> (Self, moved: [(service: SharedKeyService, own: SecretRef)]) {
+        var result = self, moved: [(service: SharedKeyService, own: SecretRef)] = []
+        for index in providers.indices {
+            guard let service = providers[index].borrowedKey else { continue }
+            let id = Self.uniqueID(base: service.rawValue, in: result, avoidingSavedKeys: true, reserved: [service.rawValue])
+            let own = SecretRef(name: "provider.\(id.rawValue).apiKey")
+            result.providers[index].secretRef = own
+            moved.append((service, own))
+        }
+        return (result, moved)
+    }
+
+    func upgradingQuebraGalho() -> Self {
+        guard let old = providers.firstIndex(where: {
+            $0.type == .anthropic && $0.id.rawValue == "quebragalho-anthropic" && $0.secretRef == Self.oldQuebraGalhoKey
+                && $0.sharesOrigin(with: .quebraGalho())
+        }) else { return self }
+        var result = self
+        let legacy = providers[old]
+        let preset = ConfiguredProvider.quebraGalho(model: legacy.model, priority: legacy.priority, enabled: legacy.enabled)
+        if let current = providers.firstIndex(where: { $0.id == preset.id && $0.sharedKeyService == .quebraGalho }) {
+            let other = providers[current]
+            // The one that is on stays. Alike, the list decides: higher priorities first, with file order breaking a tie.
+            let keepsOther = other.enabled != legacy.enabled ? other.enabled
+                : other.priority != legacy.priority ? other.priority > legacy.priority : current < old
+            if !keepsOther { result.providers[old] = preset }
+            result.providers.remove(at: keepsOther ? old : current)
+        } else {
+            result.providers[old] = preset
+            result.providers[old].id = Self.uniqueID(base: preset.id.rawValue, in: self)
+        }
+        return result
     }
 }

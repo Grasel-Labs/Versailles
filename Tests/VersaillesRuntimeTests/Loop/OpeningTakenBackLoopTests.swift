@@ -26,14 +26,16 @@ private actor Asked {
 @Suite("The app opened too soon goes again", .timeLimit(.minutes(5)))
 struct OpeningTakenBackLoopTests {
     private static let opened = AppRef(bundleID: "com.example.Contas", name: "Contas", pid: 7)
+    private static let mail = AppRef(bundleID: "com.apple.mail", name: "Mail", pid: 8)
 
     private struct Outcome {
         var asked: [String], quit: [AppRef], activated: [AppRef], shown: [String], isIdle: Bool
     }
 
     /// `placing`: what ran between the two. `rest`: what follows. `inPieces`: said with the shortcut held, in one session; else each part comes from a call, with its own.
-    private func said(_ rest: String, after placing: String? = nil, then later: String? = nil, wasRunning: Bool?, inPieces: Bool, isTold: Bool = true, staysOpen: Bool = false) async -> Outcome {
-        let applications = FakeApplicationController(runningApplications: [LoopTestFixtures.sampleApp, Self.opened]), asked = Asked(), overlay = LoopFakeOverlay()
+    private func said(_ rest: String, after placing: String? = nil, then later: String? = nil, wasRunning: Bool?, inPieces: Bool, isTold: Bool = true, staysOpen: Bool = false,
+                      frontAfterOpening: AppRef? = nil) async -> Outcome {
+        let applications = FakeApplicationController(runningApplications: [LoopTestFixtures.sampleApp, Self.opened, Self.mail]), asked = Asked(), overlay = LoopFakeOverlay(), observer = FakeObserver()
         if staysOpen { applications.refuseCommands() }
         func session() -> SessionCoordinator {
             SessionCoordinator(dependencies: SessionCoordinator.Dependencies(
@@ -48,13 +50,15 @@ struct OpeningTakenBackLoopTests {
                     (result.openedApplication, result.openedApplicationWasRunning) = (Self.opened, wasRunning)
                     return result
                 },
-                observer: FakeObserver(), voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
+                observer: observer, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
                 applications: applications), applicationResolver: Installed())
         }
         let first = session(), second = inPieces ? first : session()
         var beginning = LoopTestFixtures.transcript("abre o Contas")
         if inPieces { beginning.providerID = LiveSpeechCoordinator.clauseProviderID } else { beginning.providerID = "first-call" }
         await first.runTurn(transcript: beginning)
+        let front = frontAfterOpening ?? Self.opened
+        await observer.setSnapshot(AccessibilitySnapshot(app: front, windowTitle: "", elements: [], capturedAt: Date()))
         var last = first
         if let placing {
             var between = LoopTestFixtures.transcript(placing)
@@ -156,6 +160,12 @@ struct OpeningTakenBackLoopTests {
         let outcome = await said("não, o Mapas", wasRunning: false, inPieces: false, staysOpen: true)
         #expect(outcome.asked == ["abre o Contas", "abre o Mapas"] && outcome.quit.isEmpty)
         #expect(outcome.shown.contains(appText("O app Contas continua aberto.", "Contas is still open.")))
+    }
+
+    @Test("leaving the opened app does not bring the previous app back", arguments: [false, true])
+    func doesNotReactivateAfterLeavingOpenedApp(wasRunning: Bool) async {
+        let outcome = await said("não, deixa pra lá", wasRunning: wasRunning, inPieces: false, frontAfterOpening: Self.mail)
+        #expect(outcome.quit == (wasRunning ? [] : [Self.opened]) && outcome.activated.isEmpty)
     }
 
     /// The other order waited for the end of the sentence with the "não".

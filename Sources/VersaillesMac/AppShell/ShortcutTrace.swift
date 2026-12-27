@@ -36,7 +36,12 @@ public enum ShortcutTrace {
         }
         // `info` is kept in memory only and is gone by the time anyone runs `log show`: everything but the
         // per-keystroke debug lines goes out at the default level, which is stored.
-        logger.log(level: osLogType(level), "\(line, privacy: .public)")
+        logger.log(level: osLogType(level), "\(kept(line, category: category), privacy: .public)")
+    }
+
+    /// The line as the reports write it. Only the words the owner of this Mac asked to see (`transcripts`) stay as they were heard.
+    static func kept(_ line: String, category: String) -> String {
+        category == TranscriptDebugLog.category ? line : PrivacyRedactor.recorded(line)
     }
 
     static func osLogType(_ level: LogLevel) -> OSLogType {

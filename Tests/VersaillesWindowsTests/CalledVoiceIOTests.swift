@@ -193,6 +193,29 @@ struct CalledVoiceIOTests {
         #expect(await next()?.origin == .shortcut, "the next press is a press again")
     }
 
+    @Test func theNameHeardAgain() async throws {
+        let source = Source()
+        let names = WakePhraseDetector(settings: WakeSettings(phrases: ["Versailles"], preferredLanguages: ["pt-BR"]))
+        let call = UnwrittenCall(names: names, isInTheSound: { true }, requestWithoutTheName: {
+            $0.text == "Abri os arquivos." ? "Abri os arquivos." : nil
+        })
+        let voice = CalledVoiceIO(source, isRequest: { _, _ in false })
+        let reading = Task {
+            var texts: [String] = []
+            for await event in voice.events {
+                if case let .transcript(heard) = event { texts.append(heard.text) }
+            }
+            return texts
+        }
+        voice.press(unfinishedCall: call)
+        try await voice.startListening(locale: "pt-BR", format: format)
+        source.say("Vê-se a Ilhes.")
+        source.say("Abri os arquivos.")
+        source.say("e depois ele foi embora")
+        source.input.finish()
+        #expect(await reading.value == ["Abri os arquivos."], "the request after the name was lost")
+    }
+
     @Test("words heard while the person types do not reach the session")
     func typingWins() async throws {
         let source = Source(), typing = Flag(true)

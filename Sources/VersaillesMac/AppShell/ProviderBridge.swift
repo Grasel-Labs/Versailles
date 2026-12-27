@@ -31,6 +31,9 @@ extension ShellModel {
         }
         let report = await flow.testProviderConnection(providerID: entry.id, in: configuration)
         if entry.type == .chatGPTSubscription { await chatGPT.load() }
+        if entry.secretRef == SharedKeyService.quebraGalho.secretRef && report?.httpStatus == 401 {
+            quebraGalho.requireReconnect()
+        }
         await presentConnectionReport(report)
     }
 

@@ -201,11 +201,15 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     }
 
     private func passEvents(_ event: VoiceEvent) async -> [VoiceEvent] {
+        let final: Bool = if case let .transcript(transcript) = event { transcript.isFinal } else { false }
+        let before = final ? lock.withLock { (next, talksOver, saidOver) } : nil
         guard let event = await pass(event) else { return [] }
         return lock.withLock {
             guard var call = unfinishedCall else { return [event] }
             let forwarded = call.take(event)
             unfinishedCall = call
+            // A final that the call keeps back is no request yet: it must not spend whose turn is next, nor one said over a reply.
+            if forwarded.isEmpty, let before { (next, talksOver, saidOver) = before }
             return forwarded
         }
     }

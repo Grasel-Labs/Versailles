@@ -108,6 +108,8 @@ struct WindowsMicrophoneTests {
 
     /// The one that waits for the name all day: Swift hears of 80 ms at a time, and what a glitch cut stays apart.
     @Test func aMicrophoneThatStaysOpenHandsItsSoundTogether() async throws {
+        let stalls = StallMeter()
+        defer { stalls.end() }
         let device = FakeWindowsMicrophone(), input = WindowsAudioInput(device: device.opened, piece: .milliseconds(80))
         let heard = try await input.start(Self.configuration)
         await device.isListenedTo()

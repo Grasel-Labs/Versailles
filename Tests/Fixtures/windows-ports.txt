@@ -32,6 +32,8 @@ FailureReportVoice.appleModel: Windows has no Apple speech model; the report omi
 [9 what is seen]
 
 [10a providers and accounts]
+QuebraGalhoAccount: new
+QuebraGalhoSignIn: new
 
 [10b voice, permissions and the welcome]
 

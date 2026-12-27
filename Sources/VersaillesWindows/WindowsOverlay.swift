@@ -524,6 +524,7 @@ public final class WindowsUIHost: @unchecked Sendable {
     /// Opens Settings, or brings it to the front with what was typed in it. `section`: nil keeps the one it shows.
     /// `hidden`: beyond every screen and never active, for tests.
     func openSettings(_ description: String, section: SettingsSection?, hidden: Bool = false) {
+        WindowsDrawnKeys.connect()
         withHandle { versailles_win_ui_open_settings($0, description, section?.rawValue, hidden ? 1 : 0) }
     }
 
