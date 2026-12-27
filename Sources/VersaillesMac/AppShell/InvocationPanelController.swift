@@ -544,6 +544,13 @@ public final class InvocationPanelController {
         handle(.escapePressed)
     }
 
+    /// Nobody is at this Mac any more: what runs stops, what waits for it never starts, and nothing more is heard. What is only being
+    /// typed was asked of nobody yet, and stays.
+    public func personLeft() {
+        guard isOpen, failureTask == nil, session?.state != .text || live.hasRequestRunning else { return }
+        cancel()
+    }
+
     /// Handles the Escape key: dismisses an open `@` app list without closing the panel;
     /// otherwise closes the panel as usual.
     public func escapePressed() {

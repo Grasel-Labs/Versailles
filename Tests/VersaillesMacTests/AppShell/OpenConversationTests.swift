@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 import VersaillesCore
@@ -138,6 +139,8 @@ struct OpenConversationTests {
         var shown = 0
         var yielded = 0
         var hidden = 0
+        /// Giving it back takes until this ends.
+        var comesBack: AsyncStream<Void>?
     }
 
     private struct Fixture {
@@ -157,7 +160,10 @@ struct OpenConversationTests {
                 idleTimeout: UnexercisedClocks.idleTimeout, audioLimit: .seconds(7_000),
                 watchdogSleep: { try await clock.sleep($0) }, speechTime: speechTime,
                 present: {}, dismiss: {}, announce: { _ in },
-                releaseFocus: { [keyboard] in keyboard.released += 1 },
+                releaseFocus: { [keyboard] in
+                    keyboard.released += 1
+                    if let slow = keyboard.comesBack { for await _ in slow {} }
+                },
                 presentForVoice: { [keyboard] in keyboard.shown += 1 }, focusForTyping: { [keyboard] in keyboard.taken += 1 },
                 sessionPillYields: { [keyboard] in keyboard.yielded += 1 }, hideForAnswer: { [keyboard] in keyboard.hidden += 1 },
                 frontmostApplication: { [keyboard] in keyboard.front })
@@ -390,6 +396,71 @@ struct OpenConversationTests {
         #expect(await f.coordinator.turns == ["Rola pra baixo.", "Vai para o fim."])
         #expect(f.controller.isActive)
         await f.controller.shutdown()
+    }
+
+    /// It left the line already, and only waits for the keyboard to go back to the app in front.
+    @Test(arguments: ["Para", "Pare.", "Cancela isso."], [false, true])
+    func aStopReachesTheOneAboutToBegin(words: String, afterAPause: Bool) async {
+        let f = Fixture()
+        await twoWait(f)
+        await f.coordinator.hold()
+        await f.coordinator.letGo()
+        await wait { await f.coordinator.turns.count == 2 }
+        let (slow, back) = AsyncStream<Void>.makeStream()
+        f.keyboard.comesBack = slow
+        let released = f.keyboard.released
+        await f.coordinator.letGo()
+        await wait { f.keyboard.released > released }
+        #expect(f.controller.waitingRequestsForTesting == 0)
+        if afterAPause { f.say(words, final: false, pause: true) }
+        f.say(words)
+        f.say("Vai para o fim.")
+        await wait { f.controller.waitingRequestsForTesting == 1 }
+        back.finish()
+        await wait { await f.coordinator.turns.last == "Vai para o fim." }
+        #expect(await f.coordinator.turns == ["Rola pra baixo.", "Rola pra cima.", "Vai para o fim."])
+        await f.controller.shutdown()
+    }
+
+    /// Whoever comes back must not find the Mac doing what was asked before.
+    @Test(arguments: ["locked", "asleep", "another user"], [false, true])
+    func nothingAskedGoesOnOnceThePersonLeft(how: String, withTheDisplayOff: Bool) async {
+        let f = Fixture(), system = NotificationCenter()
+        let end = conversationEnd(f, system)
+        await twoWait(f)
+        if withTheDisplayOff { system.post(name: NSWorkspace.screensDidSleepNotification, object: nil) }
+        #expect(f.controller.waitingRequestsForTesting == 2)
+        system.post(name: how == "locked" ? SessionPresence.screenLocked : how == "asleep" ? NSWorkspace.willSleepNotification
+            : NSWorkspace.sessionDidResignActiveNotification, object: nil)
+        #expect(end.personIsAway)
+        #expect(f.controller.waitingRequestsForTesting == 0 && !f.controller.isActive)
+        await wait { await f.coordinator.interrupts > 0 }
+        await settle()
+        #expect(await f.coordinator.turns == ["Rola pra baixo."])
+        await f.controller.shutdown()
+    }
+
+    /// The person may be right there, waiting for it.
+    @Test func whatWasAskedGoesOnWithTheDisplayOff() async {
+        let f = Fixture(), system = NotificationCenter()
+        let end = conversationEnd(f, system)
+        await twoWait(f)
+        system.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        #expect(!end.personIsAway)
+        await f.coordinator.letGo()
+        await wait { await f.coordinator.turns.count == 3 }
+        #expect(await f.coordinator.turns == ["Rola pra baixo.", "Rola pra cima.", "Vai para o topo."])
+        #expect(await f.coordinator.interrupts == 0)
+        await f.controller.shutdown()
+    }
+
+    private func conversationEnd(_ f: Fixture, _ system: NotificationCenter) -> ConversationEnd {
+        let end = ConversationEnd(
+            of: RecentConversation(),
+            presence: SessionPresence(workspace: system, distributed: system, read: { .init(locked: false, onScreen: true) }),
+            defaults: UserDefaults(), personLeft: { f.controller.personLeft() })
+        end.start()
+        return end
     }
 
     @Test func aStopByTheHandIsForAllThatWaitsToo() async {

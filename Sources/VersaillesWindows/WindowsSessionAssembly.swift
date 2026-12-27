@@ -182,19 +182,9 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
 
     @MainActor
     private func ensurePresenceStarted() -> SessionPresence {
-        if let existing = activePresence {
-            if !existing.isObserving {
-                existing.start { [weak self] present in
-                    if !present { self?.personBecameAbsent() }
-                }
-            }
-            return existing
-        }
-        let presence = makePresence()
+        let presence = activePresence ?? makePresence()
         activePresence = presence
-        presence.start { [weak self] present in
-            if !present { self?.personBecameAbsent() }
-        }
+        presence.start(changed: { _ in }, personLeft: { [weak self] in self?.personBecameAbsent() })
         return presence
     }
 
@@ -203,10 +193,13 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         activePresence?.stop()
     }
 
-    /// Re-checks with Windows right before acting: a lock whose message has not arrived yet still blocks actions.
+    /// Re-checks with Windows right before acting: a lock whose message has not arrived yet still blocks actions. A display that only
+    /// went off does not.
     public func confirmSessionPresent() async -> Bool {
         await MainActor.run {
-            ensurePresenceStarted().confirmPresent()
+            let presence = ensurePresenceStarted()
+            _ = presence.confirmPresent()
+            return !presence.hasLeft
         }
     }
 
@@ -227,6 +220,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         listening.dropTheHold()
         await voice.microphone.stop()
         await listening.closeIfUnused()
+        // Between two requests of the line the session is at rest, and its stop would not reach the next one.
+        await stateLock.withLock { voiceState.called }?.live?.live.dropWhatWaits()
         let absences = await MainActor.run { activePresence?.absences ?? [] }
         await currentSession()?.interrupt(for: Self.reasonForLeaving(absences: absences, screen: ScreenOutOfReach.now()))
     }
