@@ -63,7 +63,12 @@ jobs:
           key: ${{ steps.kept.outputs.name }}${{ github.sha }}
       # Which tests stay out of the runner, and why, is in the script.
       - name: Test
-        run: ./scripts/test.sh --skip-build
+        run: ./scripts/test.sh --skip-build --event-stream-output-path events.jsonl
+      # A test that hangs or crashes has its name here. swiftbuild writes the events to a temporary folder and only
+      # copies them to the file at the end, which a run cut short never reaches.
+      - name: Say which tests did not finish
+        if: failure() || cancelled()
+        run: sh .github/hung-tests.sh events.jsonl "${TMPDIR:-/tmp}"/swiftpm-test-output-*/*.jsonl
 
   linux-imports:
     name: Linux portable imports
@@ -136,7 +141,10 @@ jobs:
           path: .build
           key: ${{ steps.kept.outputs.name }}${{ github.sha }}
       - name: Test portable targets
-        run: swift test
+        run: swift test --event-stream-output-path events.jsonl
+      - name: Say which tests did not finish
+        if: failure() || cancelled()
+        run: sh .github/hung-tests.sh events.jsonl "${TMPDIR:-/tmp}"/swiftpm-test-output-*/*.jsonl
 
   # A fork can edit runs-on. Keep the desktop off the public runner pool and ask it
   # to test a verified merge commit instead. Only a completed build can give a verdict.
@@ -225,30 +233,30 @@ jobs:
       - name: Test VersaillesCoreTests
         timeout-minutes: 10
         if: runner.os == 'Windows'
-        run: scripts\build-windows.cmd test --build-system native --skip-build --filter VersaillesCoreTests
+        run: scripts\build-windows.cmd test --build-system native --skip-build --event-stream-output-path events-core.jsonl --filter VersaillesCoreTests
       - name: Test VersaillesPlatformTests
         timeout-minutes: 10
         if: runner.os == 'Windows'
-        run: scripts\build-windows.cmd test --build-system native --skip-build --filter VersaillesPlatformTests
+        run: scripts\build-windows.cmd test --build-system native --skip-build --event-stream-output-path events-platform.jsonl --filter VersaillesPlatformTests
       - name: Test VersaillesProvidersTests
         timeout-minutes: 10
         if: runner.os == 'Windows'
-        run: scripts\build-windows.cmd test --build-system native --skip-build --filter VersaillesProvidersTests
+        run: scripts\build-windows.cmd test --build-system native --skip-build --event-stream-output-path events-providers.jsonl --filter VersaillesProvidersTests
       - name: Test VersaillesRuntimeTests
         timeout-minutes: 10
         if: runner.os == 'Windows'
-        run: scripts\build-windows.cmd test --build-system native --skip-build --filter VersaillesRuntimeTests --skip wordsThatKeepChangingNeverPayForADraft
+        run: scripts\build-windows.cmd test --build-system native --skip-build --event-stream-output-path events-runtime.jsonl --filter VersaillesRuntimeTests --skip wordsThatKeepChangingNeverPayForADraft
       - name: Test VersaillesWindowsTests, except the ones that open windows
         timeout-minutes: 10
         if: runner.os == 'Windows'
         env:
           SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 4
-        run: scripts\build-windows.cmd test --build-system native --skip-build --filter VersaillesWindowsTests --skip WindowsPillTests
+        run: scripts\build-windows.cmd test --build-system native --skip-build --event-stream-output-path events-windows.jsonl --filter VersaillesWindowsTests --skip WindowsPillTests
       - name: Test the ones that open windows, except on a real Edge, Explorer or Paint
         timeout-minutes: 10
         if: runner.os == 'Windows'
         run: >-
-          scripts\build-windows.cmd test --build-system native --skip-build --filter WindowsPillTests
+          scripts\build-windows.cmd test --build-system native --skip-build --event-stream-output-path events-pill.jsonl --filter WindowsPillTests
           --skip reopeningBringsSettingsInFrontOfAnotherApp
           --skip aFolderThatWindowsKnowsOpensInFront
           --skip deletingAFileByNameSelectsIt
@@ -258,3 +266,8 @@ jobs:
           --skip theGateIsToldWhereALinkThatSendsGoes
           --skip theTabsOfABrowserAreReadAndSearched
           --skip oneClickOnAFileChoosesItWithoutOpeningIt
+      # The output of `swift test` only shows here when the run ends, so a step that runs out of time names no test.
+      - name: Say which tests did not finish
+        if: (failure() || cancelled()) && runner.os == 'Windows'
+        shell: bash
+        run: sh .github/hung-tests.sh events-*.jsonl
