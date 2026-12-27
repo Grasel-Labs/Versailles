@@ -297,8 +297,8 @@ final class InvocationLiveSpeech {
     // MARK: The queue
 
     var isTurnRunning: Bool { running != nil }
-    /// A request handed over runs, or waits its turn. In a conversation it was said in a sentence before this one.
-    var hasRequestRunning: Bool { isTurnRunning || !queue.isEmpty }
+    /// A request handed over runs, is about to, or waits its turn. In a conversation it was said in a sentence before this one.
+    var hasRequestRunning: Bool { isTurnRunning || starting != nil || !queue.isEmpty }
     /// A whole request, said in a sentence before this one, has not started yet.
     var hasOneWaiting: Bool { queue.contains(where: Self.isWhole) || starting.map(Self.isWhole) == true }
 
