@@ -1,3 +1,4 @@
+import CWinUIA
 import Foundation
 import WinSDK
 
@@ -10,6 +11,7 @@ final class Stage: @unchecked Sendable {
         Thread.detachNewThread { [self] in
             registerStageClass()
             made = make().compactMap { $0 }
+            waitUntilReadable()
             ready.signal()
             var message = MSG()
             while GetMessageW(&message, nil, 0, 0) {
@@ -18,6 +20,24 @@ final class Stage: @unchecked Sendable {
             }
         }
         ready.wait()
+    }
+
+    /// UI Automation takes a moment to index a window that was just created, and on a busy machine the first
+    /// reading can fail. Wait until it answers before telling the test the windows are ready, so a test never
+    /// reads a window the system has not indexed yet. Gives up after a while: one that never answers is the
+    /// test's to report.
+    private func waitUntilReadable() {
+        guard let first = made.first else { return }
+        let handle = UInt(bitPattern: first)
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline {
+            // Depth 0 reads the window alone: the short check of whether UI Automation answers for it at all.
+            if let text = versailles_uia_snapshot_for_window(handle, 1, 0, 0, 0, 0) {
+                versailles_uia_free(text)
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
     }
 
     deinit { for window in made { PostMessageW(window, UINT(WM_CLOSE), 0, 0) } }
