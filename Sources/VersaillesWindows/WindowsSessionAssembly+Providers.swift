@@ -52,7 +52,12 @@ extension WindowsSessionAssembly {
 
     func buildRegistry() async -> ProviderRegistry {
         let factory = ProviderFactory(secretStore: secrets, transport: transport, platformFactories: .decisions)
-        var configuration = stateLock.withLock { test.configuration } ?? (try? configurationStore.load()) ?? ProvidersConfiguration()
+        var configuration: ProvidersConfiguration
+        if let injected = stateLock.withLock({ test.configuration }) {
+            configuration = injected
+        } else {
+            configuration = (try? await configurationStore.loadIfPresent(migratingKeysIn: secrets)) ?? ProvidersConfiguration()
+        }
         // Pass the user's personal words to OpenAI-compatible STT via `prompt` without mutating saved config or logging them.
         let words = PersonalWords.load().words
         if !words.isEmpty {

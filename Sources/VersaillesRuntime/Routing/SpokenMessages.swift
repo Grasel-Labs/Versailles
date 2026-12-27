@@ -131,12 +131,13 @@ public enum SpokenMessages: Sendable {
         case localMode
         case timedOut
         case rateLimited
-        case refusedKey
+        case refusedKey, reconnectQuebraGalho
         case openCode(OpenCodeRefusal)
         case failed
 
         /// What a failed decision call means for the person: a limit and a refused key have their own sentence.
         init(failure error: Error) {
+            if QuebraGalhoAPI.rejected(error) { self = .reconnectQuebraGalho; return }
             if let refusal = OpenCodeRefusal(error) {
                 self = .openCode(refusal)
                 return
@@ -233,6 +234,8 @@ public enum SpokenMessages: Sendable {
             return portuguese
                 ? "O modelo de decisão atingiu o limite de uso. Espere um minuto e tente de novo; se continuar, o limite do dia pode ter acabado."
                 : "The decision model hit its usage limit. Wait a minute and try again; if it keeps happening, today's limit may be used up."
+        case .reconnectQuebraGalho:
+            return reconnectQuebraGalho(preferredLanguages: preferredLanguages, on: system)
         case .refusedKey:
             return portuguese
                 ? "O modelo de decisão recusou a chave. Confira a chave em \(providersPage(system))."
@@ -348,6 +351,13 @@ public enum SpokenMessages: Sendable {
         }
     }
 
+    public static func reconnectQuebraGalho(
+        preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current
+    ) -> String {
+        appText("O QuebraGalho recusou o acesso. Para conectar novamente, abra \(providersPage(system)).",
+                "QuebraGalho refused access. To reconnect, open Settings › Providers.", preferredLanguages: preferredLanguages)
+    }
+
     /// Why the text model gave no plan, for the pill. Nil for an error that is not the model's
     /// (the caller keeps its own wording). Never quotes the server's message: it can echo anything.
     public static func textModelFailure(
@@ -356,6 +366,7 @@ public enum SpokenMessages: Sendable {
         on system: HostSystem = .current
     ) -> String? {
         let pt = isPortuguese(preferredLanguages)
+        if QuebraGalhoAPI.rejected(error) { return reconnectQuebraGalho(preferredLanguages: preferredLanguages, on: system) }
         if let timedOut = error as? TextModelTimedOut {
             let seconds = max(1, Int(timedOut.limit.components.seconds))
             switch timedOut.phase {

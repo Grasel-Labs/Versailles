@@ -24,10 +24,14 @@ final class SharedKeyDraft {
         form = SharedKeyForm(service, uses: uses, in: model.editing)
     }
 
-    func entry(for use: SharedKeyService.Use, model: ShellModel) -> ConfiguredProvider { form.entry(for: use, in: model.editing) }
+    func entry(for use: SharedKeyService.Use, model: ShellModel) -> ConfiguredProvider {
+        let entry = form.entry(for: use, in: model.editing)
+        return service == .quebraGalho ? model.quebraGalho.state.withLogin(entry) : entry
+    }
 
     func lookForSavedKey(model: ShellModel) async {
-        if await form.hasSavedKey(in: model.editing) { form.savedKeyWasFound() }
+        let found = await form.hasSavedKey(in: model.editing)
+        if found { form.savedKeyWasFound() } else { form.savedKeyWasRemoved() }
     }
 
     func useAnotherKey(_ another: Bool) { form.useAnotherKey(another) }
@@ -83,6 +87,19 @@ struct SharedKeyEditor: View {
     let uses: [SharedKeyService.Use]
     let done: () -> Void
     @State private var draft: SharedKeyDraft
+    @State private var manual = false
+
+    private var signedIn: Bool { service == .quebraGalho && model.quebraGalho.connected }
+    private var canConfigure: Bool {
+        service != .quebraGalho || signedIn || manual || (!draft.needsKey && model.quebraGalho.isIdle)
+    }
+
+    private var readyToSave: Bool {
+        guard signedIn else { return draft.canSave }
+        return !draft.chosen.isEmpty && draft.chosen.allSatisfy { use in
+            model.quebraGalho.state.allows(draft.entry(for: use, model: model))
+        }
+    }
 
     init(model: ShellModel, service: SharedKeyService, uses: [SharedKeyService.Use], done: @escaping () -> Void) {
         self.init(model: model, draft: SharedKeyDraft(model: model, service: service, uses: uses), done: done)
@@ -102,9 +119,17 @@ struct SharedKeyEditor: View {
             HStack {
                 Text(service.displayName).font(.headline)
                 Spacer()
-                Button(appText("Cancelar", "Cancel"), action: done)
+                // The login has a "Cancel" of its own.
+                Button(service == .quebraGalho ? appText("Voltar", "Back") : appText("Cancelar", "Cancel"), action: done)
             }
-            if draft.needsKey {
+            if service == .quebraGalho {
+                QuebraGalhoSignInControl(account: model.quebraGalho, manual: $manual)
+                    .onChange(of: model.quebraGalho.phase) { _, phase in
+                        if phase == .starting { draft.useAnotherKey(false) }
+                        if phase == .signedOut { Task { await draft.lookForSavedKey(model: model) } }
+                    }
+            }
+            if !signedIn && canConfigure && draft.needsKey {
                 SecureField(appText("Chave de API", "API key"), text: $fields.key).privacySensitive().onSubmit(save)
                 HStack {
                     ProviderKeyLink(entry: service.preset(.decision))
@@ -115,45 +140,53 @@ struct SharedKeyEditor: View {
                     Text(appText("A chave só vai para \(service.host).", "The key only goes to \(service.host)."))
                         .font(.caption).foregroundStyle(Color.setupSecondary)
                 }
-            } else {
+            } else if !signedIn && canConfigure {
                 HStack {
                     Text(appText("Usa a chave do \(service.displayName) que já está salva.", "Uses the \(service.displayName) key that is already saved."))
                         .font(.callout).foregroundStyle(Color.setupSecondary)
                     Spacer()
-                    Button(appText("Usar outra chave", "Use Another Key")) { draft.useAnotherKey(true) }.disabled(model.busy)
+                    Button(appText("Usar outra chave", "Use Another Key")) { manual = true; draft.useAnotherKey(true) }.disabled(model.busy)
                 }
             }
             if service == .openCode {
                 OpenCodePlanField(plan: draft.plan, note: draft.form.planNote(), choose: draft.choose).disabled(model.busy)
             }
-            ForEach(uses, id: \.self) { use in
-                if uses.count > 1 {
-                    Toggle(use.switchTitle, isOn: Binding(
-                        get: { draft.chosen.contains(use) },
-                        set: { on in if on { draft.chosen.insert(use) } else { draft.chosen.remove(use) } }
-                    ))
+            if canConfigure { configurationFields }
+        }
+        .dobraSurface()
+        .task { await draft.lookForSavedKey(model: model) }
+        .onDisappear { draft.key = "" }
+    }
+
+    @ViewBuilder private var configurationFields: some View {
+        ForEach(uses, id: \.self) { use in
+            if uses.count > 1 {
+                Toggle(use.switchTitle, isOn: Binding(
+                    get: { draft.chosen.contains(use) },
+                    set: { on in if on { draft.chosen.insert(use) } else { draft.chosen.remove(use) } }
+                ))
+            } else {
+                Text(use.switchTitle).font(.callout.weight(.medium))
+            }
+            if draft.chosen.contains(use) {
+                if signedIn {
+                    QuebraGalhoModelPicker(account: model.quebraGalho, entry: draft.entry(for: use, model: model), name: name(for: use))
                 } else {
-                    Text(use.switchTitle).font(.callout.weight(.medium))
-                }
-                if draft.chosen.contains(use) {
                     ProviderModelField(model: model, name: name(for: use), canList: true) {
                         (draft.entry(for: use, model: model), draft.secret)
                     }
                 }
             }
-            HStack {
-                Button(appText("Salvar provedor", "Save Provider"), action: save)
-                    .buttonStyle(SetupButtonStyle(prominent: true))
-                    .disabled(!draft.canSave)
-                if service == .openCode {
-                    Button(appText("Testar chave", "Test Key")) { draft.test(model: model) }
-                        .disabled(draft.needsKey && draft.key.isEmpty)
-                }
+        }
+        HStack {
+            Button(appText("Salvar provedor", "Save Provider"), action: save)
+                .buttonStyle(SetupButtonStyle(prominent: true))
+                .disabled(!readyToSave)
+            if service == .openCode {
+                Button(appText("Testar chave", "Test Key")) { draft.test(model: model) }
+                    .disabled(draft.needsKey && draft.key.isEmpty)
             }
         }
-        .dobraSurface()
-        .task { await draft.lookForSavedKey(model: model) }
-        .onDisappear { draft.key = "" }
     }
 
     private func name(for use: SharedKeyService.Use) -> Binding<String> {
@@ -204,7 +237,17 @@ struct SharedKeyNotes: View {
 
 extension ShellModel {
     func turnOn(_ use: SharedKeyService.Use, of service: SharedKeyService, withKeyOf chosen: ConfiguredProvider? = nil) async throws {
-        try await save(editing.working(use, of: service, withKeyOf: chosen))
+        var entry = try await editing.working(use, of: service, withKeyOf: chosen)
+        if service == .quebraGalho && quebraGalho.connected && entry.secretRef == service.secretRef {
+            guard let name = quebraGalho.state.selection(for: entry) else {
+                notice = appText("Não há modelo disponível para este uso.", "No model is available for this use.")
+                return
+            }
+            let changed = name != entry.model
+            entry.model = name
+            try await save(entry)
+            if changed { notice = appText("Modelo disponível selecionado: \(name).", "Selected available model: \(name).") }
+        } else { try await save(entry) }
     }
 
     func entry(

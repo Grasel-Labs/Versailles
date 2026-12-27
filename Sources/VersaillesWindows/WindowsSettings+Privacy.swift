@@ -93,8 +93,8 @@ extension WindowsSettings {
         return lines + [
             .row(text("Usar o histórico do navegador", "Use browser history")),
             .toggle("privacy.history", PrivacySettings.isUsingBrowserHistory(in: defaults), side: .left),
-            .note(text("Para abrir sites pelo nome. A leitura é só neste computador e nada sai dele.",
-                       "To open sites by name. It is read only on this computer, and nothing leaves it."), explains: true),
+            .note(text("Para abrir sites pelo nome (como \"abre o X\"), o Versailles lê neste computador os endereços que você mais visita. Nada sai dele.",
+                       "To open sites by name (like \"open X\"), Versailles reads on this computer the addresses you visit most. Nothing leaves it."), explains: true),
             .row(FailureReportStrings.reportAction(preferredLanguages: languages),
                  outside.reportSender == nil
                      ? text("Veja tudo antes de copiar ou salvar.", "Review everything before copying or saving.")

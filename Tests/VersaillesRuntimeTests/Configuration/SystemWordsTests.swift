@@ -42,6 +42,7 @@ struct SystemWordsTests {
         let problems: [SpokenMessages.DecisionProblem] = [.notConfigured, .localMode, .timedOut, .rateLimited, .refusedKey, .failed]
             + OpenCodeRefusal.allCases.map(SpokenMessages.DecisionProblem.openCode)
         said += problems.map { SpokenMessages.decisionUnavailable($0, preferredLanguages: languages, on: .windows) }
+        said.append(SpokenMessages.reconnectQuebraGalho(preferredLanguages: languages, on: .windows))
         said += OpenCodeRefusal.allCases.map { SpokenMessages.openCodeRefusal($0, preferredLanguages: languages, on: .windows) }
         said += [SpokenMessages.NotARequestReason.nothingHeard, .incomplete, .notACommand]
             .map { SpokenMessages.notARequest($0, preferredLanguages: languages, on: .windows) }

@@ -179,7 +179,6 @@ public struct ProviderEditing: Sendable {
         case .chatGPT: return try copy.addChatGPTSubscription(model: name)
         case .openCode: return configuration.entry(turningOn: .text, of: .openCode, model: name)
         case .quebraGalho: return try copy.addQuebraGalho(model: name)
-        case .quebraGalhoAnthropic: return try copy.addQuebraGalhoAnthropic(model: name)
         case .openAI, .anthropic:
             guard let url = URL(string: address) else { throw VersaillesError.invalidInput("invalid base URL") }
             if kind == .openAI {
@@ -233,7 +232,7 @@ public struct UnsuitableModel: Error {
 
 /// What there is to add to the providers.
 public enum NewProvider: String, CaseIterable, Sendable {
-    case chatGPT, claudeCode, openCode, quebraGalho, quebraGalhoAnthropic, openAI, anthropic
+    case chatGPT, claudeCode, openCode, quebraGalho, openAI, anthropic
 
     public var title: String { title(preferredLanguages: Locale.preferredLanguages) }
 
@@ -244,7 +243,6 @@ public enum NewProvider: String, CaseIterable, Sendable {
         case .claudeCode: text("Claude (sua assinatura)", "Claude (your subscription)")
         case .openCode: "OpenCode"
         case .quebraGalho: "QuebraGalho"
-        case .quebraGalhoAnthropic: text("QuebraGalho (formato Anthropic)", "QuebraGalho (Anthropic format)")
         case .openAI: text("Compatível com OpenAI", "OpenAI Compatible")
         case .anthropic: text("Compatível com Anthropic", "Anthropic Compatible")
         }
@@ -256,7 +254,6 @@ public enum NewProvider: String, CaseIterable, Sendable {
         case .claudeCode: .claudeCodeSubscription()
         case .openCode: .openCode()
         case .quebraGalho: .quebraGalho()
-        case .quebraGalhoAnthropic: .quebraGalhoAnthropic()
         default: nil
         }
     }

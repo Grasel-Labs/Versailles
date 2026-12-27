@@ -30,7 +30,6 @@ SessionCoordinator.isSaid(): new
 FailureReportVoice.appleModel: Windows has no Apple speech model; the report omits it.
 
 [9 what is seen]
-ShortcutKeyPresses: #969, the keys drawn on the shortcut page go down one by one.
 
 [10a providers and accounts]
 

@@ -10,7 +10,7 @@ Data: 20/12/2026. Medições: arquivos de resultado guardados fora do repositór
 | OpenAI-compatível (QuebraGalho `muse-ember-1.1` e outros) | `low` | `low` (medido: `none` é mais lento) | idem | tenta sem o campo |
 | OpenAI-compatível (Ollama, LM Studio, OpenRouter) | nada | nada | não se aplica | não se aplica |
 | Gemini | nada (o servidor decide) | `generationConfig.thinkingConfig.thinkingLevel: "minimal"` | Flash-Lite 3.1/3.5 já usam `minimal` por padrão; modelos anteriores ao Gemini 3 dão erro com `thinkingLevel` | tenta sem o campo |
-| Anthropic (e QuebraGalho em formato Anthropic) | nada | `output_config.effort: "low"` | o menor esforço do Claude 5.5 é `low`; `thinking: disabled` dá 400 | tenta sem o campo |
+| Anthropic | nada | `output_config.effort: "low"` | o menor esforço do Claude 5.5 é `low`; `thinking: disabled` dá 400 | tenta sem o campo |
 | ChatGPT pelo plano | nada | `reasoning.effort: "none"` | igual ao da OpenAI | tenta `low`, depois sem o campo |
 
 Cada recusa fica guardada por modelo: só a primeira chamada paga a tentativa extra. Um esforço pedido pela própria chamada (`GenerationRequest.reasoningEffort`) nunca é trocado nem repetido.

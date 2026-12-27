@@ -150,7 +150,16 @@ private enum HTTPSafeDescription {
 /// redirects are followed with headers intact. As defense in depth, if a
 /// future code path ever follows a redirect to another origin, it must go
 /// through ``requestByStrippingSensitiveHeaders(_:)`` first.
-enum HTTPRedirectPolicy {
+package enum HTTPRedirectPolicy {
+    private static let downgrade = "The server tried to redirect from https to http; refused"
+    private static let otherOrigin = "The server tried to redirect to another origin; refused"
+
+    /// A transport that refused to follow a redirect: trying again gives the same answer.
+    package static func isRefusal(_ error: any Error) -> Bool {
+        guard case let .network(reason)? = error as? VersaillesError else { return false }
+        return reason == downgrade || reason == otherOrigin
+    }
+
     /// Statuses URLSession would normally follow when a Location is present.
     static let redirectStatusCodes: Set<Int> = [301, 302, 303, 307, 308]
 
@@ -177,9 +186,9 @@ enum HTTPRedirectPolicy {
     static func refusalReason(from original: URL, to target: URL) -> String? {
         if sameOrigin(original, target) { return nil }
         if isDowngrade(from: original, to: target) {
-            return "The server tried to redirect from https to http; refused"
+            return downgrade
         }
-        return "The server tried to redirect to another origin; refused"
+        return otherOrigin
     }
 
     /// A copy of the request without any credential-carrying header. Defense

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import IOKit
 import VersaillesCore
 import VersaillesPlatform
 
@@ -47,6 +48,15 @@ public struct MacHardwareProfileProvider: HardwareProfileProvider, Sendable {
         guard sysctlbyname(name, &bytes, &size, nil, 0) == 0 else { return nil }
         let contentBytes = bytes.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) }
         return String(decoding: contentBytes, as: UTF8.self)
+    }
+
+    /// "MacBook Pro (14-inch, Nov 2023)": the model as it is sold, on Apple Silicon. Newer identifiers only say "Mac15,3".
+    static var productName: String? {
+        let product = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/product")
+        guard product != 0 else { return nil }
+        defer { IOObjectRelease(product) }
+        let value = IORegistryEntryCreateCFProperty(product, "product-name" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+        return (value as? Data).map { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
     }
 
     static func sysctlInt(_ name: String) -> Int? {
