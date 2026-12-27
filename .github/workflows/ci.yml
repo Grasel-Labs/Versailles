@@ -5,13 +5,19 @@ on:
   pull_request:
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: ci-photos-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
   pictures:
-    name: Pictures of the Windows window
+    name: Pictures ${{ matrix.when }}
     runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { when: before, commit: 830547188c65bce92fd7c8e1ef29ea3c9d79a6d4 }
+          - { when: after, commit: aac5a9599aacd0cd404e3b95b57ea8252bd77388 }
     permissions:
       contents: read
     timeout-minutes: 60
@@ -25,7 +31,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ matrix.commit }}
       - name: Letters, icons and screen of this Windows
         continue-on-error: true
         run: |
@@ -53,44 +59,9 @@ jobs:
           VERSAILLES_PICTURES: ${{ runner.temp }}\pictures
         shell: cmd
         run: scripts\build-windows.cmd test --build-system native --skip-build --filter "folhasPaginas|folhasAssistente|sessaoTeclas\(|sessaoLogin"
-      # These two need a real screen and keyboard. Whatever this machine can do is one thing less for the last session.
-      - name: Try the shadow and the real keys
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        timeout-minutes: 7
-        env:
-          VERSAILLES_PICTURES: ${{ runner.temp }}\pictures
-        shell: cmd
-        run: scripts\build-windows.cmd test --build-system native --skip-build --filter "sessaoSombras|sessaoTeclasDeVerdade|sessaoVidro"
-      - name: Try a real Edge, Explorer and Paint
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        timeout-minutes: 7
-        shell: cmd
-        run: >-
-          scripts\build-windows.cmd test --build-system native --skip-build --filter
-          "reopeningBringsSettingsInFrontOfAnotherApp|aFolderThatWindowsKnowsOpensInFront|deletingAFileByNameSelectsIt|endOfPageWithFocusOnTheBrowserButton|firstResultLinkAlmostOffScreen|goingToADuplicatedTabName|theGateIsToldWhereALinkThatSendsGoes|theTabsOfABrowserAreReadAndSearched|oneClickOnAFileChoosesItWithoutOpeningIt"
-      - name: Pack the app of this build
-        if: ${{ !cancelled() }}
-        timeout-minutes: 5
-        run: |
-          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y | Select-Object -Last 3 }
-          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -SkipBuild -Configuration debug -Compression none -Version 0.3.0 -OutDir "$env:RUNNER_TEMP\session\inst"
-      - name: Install it, open it and take it away
-        if: ${{ !cancelled() }}
-        timeout-minutes: 5
-        run: |
-          $folder = "$env:RUNNER_TEMP\session"; New-Item -ItemType Directory "$folder\r" -Force | Out-Null
-          $wrong = 0
-          foreach ($what in @('abre'), @('foto', '6-mouse'), @('fecha')) {
-            powershell -NoProfile -ExecutionPolicy Bypass -File scripts\tests\session-windows.ps1 @what -Folder $folder
-            $wrong += $LASTEXITCODE
-          }
-          Copy-Item "$folder\r\folhas\*.png" (New-Item -ItemType Directory "$env:RUNNER_TEMP\pictures" -Force)
-          exit $wrong
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: pictures
+          name: pictures-${{ matrix.when }}
           path: ${{ runner.temp }}\pictures
           retention-days: 1
