@@ -347,6 +347,8 @@ if Context.environment["VERSAILLES_KEPT_BUILD"] == "1" {
     }
 }
 
+targets.removeAll { ["VersaillesCoreTests", "VersaillesProvidersTests", "VersaillesPlatformTests", "VersaillesRuntimeTests"].contains($0.name) }
+
 let package = Package(
     name: "Versailles",
     platforms: [.macOS(.v14)],

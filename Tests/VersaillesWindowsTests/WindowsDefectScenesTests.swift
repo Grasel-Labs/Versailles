@@ -318,8 +318,14 @@ extension WindowsPillTests {
 
         let bench = try await SessionBench([.jev(), .anthropic()])
         _ = try await defectApps.open(application: "File Explorer")
-        try await defectDriver.execute(.press(KeyCombo(key: "l", modifiers: [.command])))
-        try await defectDriver.execute(.typeText(folder.path))
+        // Its address bar comes some time after its window.
+        let canType = await defectSettles {
+            try? await defectDriver.execute(.press(KeyCombo(key: "l", modifiers: [.command])))
+            guard let now = try? await defectSnapshot(bench), let focus = now.focusedElement else { return false }
+            return now.elements.first { $0.id == focus }?.role == .textField
+        }
+        #expect(canType, "the address bar of Explorer did not take the keyboard")
+        try await defectDriver.execute(.typeText(folder.path.replacingOccurrences(of: "/", with: "\\")))
         try await defectDriver.execute(.press(KeyCombo(key: "return", modifiers: [])))
         let listed = await defectSettles {
             let now = (try? await defectSnapshot(bench))
