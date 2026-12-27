@@ -2,13 +2,14 @@ import Foundation
 import Glibc
 import VersaillesCore
 import VersaillesPlatform
+import VersaillesRuntime
 
 /// Reads and presses what the programs show, over their accessibility bus, with the places of the windows told by the shell:
 /// on Wayland a program knows where things are in its window, but not where the window is.
 ///
 /// The id of an element stands for its program on the bus and its path, the same for as long as it lives. Roles have the names of
 /// macOS, as on Windows: the shared code tells pages, tabs, dialogs and secret fields by them.
-public final class LinuxAccessibilityReader: AccessibilityReader, @unchecked Sendable {
+public final class LinuxAccessibilityReader: AccessibilityReader, PairedPageReading, @unchecked Sendable {
     let shell: GnomeShell
     let bus = AccessibilityBus.shared
     private let includeConsoleHostsAsOwn: Bool
@@ -84,6 +85,47 @@ public final class LinuxAccessibilityReader: AccessibilityReader, @unchecked Sen
     // MARK: Reading
 
     public func snapshot(_ query: AccessibilityQuery) async throws -> AccessibilitySnapshot {
+        try await snapshot(query, sharing: nil)
+    }
+
+    package func snapshot(_ query: AccessibilityQuery, alongside scan: AccessibilityQuery, excluding: Set<ScreenDocument>) async throws
+        -> (AccessibilitySnapshot, PairedPageScan?) {
+        let state = try await shell.state()
+        guard let window = query.app.map({ state.window(of: $0.pid) }) ?? state.front, !isOwn(window), !state.isEnlarged else {
+            return (try await snapshot(query), nil)
+        }
+        let app = query.app ?? window.appRef
+        let document = ScreenDocument(applicationPID: app.pid, applicationBundleID: app.bundleID, windowTitle: window.title)
+        guard !excluding.contains(document) else { return (try await snapshot(query), nil) }
+
+        let sharing = SharedTreeReading()
+        let watch = await bus.changes(of: app.pid) { _, _ in sharing.invalidate() }
+        guard watch.isKnown else { return (try await snapshot(query), nil) }
+        defer { withExtendedLifetime(watch) {} }
+        var full = scan
+        full.app = app
+        full.record = .nothing
+        full.sweep = UUID()
+        let task = Task<AccessibilitySnapshot?, Never> { [full] in
+            defer { withExtendedLifetime(watch) {} }
+            guard let read = try? await snapshot(full, sharing: sharing), ScreenDocument(snapshot: read) == document,
+                  !sharing.changed else { return nil }
+            return read
+        }
+        do {
+            let shown = try await snapshot(query, sharing: sharing)
+            guard !sharing.changed, ScreenDocument(snapshot: shown) == document else {
+                task.cancel()
+                return (shown, nil)
+            }
+            return (shown, PairedPageScan(task: task, finishing: { [weak sharing] in sharing?.finishing == true }))
+        } catch {
+            task.cancel()
+            throw error
+        }
+    }
+
+    private func snapshot(_ query: AccessibilityQuery, sharing: SharedTreeReading?) async throws -> AccessibilitySnapshot {
         let state = try await shell.state()
         let window: ShellWindow
         if let app = query.app {
@@ -102,6 +144,7 @@ public final class LinuxAccessibilityReader: AccessibilityReader, @unchecked Sen
         }
         let app = query.app ?? window.appRef
         guard let root = await bus.window(for: window) else {
+            sharing?.invalidate()
             // A game or a program that shows nothing to assistive technologies: the window is known, and the picture tells the rest.
             var alone = ScreenElement(id: ElementID(rawValue: "window-\(window.id)"), role: .window, rawRole: "AXWindow", frame: window.frame, depth: 0, app: app)
             alone.title = window.title
@@ -111,8 +154,9 @@ public final class LinuxAccessibilityReader: AccessibilityReader, @unchecked Sen
         let tree = await AccessibilityBus.$sweeping.withValue(query.sweep != nil) {
             await bus.tree(from: root.object, maxElements: max(1, query.maxElements), maxInPage: query.maxShownInPage,
                            maxDepth: query.maxDepth, includeOffscreen: query.includeOffscreen, isEnlarged: state.isEnlarged,
-                           listing: await bus.listing(of: root.object))
+                           listing: await bus.listing(of: root.object), sharing: sharing)
         }
+        if tree.unread && !tree.truncated { sharing?.invalidate() }
         // An answer to say so, not an empty screen, which would look like one to the gate.
         guard !tree.nodes.isEmpty else { throw VersaillesError.system(operation: "accessibility.snapshot", code: 0) }
         let layout = window.layout(root: tree.nodes[0].extents)
@@ -121,7 +165,7 @@ public final class LinuxAccessibilityReader: AccessibilityReader, @unchecked Sen
                          frame: node.extents.map(layout.onScreen), parent: node.parent.map { tree.nodes[$0].object.id }, app: app)
         }
         let focus = tree.nodes.last { $0.states.contains(.focused) }?.object
-        lock.withLock { lastFocus = focus ?? lastFocus }
+        if sharing == nil || query.sweep == nil { lock.withLock { lastFocus = focus ?? lastFocus } }
         if query.interactiveOnly {
             elements = elements.filter { $0.depth == 0 || $0.role.isControl || !$0.actions.isEmpty || $0.rawRole == "AXWebArea" }
         }

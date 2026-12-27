@@ -15,6 +15,23 @@ public protocol PageInstructionScanning: Sendable {
     func pageInstructionScan(for snapshot: AccessibilitySnapshot) async -> PageInstructionScan?
 }
 
+/// A reader that can ask for both views of a window together. Only the observer decides which documents need a sweep.
+package protocol PairedPageReading: Sendable {
+    func snapshot(_ query: AccessibilityQuery, alongside scan: AccessibilityQuery, excluding: Set<ScreenDocument>) async throws
+        -> (AccessibilitySnapshot, PairedPageScan?)
+}
+
+/// A complete outline still needs its text before it can be assessed.
+package struct PairedPageScan: Sendable {
+    package let task: Task<AccessibilitySnapshot?, Never>
+    package let finishing: @Sendable () -> Bool
+
+    package init(task: Task<AccessibilitySnapshot?, Never>, finishing: @escaping @Sendable () -> Bool) {
+        self.task = task
+        self.finishing = finishing
+    }
+}
+
 /// What the reading of a document's tree found so far.
 public struct PageInstructionScan: Sendable, Equatable {
     public var assessment: ScreenInstructionAssessment
@@ -34,6 +51,7 @@ struct PageScanCache {
     struct Entry {
         var query: AccessibilityQuery
         var first: Task<PageInstructionScan?, Never>
+        var finishing: (@Sendable () -> Bool)?
         /// The latest part, which counts everything read before it.
         var latest: PageInstructionScan?
         /// Parts in a row that read nothing new. One may be a reading that lost its place and began again, and read as much
@@ -52,6 +70,11 @@ struct PageScanCache {
     }
 
     subscript(document: ScreenDocument) -> Entry? { entries[document] }
+
+    func finishing(_ document: ScreenDocument) -> Bool {
+        guard let entry = entries[document], entry.latest == nil else { return false }
+        return entry.finishing?() == true
+    }
 
     mutating func insert(_ entry: Entry, for document: ScreenDocument) {
         if entries[document] == nil { order.append(document) }

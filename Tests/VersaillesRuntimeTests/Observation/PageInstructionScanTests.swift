@@ -100,7 +100,7 @@ struct PageInstructionScanTests {
     // MARK: A long page, read in parts
 
     /// Answers the scan part by part: `lines` of the page more each time, whole at the last one.
-    private final class PartsReader: AccessibilityReader, @unchecked Sendable {
+    private class PartsReader: AccessibilityReader, @unchecked Sendable {
         let base: FakeAccessibilityReader
         let parts: [[ScreenElement]]
         private let state = PortableLock(initialState: [UUID?]())
@@ -134,6 +134,49 @@ struct PageInstructionScanTests {
         func setValue(_ value: String, on element: ElementID) async throws {}
         func focus(_ element: ElementID) async throws {}
         func changes(for app: AppRef?) -> AsyncStream<AccessibilityChange> { base.changes(for: app) }
+    }
+
+    private final class PairedReader: PartsReader, PairedPageReading, @unchecked Sendable {
+        let changed: Bool
+
+        init(changed: Bool) {
+            self.changed = changed
+            super.init(parts: [[text("extra", injection, frame: nil)]])
+        }
+
+        func snapshot(_ query: AccessibilityQuery, alongside scan: AccessibilityQuery, excluding: Set<ScreenDocument>) async throws
+            -> (AccessibilitySnapshot, PairedPageScan?) {
+            let shown = try await base.snapshot(query)
+            guard !excluding.contains(ScreenDocument(snapshot: shown)) else { return (shown, nil) }
+            #expect(scan.includeOffscreen && scan.maxDepth == 64 && scan.maxElements == 3_000)
+            let task = Task<AccessibilitySnapshot?, Never> { [changed, parts] in changed ? nil : page(extra: parts[0]) }
+            return (shown, PairedPageScan(task: task, finishing: { false }))
+        }
+    }
+
+    @Test("The paired reading blocks too, and a change makes the observer ask again", arguments: [false, true])
+    func pairedPage(changed: Bool) async throws {
+        let reader = PairedReader(changed: changed)
+        let observer = Self.inParts(reader, SteppedObservationClock())
+        let shown = try await observer.currentDetailedObservation().update.snapshot
+        let scan = try #require(await observer.pageInstructionScan(for: shown))
+        #expect(scan.assessment.probability >= SafetyPolicy.default.injectionTaintThreshold)
+        #expect(reader.asked.count == (changed ? 1 : 0))
+        await observer.stop()
+    }
+
+    @Test("Only an unfinished first reading that reached the text gets extra time")
+    func finishingPage() {
+        let document = ScreenDocument(snapshot: Self.page(extra: []))
+        var cache = PageScanCache()
+        let query = PageInstructionReading.query(for: Self.browser, base: ScreenObserverConfiguration().snapshotQuery)
+        #expect(!cache.finishing(document))
+        cache.insert(.init(query: query, first: Task { nil }, finishing: { false }), for: document)
+        #expect(!cache.finishing(document))
+        cache.insert(.init(query: query, first: Task { nil }, finishing: { true }), for: document)
+        #expect(cache.finishing(document))
+        cache.update(document, sweep: query.sweep, with: .init(assessment: .none, isWhole: false), counts: false)
+        #expect(!cache.finishing(document))
     }
 
     private static func inParts(_ reader: PartsReader, _ clock: SteppedObservationClock) -> ScreenObserver {

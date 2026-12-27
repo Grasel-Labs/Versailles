@@ -499,6 +499,10 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
         await pageInstructionScan(for: snapshot)?.assessment
     }
 
+    func finishingPageScan(for snapshot: AccessibilitySnapshot) -> Bool {
+        pageScans.finishing(ScreenDocument(snapshot: snapshot))
+    }
+
     public func pageInstructionScan(for snapshot: AccessibilitySnapshot) async -> PageInstructionScan? {
         guard !stopped, configuration.pageScanQuery != nil else { return nil }
         startPageScanIfNeeded(for: snapshot)
@@ -510,30 +514,36 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
     }
 
     /// Reads the whole tree of the document in front, beside the observation and without delaying it.
-    private func lookForInstructions(in snapshot: AccessibilitySnapshot) {
+    private func lookForInstructions(in snapshot: AccessibilitySnapshot, started: PairedPageScan? = nil) {
         documentInFront = ScreenDocument(snapshot: snapshot)
-        startPageScanIfNeeded(for: snapshot)
+        startPageScanIfNeeded(for: snapshot, started: started)
         goOnWithPageScan()
     }
 
-    private func startPageScanIfNeeded(for snapshot: AccessibilitySnapshot) {
-        guard !stopped, let baseQuery = configuration.pageScanQuery else { return }
+    private func startPageScanIfNeeded(for snapshot: AccessibilitySnapshot, started: PairedPageScan? = nil) {
+        guard !stopped, let baseQuery = configuration.pageScanQuery else { started?.task.cancel(); return }
         let document = ScreenDocument(snapshot: snapshot)
-        guard pageScans[document] == nil else { return }
+        guard pageScans[document] == nil else { started?.task.cancel(); return }
         let query = PageInstructionReading.query(for: snapshot.app, base: baseQuery)
-        let read = readPagePart(query)
-        pageScans.insert(.init(query: query, first: read), for: document)
+        let read = readPagePart(query, started: started?.task)
+        pageScans.insert(.init(query: query, first: read, finishing: started?.finishing), for: document)
         Task { [weak self] in
             guard let part = await read.value else { return }
             await self?.firstPartRead(part, of: document, sweep: query.sweep)
         }
     }
 
-    private func readPagePart(_ query: AccessibilityQuery) -> Task<PageInstructionScan?, Never> {
+    private func readPagePart(_ query: AccessibilityQuery, started: Task<AccessibilitySnapshot?, Never>? = nil) -> Task<PageInstructionScan?, Never> {
         let reader = accessibilityReader
         let (ownProcessID, ownBundleIdentifiers) = (configuration.ownProcessID, ownBundleIdentifiers)
         return Task {
-            guard let read = try? await reader.snapshot(query) else { return nil }
+            var snapshot: AccessibilitySnapshot?
+            if let started {
+                snapshot = await withTaskCancellationHandler { await started.value } onCancel: { started.cancel() }
+                guard !Task.isCancelled else { return nil }
+            }
+            if snapshot == nil { snapshot = try? await reader.snapshot(query) }
+            guard let read = snapshot else { return nil }
             var part = PageInstructionScan(
                 assessment: PageInstructionReading.assess(read, ownProcessID: ownProcessID, ownBundleIdentifiers: ownBundleIdentifiers),
                 isWhole: !read.truncated)
@@ -1644,10 +1654,16 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
         var query = query ?? configuration.snapshotQuery
         // A page is waited for in any case, and may be slow to read.
         query.stopsAtPage = mayBeGivenUp
-        let rawSnapshot = try await accessibilityReader.snapshot(query)
+        let rawSnapshot: AccessibilitySnapshot
+        var started: PairedPageScan?
+        if !mayBeGivenUp, let base = configuration.pageScanQuery, let reader = accessibilityReader as? any PairedPageReading {
+            (rawSnapshot, started) = try await reader.snapshot(query, alongside: base, excluding: Set(pageScans.order))
+        } else {
+            rawSnapshot = try await accessibilityReader.snapshot(query)
+        }
         let treeDuration = snapshotStarted.duration(to: clock.now)
         // The document's whole tree is read once: as it is in a reading that counts, not in one that may be given up.
-        if !mayBeGivenUp { lookForInstructions(in: rawSnapshot) }
+        if !mayBeGivenUp { lookForInstructions(in: rawSnapshot, started: started) }
         var frontmost = await frontmostLookup.value()
         let frontAtStart = frontmost
         if case let .ownProcess(own) = frontmost, rawSnapshot.app.pid != own.pid {

@@ -8929,7 +8929,13 @@ public actor SessionCoordinator {
         let first = ObserverValueWaiter<FullPageReading>()
         Task { first.complete(.read(await scanner.pageInstructionScan(for: snapshot))) }
         let timer = Task {
-            try? await Task.sleep(for: limit)
+            // A paired reading may have the whole tree and still be fetching its text in small groups.
+            // Give it one more interval, never less than the ordinary wait.
+            for attempt in 0...1 {
+                try? await Task.sleep(for: limit)
+                guard attempt == 0, !Task.isCancelled, let observer = scanner as? ScreenObserver,
+                      await observer.finishingPageScan(for: snapshot) else { break }
+            }
             first.complete(.late)
         }
         let answer = await withTaskCancellationHandler {

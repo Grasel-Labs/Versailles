@@ -126,16 +126,21 @@ final class SessionBus: @unchecked Sendable {
     struct Gathered<Item> {
         private var items: [Item] = []
 
-        mutating func add(_ item: Item) -> Bool {
-            items.append(item)
-            return items.count == 1
+        private var backgroundItems: [Item] = []
+
+        mutating func add(_ item: Item, background: Bool = false) -> Bool {
+            if background { backgroundItems.append(item) } else { items.append(item) }
+            return items.count + backgroundItems.count == 1
         }
 
-        mutating func take() -> [Item] { defer { items = [] }; return items }
+        mutating func take() -> [Item] {
+            defer { items = []; backgroundItems = [] }
+            return items + backgroundItems
+        }
     }
 
     private func onTheLoop(_ work: @escaping @Sendable () -> Void) {
-        guard asking.withLock({ $0.add(work) }) else { return }
+        guard asking.withLock({ $0.add(work, background: AccessibilityBus.sweeping) }) else { return }
         g_idle_add_full(G_PRIORITY_DEFAULT, { context in
             Unmanaged<SessionBus>.fromOpaque(context!).takeRetainedValue().asking.withLock { $0.take() }.forEach { $0() }
             return 0

@@ -306,6 +306,15 @@ struct ShellChannelTests {
         shell.close()
     }
 
+    @Test("The click goes ahead of a sweep without reordering or losing either one's questions")
+    func foregroundFirst() {
+        var gathered = SessionBus.Gathered<Int>()
+        let wake = [gathered.add(1, background: true), gathered.add(2), gathered.add(3, background: true), gathered.add(4)]
+        #expect(wake == [true, false, false, false])
+        #expect(gathered.take() == [2, 4, 1, 3])
+        #expect(gathered.take().isEmpty)
+    }
+
     @Test("Of the questions that come together only the first wakes the loop")
     func gathered() {
         var gathered = SessionBus.Gathered<Int>()

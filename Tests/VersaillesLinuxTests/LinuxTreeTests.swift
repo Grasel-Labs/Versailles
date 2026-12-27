@@ -70,6 +70,74 @@ struct LinuxTreeTests {
         #expect(ran.withLock { $0 } == expected)
     }
 
+    @Test("A sweep still makes progress in order while the click checks its window", .timeLimit(.minutes(1)))
+    func duringWindowCheck() async {
+        let bus = AccessibilityBus()
+        let order = Mutex([Int]())
+        let items = Array(0..<40)
+        await bus.checkingWindow {
+            await AccessibilityBus.$sweeping.withValue(true) {
+                let answers = await bus.together(items) { item in
+                    if item == 0 { try? await Task.sleep(for: .milliseconds(30)) }
+                    order.withLock { $0.append(item) }
+                    return item
+                }
+                #expect(answers == items)
+            }
+        }
+        #expect(order.withLock { $0 } == items)
+    }
+
+    @Test("The sweep gets the same labels without asking for them again, until something changes", .timeLimit(.minutes(1)))
+    func sharedReading() async {
+        let program = FakeProgram(labels: 25)
+        let bus = AccessibilityBus(way: program.way)
+        let sharing = SharedTreeReading()
+        func read(_ sweeping: Bool) async -> AccessibilityBus.Tree {
+            await AccessibilityBus.$sweeping.withValue(sweeping) {
+                await bus.tree(from: program.window, maxElements: 100, maxDepth: 8, includeOffscreen: sweeping,
+                               isEnlarged: false, sharing: sharing)
+            }
+        }
+        let shown = await read(false)
+        #expect(!sharing.finishing)
+        let first = program.counted.asked
+        let scan = await read(true)
+        #expect(sharing.finishing)
+        let reused = program.counted.asked - first
+        #expect(shown.nodes.count == 26 && scan.nodes.count == 26 && !scan.truncated)
+        #expect(scan.nodes.map(\.name) == shown.nodes.map(\.name))
+        #expect(scan.nodes.map(\.parent) == shown.nodes.map(\.parent))
+        #expect(reused < first / 2)
+        sharing.invalidate()
+        #expect(!sharing.finishing)
+        let before = program.counted.asked
+        let again = await read(true)
+        #expect(again.nodes.count == 26 && !again.truncated)
+        #expect(program.counted.asked - before == first)
+    }
+
+    @Test("Only matching text from this reading is shared, never a changed field or a password")
+    func sharedWords() {
+        let reading = SharedTreeReading()
+        var button = node(43, name: "Open")
+        button.description = "More"
+        var other = button
+        other.name = ""
+        other.description = ""
+        other.parent = 12
+        other.depth = 3
+        #expect(reading.filled(other) == nil)
+        reading.keepWords(button)
+        let filled = reading.filled(other)
+        #expect(filled?.name == "Open" && filled?.description == "More")
+        #expect(filled?.parent == 12 && filled?.depth == 3)
+        other.role = AccessibleKind.passwordText
+        #expect(reading.filled(other) == nil)
+        reading.invalidate()
+        #expect(reading.filled(button) == nil)
+    }
+
     private func node(_ role: Int, _ states: AccessibleStates = AccessibleStates(.enabled), name: String = "", text: String? = nil,
                       actions: [String] = [], range: [Double]? = nil) -> AccessibleNode {
         AccessibleNode(object: Accessible(program: ":1.5", path: "/a/1"), role: role, states: states, name: name, text: text, actions: actions, range: range)

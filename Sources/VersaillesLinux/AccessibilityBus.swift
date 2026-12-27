@@ -216,7 +216,7 @@ final class AccessibilityBus: Sendable {
         let object = outline.object
         let isField = Self.fields.contains(outline.role) || outline.states.contains(.editable)
         async let said: (name: String, description: String) = if let listed { (listed.name, listed.description) } else { await words(of: object) }
-        async let actions = outline.offers(Interface.action) ? actions(of: object) : []
+        async let actions = !Self.sweeping && outline.offers(Interface.action) ? actions(of: object) : []
         async let range = outline.offers(Interface.value) && AccessibleKind.withRange.contains(outline.role) ? range(of: object) : nil
         // What is in a password field is not asked for, not even to be thrown away.
         async let text = outline.isSecret ? nil : words(of: outline, isField: isField, wholeText: wholeText)
@@ -277,18 +277,25 @@ final class AccessibilityBus: Sendable {
     /// - Parameter pastItsEdges: what says that it shows is read wherever it says that it is.
     /// - Parameter listing: of a program that gives one, not to ask again what it says.
     func tree(from root: Accessible, maxElements: Int, maxInPage: Int? = nil, maxDepth: Int, includeOffscreen: Bool, isEnlarged: Bool,
-              onlyPlaces: Bool = false, pastItsEdges: Bool = false, listing: AccessibleListing? = nil) async -> Tree {
+              onlyPlaces: Bool = false, pastItsEdges: Bool = false, listing: AccessibleListing? = nil, sharing: SharedTreeReading? = nil) async -> Tree {
         guard let first = await outline(root, parent: nil, depth: 0, listed: listing?.items[root]) else { return Tree() }
         var tree = Tree()
         // The scale of the page each is in, nil outside of pages.
         var nodes = [first], pages: [Double?] = [first.role == AccessibleKind.webDocument ? 1 : nil], level = [0]
         var left = maxElements - 1, leftInPage = maxInPage ?? maxElements
         let area = pastItsEdges ? nil : first.extents
+        let previous = Self.sweeping ? sharing : nil
         while !level.isEmpty, nodes[level[0]].depth < maxDepth {
             var next: [Int] = []
             let families = await together(level) { [nodes] index -> (Int, [Accessible]?) in
+                if let children = previous?.children(of: nodes[index].object) { return (index, children) }
                 if let listing { return (index, listing.children[nodes[index].object] ?? []) }
                 return (index, await self.contents(of: nodes[index], in: area, withCells: !onlyPlaces))
+            }
+            if let sharing, !Self.sweeping {
+                for (index, children) in families {
+                    if let children { sharing.keep(nodes[index], children: children) }
+                }
             }
             tree.unread = tree.unread || families.contains { $0.1 == nil }
             let asked = families.flatMap { parent, children in (children ?? []).map { (parent, $0) } }
@@ -296,8 +303,9 @@ final class AccessibilityBus: Sendable {
             for start in stride(from: 0, to: asked.count, by: Self.atOnce) {
                 guard left > 0 || leftInPage > 0, !Task.isCancelled else { tree.truncated = true; break }
                 let part = Array(asked[start..<min(asked.count, start + Self.atOnce)])
-                let read = await together(part) { [nodes] in
-                    await self.outline($0.1, parent: $0.0, depth: depth,
+                let read: [AccessibleNode?] = await together(part) { [nodes] in
+                    if let node = previous?.outline(of: $0.1, parent: $0.0, depth: depth) { return node }
+                    return await self.outline($0.1, parent: $0.0, depth: depth,
                                        hiddenToo: Self.readsHiddenChildren(includeOffscreen: includeOffscreen, onlyPlaces: onlyPlaces,
                                                                           parentRole: nodes[$0.0].role),
                                        listed: listing?.items[$0.1])
@@ -332,7 +340,13 @@ final class AccessibilityBus: Sendable {
         }
         // The last level was not asked what it holds.
         tree.unread = tree.unread || tree.truncated || !level.isEmpty
-        let filled = onlyPlaces ? nodes : await together(nodes) { await self.filled($0, listed: listing?.items[$0.object]) }
+        if !tree.unread { previous?.beginText() }
+        let filled = onlyPlaces ? nodes : await together(nodes) { outline in
+            if let filled = previous?.filled(outline) { return filled }
+            let node = await self.filled(outline, listed: listing?.items[outline.object])
+            if !Self.sweeping { sharing?.keepWords(node) }
+            return node
+        }
         tree.nodes = Self.inReadingOrder(filled + nodes.dropFirst(filled.count))
         // A question that was cancelled is not told apart from one with nothing to say.
         if Self.sweeping, Task.isCancelled { tree.truncated = true }
@@ -439,12 +453,17 @@ final class AccessibilityBus: Sendable {
     /// it is in, and gets the answers up to there.
     func together<Item: Sendable, Answer: Sendable>(_ items: [Item], _ ask: @escaping @Sendable (Item) async -> Answer) async -> [Answer] {
         var answers: [(Int, Answer)] = []
-        for start in stride(from: 0, to: items.count, by: Self.atOnce) {
+        var start = 0
+        while start < items.count {
             if Self.sweeping, Task.isCancelled { break }
+            // Each parent of the click depends on the previous answer. Leave room between them.
+            let count = Self.sweeping && windowChecks.withLock({ $0 > 0 }) ? 1 : Self.atOnce
+            let end = min(items.count, start + count)
             await withTaskGroup(of: (Int, Answer).self) { group in
-                for index in start..<min(items.count, start + Self.atOnce) { group.addTask { (index, await ask(items[index])) } }
+                for index in start..<end { group.addTask { (index, await ask(items[index])) } }
                 for await answer in group { answers.append(answer) }
             }
+            start = end
         }
         return answers.sorted { $0.0 < $1.0 }.map(\.1)
     }
@@ -678,15 +697,28 @@ final class AccessibilityBus: Sendable {
         return titled.isEmpty ? sized.filter { $0.states.contains(.showing) } : titled
     }
 
+    private let windowChecks = Mutex(0)
+
+    func checkingWindow<Result: Sendable>(_ body: () async -> Result) async -> Result {
+        windowChecks.withLock { $0 += 1 }
+        defer { windowChecks.withLock { $0 -= 1 } }
+        return await body()
+    }
+
     /// The window that holds an object, the last before the program itself.
     func root(of object: Accessible) async -> Accessible? {
-        var current = object
-        for _ in 0..<80 {
-            guard let parent = await parent(of: current) else { return nil }
-            if await role(of: parent) == AccessibleKind.application { return current }
-            current = parent
+        await checkingWindow {
+            var current = object
+            var next = await parent(of: current)
+            for _ in 0..<80 {
+                guard let parent = next else { return nil }
+                async let above = self.parent(of: parent)
+                if await role(of: parent) == AccessibleKind.application { return current }
+                current = parent
+                next = await above
+            }
+            return nil
         }
-        return nil
     }
 
     func isInside(_ object: Accessible, of ancestor: Accessible) async -> Bool {
