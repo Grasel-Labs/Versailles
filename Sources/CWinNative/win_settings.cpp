@@ -1324,11 +1324,7 @@ bool isAnimated() {
     return animated;
 }
 
-// The Mac lets the shadow of the keys out of their row, and a control is cut at its edge: so the control goes this much further down
-// than the row, into the space before what comes next.
-constexpr int kKeyShade = 8;
-
-// The face of each key at rest, before it is turned. `r` is the control, the row and the room for the shadow.
+// The face of each key at rest, before it is turned.
 std::vector<RectF> keyFaces(const Item& item, const RECT& r) {
     const bool compact = isCompact(item, r.right - r.left);
     const int gap = s(compact ? 8 : 12);
@@ -1339,7 +1335,7 @@ std::vector<RectF> keyFaces(const Item& item, const RECT& r) {
     REAL x = r.left + (r.right - r.left - total) / 2.0f;
     for (size_t i = 0; i < item.choices.size(); ++i) {
         const REAL wide = static_cast<REAL>(keyWidth(item, i, compact));
-        faces.emplace_back(x, (r.top + r.bottom - s(kKeyShade) - high) / 2.0f - f(4), wide, high);
+        faces.emplace_back(x, (r.top + r.bottom - high) / 2.0f - f(4), wide, high);
         x += wide + gap;
     }
     return faces;
@@ -2313,7 +2309,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
             // Where the shortcut is chosen, the Mac's 128. Where the guide tries it, its 156; small keys have the room of the large ones beside the story.
             const bool tried = isHere(i + 1) && isSpoken(items[i + 1]);
             const int high = s(!tried ? 128 : isCompact(item, wide) && !twoColumn ? 112 : 156);
-            item.at = {left, y, right, y + high + s(kKeyShade)};
+            item.at = {left, y, right, y + high};
             y += high;
             follows = true;
             lineRow = false;
