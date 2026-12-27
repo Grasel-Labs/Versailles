@@ -71,6 +71,7 @@ extension WindowsSettings {
             saveReportFile: { host.save(String(decoding: $0, as: UTF8.self), as: "Versailles.json") ? nil : false },
             test: { await ProviderConnectionTester(secretStore: assembly.secrets, transport: transport).test($0) },
             testPaid: { await ProviderConnectionTester(secretStore: assembly.secrets, transport: transport).testJevWithRealCall($0) })
+        outside.device = onLinux(outside.device)
         outside.testBySpeaking(on: assembly)
         self.init(store: assembly.configurationStore, secrets: assembly.secrets, voice: assembly.voiceModels, outside: outside,
                   transport: transport)
@@ -158,8 +159,6 @@ extension WindowsSettings {
         guard !provider.isUnreadable, let first = provider.configuration.groupedForUI(preferredLanguages: languages).first?.entries.first?.provider else { return }
         await openProviderEditor(first.id)
     }
-
-    var editsWithinTheList: Bool { true }
 
     func ownLines(of section: SettingsSection) -> [SettingsLine] {
         guard section == .voice, let answers = own.answers, let model = answers.models.first else { return [] }

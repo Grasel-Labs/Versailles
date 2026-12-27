@@ -33,9 +33,10 @@ const DRAWINGS = {
 const MINUS = '\uE738';
 /** The groups of the voice page that are one long card on the Mac, by their sign, and the controls that belong there. */
 const LONG_CARDS = {words: /^words/, voice: /^(wake|followUp)\./};
-/** The buttons of the editor of a provider that say by themselves what they do: the words beside them are for a screen reader. */
-const SAYS_ALL = /^provider\.(keyPage:|geminiWrite|edit\.(otherUse|paidTest|test|testClaude|save)$)/;
-const isEditor = ({rows}) => rows.some(({controls = []}) => controls.some(({fields}) => fields[0] === 'provider.edit.enabled'));
+/** The rows that go on in the card of the one before them. */
+const GOES_ON = new Set(['joined', 'parted', 'inline', 'flow']);
+/** What can be changed of a provider begins with its name and the way back. */
+const isForm = ({kind, controls}) => kind === 'row' && controls.some(({fields}) => fields[0] === 'provider.back');
 /** These are not named by the program, and their first field is something else. */
 const UNNAMED = new Set(['status', 'progress', 'level']);
 const NARROWEST = 320;
@@ -103,7 +104,9 @@ function read(description) {
             const control = last = {kind, fields, items: []};
             if (kind === 'secret') {
                 // The field of every provider has one name. What is written around it says whose key it takes.
-                fields[3] = [page.id, group.title, row?.title, row?.detail].join('\n');
+                // In a card of many rows, all that is over it: the name of the provider, and where the key goes.
+                const start = group.rows.findLastIndex(one => one.kind === 'row' && !GOES_ON.has(one.surface));
+                fields[3] = [page.id, group.title, ...group.rows.slice(Math.max(0, start)).flatMap(one => [one.title, one.detail])].filter(Boolean).join('\n');
                 window.keys.set(fields[0], fields[3]);
                 if (fields[1] === '1') window.typed.add(fields[0]);
             }
@@ -173,7 +176,7 @@ const CONTROLS = {
         if (look === 'main') control.add_css_class('suggested-action');
         if (look === 'link' || look === 'quiet') control.add_css_class('link');
         if (id === 'voice.credit') control.add_css_class('underlined');
-        if (id === 'provider.back') {
+        if (look === 'back') {
             const inside = new Gtk.Box({spacing: 8, halign: Gtk.Align.CENTER});
             inside.append(mark('left', 20, 1.4, true));
             inside.append(new Gtk.Label({label: title}));
@@ -265,7 +268,13 @@ const CONTROLS = {
         return control;
     },
 
-    status([tone, text]) {
+    status([tone, text, spoken]) {
+        // To compare with the one on another screen.
+        if (tone === 'code') {
+            const code = new Gtk.Label({label: text, xalign: 0, accessible_role: Gtk.AccessibleRole.STATUS, css_classes: ['code']});
+            code.update_property([Gtk.AccessibleProperty.LABEL], [spoken]);
+            return code;
+        }
         // Two words by themselves are never cut in two lines, and more of them only where there is no room.
         const words = new Gtk.Label({label: text, wrap: text.length > 24, valign: Gtk.Align.CENTER, xalign: 1, max_width_chars: 36,
             // It is said again when it changes.
@@ -745,8 +754,6 @@ export class Settings {
             return all.with(-1, {...above, rows: [...above.rows, ...group.extra.map(control => ({kind: 'alone', control})), ...group.rows]});
         }, []);
         for (const group of groups) cards.append(this.group(group, page, folds));
-        // The editor of a provider is one more of what is over it, and not another part of the page.
-        if (groups.some(isEditor)) cards.spacing = 10;
         this.lastSwitch = null;
         inside.append(cards);
         const layout = compact => folds.forEach(fold => fold(compact));
@@ -868,16 +875,15 @@ export class Settings {
         const group = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: gap});
         const beside = [], last = [];
         let tabs = null;
-        if (isEditor({rows})) {
+        const form = rows.findIndex(isForm);
+        if (form >= 0) {
             // What is said of all of them comes after the card.
-            const end = rows.findIndex(row => row.surface === 'bare'), here = end < 0 ? rows : rows.slice(0, end);
-            group.append(this.editor(title, extra, here));
-            for (const row of rows.slice(here.length)) group.append(this.row(row, page, folds, false).widget);
-            return group;
+            const end = rows.findIndex((row, place) => place > form && row.kind === 'row' && !GOES_ON.has(row.surface)), here = rows.slice(form, end < 0 ? rows.length : end);
+            rows = rows.toSpliced(form, here.length, {kind: 'form', rows: here});
         }
         for (let control of extra) {
             // A button by a title is a button there, never a link. The one that looks again at what is allowed comes last.
-            if (control.kind === 'button' && control.fields[2] === 'link') control = {...control, fields: control.fields.with(2, 'plain')};
+            if (control.kind === 'button' && control.fields[2] === 'link') control = {...control, fields: control.fields.with(2, control.fields[0] === 'provider.back' ? 'back' : 'plain')};
             if (control.kind === 'button' && page.id === 'permissions') {
                 last.push({kind: 'alone', control});
                 continue;
@@ -958,6 +964,11 @@ export class Settings {
                 continue;
             }
             isFirst = false;
+            if (row.kind === 'form') {
+                run = null;
+                group.append(this.form(row.rows));
+                continue;
+            }
             if (WIDE.has(row.kind)) {
                 run = null;
                 group.append(this.control(row));
@@ -975,75 +986,78 @@ export class Settings {
         return group;
     }
 
-    /** What can be changed of a provider, in one card: `ProviderEditor` on the Mac. */
-    editor(title, extra, rows) {
+    /** What can be changed of a provider, in one card: `ProviderEditor` and `NewProviderEditor` on the Mac. */
+    form([head, ...rows]) {
         const content = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 10}), top = new Gtk.Box({spacing: 8});
         const label = (text, ...styles) => new Gtk.Label({label: text, wrap: true, wrap_mode: Pango.WrapMode.WORD_CHAR, xalign: 0, css_classes: styles});
-        for (const control of extra) top.append(this.control({...control, fields: control.fields.with(2, 'plain')}));
-        const heading = label(title, 'heading');
+        // A click on the words of a switch is one on it.
+        const besideSwitch = text => {
+            const words = label(text), press = new Gtk.GestureClick();
+            press.connect('released', pressBefore);
+            words.add_controller(press);
+            words.margin_start = 2;
+            return words;
+        };
+        const heading = label(head.title, 'heading');
         heading.set({accessible_role: Gtk.AccessibleRole.HEADING, hexpand: true});
         top.append(heading);
+        for (const one of head.controls) {
+            const control = this.control(one), {kind, fields} = one;
+            if (kind === 'button' && fields[2] === 'back') top.prepend(control);
+            else top.append(control);
+            if (kind !== 'switch') continue;
+            control.update_property([Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION], [fields[3], head.title]);
+            top.append(besideSwitch(fields[3]));
+        }
         content.append(top);
+        let isUnderCode = false;
         for (const row of rows) {
-            if (row.kind === 'note') {
-                content.append(label(row.fields[0], 'caption'));
+            if (WIDE.has(row.kind)) {
+                content.append(this.control(row));
                 continue;
             }
-            if (row.kind === 'alone' || WIDE.has(row.kind)) {
-                const control = this.control(row.control ?? row);
-                if (row.kind === 'alone') control.halign = Gtk.Align.START;
+            const {title, detail, controls, surface} = row;
+            if (!controls.length) {
+                content.append(title ? this.words(row) : label(detail, ...isUnderCode ? ['detail', 'strong'] : ['caption']));
+                isUnderCode = false;
+                continue;
+            }
+            isUnderCode = controls.some(({fields}) => fields[0] === 'code');
+            const drawn = controls.map(one => {
+                const control = this.control(one), {kind, fields} = one;
+                // What goes from the left has no words of its own row beside it.
+                if (kind === 'status' && control instanceof Gtk.Label && !title && !detail) control.set({xalign: 0, max_width_chars: -1});
+                else if (kind === 'button' && detail) control.update_property([Gtk.AccessibleProperty.DESCRIPTION], [detail]);
+                else if (kind === 'text' || kind === 'secret' || kind === 'list' || kind === 'switch')
+                    control.update_property([Gtk.AccessibleProperty.LABEL], [kind === 'text' && fields[4] || title || (kind === 'secret' ? fields[2] : detail)]);
+                return control;
+            });
+            const isField = ({kind}) => kind === 'text' || kind === 'secret';
+            if (controls.some(isField)) {
+                // The field takes what the button beside it leaves.
+                const line = new Gtk.Box({spacing: 8});
+                drawn.forEach((control, place) => {
+                    control.hexpand = isField(controls[place]);
+                    line.append(control);
+                });
+                content.append(line);
+                continue;
+            }
+            if (controls.length === 1 && !title && !detail) {
+                const [control] = drawn;
+                control.halign = Gtk.Align.START;
+                if (controls[0].fields[0] === 'key') control.height_request = 25;
                 content.append(control);
                 continue;
             }
-            const {title: name, detail, controls} = row;
-            // An address, or what else the key is for.
-            if (!controls.length) {
-                if (detail || name) content.append(label(detail || name, 'caption'));
-                continue;
-            }
-            const line = new Adw.WrapBox({child_spacing: 8, line_spacing: 8}), isField = ({kind}) => kind === 'text' || kind === 'secret';
-            const field = controls.find(isField), isSaid = controls.every(({kind, fields}) => kind === 'button' && SAYS_ALL.test(fields[0]) || kind === 'status');
-            const isOn = controls.some(({fields}) => fields[0] === 'provider.edit.enabled');
-            // Whoever saves comes first, and what is said of a test before both.
-            for (const one of controls.toSorted((a, b) => (b.fields[2] === 'main') - (a.fields[2] === 'main'))) {
-                const control = this.control(one), {kind} = one;
-                if (!control) continue;
-                if (kind !== 'button' && kind !== 'status') control.update_property([Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION], [name, detail]);
-                else if (kind === 'button' && detail) control.update_property([Gtk.AccessibleProperty.DESCRIPTION], [detail]);
-                if (kind === 'switch') {
-                    const words = new Gtk.Label({label: name});
-                    const press = new Gtk.GestureClick();
-                    press.connect('released', pressBefore);
-                    words.add_controller(press);
-                    words.margin_start = 2;
-                    top.append(control);
-                    top.append(words);
-                } else if (kind === 'status' && (isOn || isSaid)) {
-                    control.halign = Gtk.Align.START;
-                    if (control instanceof Gtk.Label) control.set({xalign: 0, max_width_chars: -1});
-                    else control.height_request = 25;
-                    content.append(control);
-                } else {
-                    line.append(control);
-                }
-            }
-            if (isOn) continue;
-            if (field) {
-                // The field takes what the button beside it leaves.
-                const both = new Gtk.Box({spacing: 8});
-                for (let one = line.get_first_child(); one; one = line.get_first_child()) {
-                    line.remove(one);
-                    one.hexpand = !(one instanceof Gtk.Button);
-                    both.append(one);
-                }
-                content.append(both);
-                if (field.kind === 'secret' && detail) content.append(label(detail, 'caption'));
-                continue;
-            }
-            if (!isSaid) line.prepend(this.words({title: name, detail}));
-            // Beside the buttons, what the test does.
-            else if (!name && detail) line.append(label(detail, 'caption', 'beside'));
-            if (line.get_first_child()) content.append(line);
+            const line = new Adw.WrapBox({child_spacing: 8, line_spacing: 8});
+            const [first] = controls, isSwitch = first.kind === 'switch';
+            if (row.mark) line.append(sign(row.mark, 26));
+            if (!isSwitch && surface === 'inline') line.append(label(title));
+            else if (!isSwitch && (title || detail)) line.append(this.words(row));
+            for (const control of drawn) line.append(control);
+            if (isSwitch) line.append(besideSwitch(title || detail));
+            content.append(line);
         }
         return this.card(content, ['surface', 'editor'], {}).widget;
     }

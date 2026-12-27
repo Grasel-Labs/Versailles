@@ -32,8 +32,6 @@ FailureReportVoice.appleModel: Windows has no Apple speech model; the report omi
 [9 what is seen]
 
 [10a providers and accounts]
-QuebraGalhoAccount: new
-QuebraGalhoSignIn: new
 
 [10b voice, permissions and the welcome]
 
@@ -64,6 +62,7 @@ MenuCommandPressing.moveWindow(of:to:): No menu places a window there: `WindowsA
 MenuCommandPressing.movesWindowsFirst(of:): The order of the two ways of a Mac, and Windows has one.
 MenuCommandPressing.watchWindow(of:goingTo:): `WindowsWindowPlacement.place` comes back with the window in its place.
 MenuCommandPressing.windowRests(at:of:): `WindowsWindowPlacement.place` comes back with the window in its place.
+NetworkLoss.isUp: No look at the network first: a request to the cloud that does not get there is what tells, for the reply and for what is heard.
 OnboardingFlow.connectionStatuses(): The Providers page reads them from `onboarding.json` by itself.
 OnboardingFlow.decisionKeyReadProblem(): The Providers page reads the key, and what stopped it, by itself.
 OnboardingFlow.demoCommand(): The app asks `OnboardingStrings` for the same sentence.

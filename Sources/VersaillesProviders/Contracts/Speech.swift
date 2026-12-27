@@ -39,6 +39,12 @@ public protocol SpeechToTextProvider: Provider {
     func makeSession(locale: String, format: AudioFormat) async throws -> any SpeechToTextSession
 }
 
+/// A voice over the network that can be asked whether anybody is there, apart from what it was given to do.
+public protocol ReachableSpeechProvider: Sendable {
+    /// True: the service answered. What is sent to find out carries no key and nothing that was said.
+    func isReached() async -> Bool
+}
+
 /// A recognizer that can get ready while the person is still pressing the shortcut or speaking,
 /// so the first audio does not wait for model loading. Best effort: never throws, safe to call
 /// repeatedly and concurrently with `makeSession`.

@@ -186,13 +186,54 @@ struct SeenDone {
         screen.elements.filter { onlyNumber(of: $0).map(results.contains) == true }.count
     }
 
-    /// Whether some text of the screen has one number alone: there is a display to read.
-    static func showsANumber(on screen: AccessibilitySnapshot) -> Bool {
-        screen.elements.contains { onlyNumber(of: $0) != nil }
+    /// Whether the display shows a number that is not `value`, however it writes its own. A list is the history, and a text
+    /// with a sign of a sum is what is being written: neither is the display. With nothing to read, and with a power of ten
+    /// anywhere, nobody can say.
+    static func showsAnotherNumber(than value: Decimal, on screen: AccessibilitySnapshot) -> Bool {
+        // The reader lists an element after what holds it.
+        var inList: Set<ElementID> = []
+        var shown: [Decimal] = []
+        for element in screen.elements {
+            if element.parent.map(inList.contains) == true || [.list, .row, .cell].contains(element.role) {
+                inList.insert(element.id)
+                continue
+            }
+            guard let text = shownText(of: element) else { continue }
+            if text.contains(/[0-9][eE][-+−]?[0-9]/) { return false }
+            guard !text.contains(where: "×÷+".contains) else { continue }
+            shown += values(of: text)
+        }
+        return !shown.isEmpty && !shown.contains(value)
+    }
+
+    /// What the one number of `text` may be: "4,50" is four and a half, "5.000" five thousand or five. None for a text
+    /// with no number, with more than one, or with one that is written in no way known.
+    static func values(of text: String) -> [Decimal] {
+        // The sign may be written apart: "− 3".
+        let words = text.replacing(/([-−])\s+(?=\d)/) { String($0.1) }.split(whereSeparator: \.isWhitespace).filter { $0.contains(where: \.isNumber) }
+        guard words.count == 1 else { return [] }
+        let number = words[0].filter { $0.isNumber || ".,-−".contains($0) }
+        let isNegative = number.first == "-" || number.first == "−"
+        let digits = isNegative ? String(number.dropFirst()) : number
+        return [(",", "."), (".", ",")].compactMap { group, point in
+            let parts = digits.components(separatedBy: point)
+            guard parts.count <= 2, parts.count == 1 || parts[1].allSatisfy(\.isNumber) else { return nil }
+            // Digits are grouped by threes, or not at all.
+            let groups = parts[0].components(separatedBy: group)
+            guard groups.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }),
+                  groups.count == 1 || groups[0].count <= 3 && groups.dropFirst().allSatisfy({ $0.count == 3 }),
+                  let value = Decimal(string: groups.joined() + "." + (parts.count == 2 ? parts[1] : "0"), locale: Locale(identifier: "en_US_POSIX"))
+            else { return nil }
+            return isNegative ? -value : value
+        }
+    }
+
+    private static func shownText(of element: ScreenElement) -> String? {
+        [.staticText, .textField, .textArea].contains(element.role) ? element.value ?? element.label ?? element.title : nil
     }
 
     private static func onlyNumber(of element: ScreenElement) -> String? {
-        guard [.staticText, .textField, .textArea].contains(element.role), let text = element.value ?? element.label ?? element.title else { return nil }
+        guard let text = shownText(of: element) else { return nil }
         let numbers = text.split(whereSeparator: \.isWhitespace).filter { $0.contains(where: \.isNumber) }
         // Some displays write marks that are not seen around the number.
         return numbers.count == 1 ? numbers[0].filter { $0.isNumber || ".,-−".contains($0) } : nil

@@ -26,7 +26,7 @@ final class SharedKeyDraft {
 
     func entry(for use: SharedKeyService.Use, model: ShellModel) -> ConfiguredProvider {
         let entry = form.entry(for: use, in: model.editing)
-        return service == .quebraGalho ? model.quebraGalho.withLogin(entry) : entry
+        return service == .quebraGalho ? model.quebraGalho.state.withLogin(entry) : entry
     }
 
     func lookForSavedKey(model: ShellModel) async {
@@ -97,7 +97,7 @@ struct SharedKeyEditor: View {
     private var readyToSave: Bool {
         guard signedIn else { return draft.canSave }
         return !draft.chosen.isEmpty && draft.chosen.allSatisfy { use in
-            model.quebraGalho.allows(draft.entry(for: use, model: model))
+            model.quebraGalho.state.allows(draft.entry(for: use, model: model))
         }
     }
 
@@ -239,7 +239,7 @@ extension ShellModel {
     func turnOn(_ use: SharedKeyService.Use, of service: SharedKeyService, withKeyOf chosen: ConfiguredProvider? = nil) async throws {
         var entry = try await editing.working(use, of: service, withKeyOf: chosen)
         if service == .quebraGalho && quebraGalho.connected && entry.secretRef == service.secretRef {
-            guard let name = quebraGalho.selection(for: entry) else {
+            guard let name = quebraGalho.state.selection(for: entry) else {
                 notice = appText("Não há modelo disponível para este uso.", "No model is available for this use.")
                 return
             }

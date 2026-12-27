@@ -25,6 +25,9 @@ public enum Courtesy {
         return (name > 0 ? said.text(of: 0..<name) + ", " : "") + (end == words.count ? said.text(from: start) : said.text(of: start..<end) + (isAsked ? "?" : ""))
     }
 
+    /// Whether `words` are one courtesy and nothing else.
+    static func isAll(_ words: ArraySlice<String>) -> Bool { kind(words) != nil }
+
     private enum Kind {
         /// "Por favor", "please".
         case plain

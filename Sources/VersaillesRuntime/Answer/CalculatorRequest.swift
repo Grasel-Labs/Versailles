@@ -57,18 +57,18 @@ struct CalculatorRequest: Equatable {
 
     /// The one sum a request asks a calculator for, to hold its display against: also with the calculator in front already and not named.
     /// Nil when the words are not all one sum that a calculator takes as said, and for a result its display would cut.
-    static func sum(of request: String, locale: String) -> (keys: String, results: Set<String>, text: String)? {
+    static func sum(of request: String, locale: String) -> (keys: String, value: Decimal, text: String)? {
         let named = plain(request).replacing(pattern: telling, with: "").replacing(pattern: #"\b(?:app|aplicativo) (?=calculadora|calculator)"#, with: "")
         let said: String
         if let found = read(named, locale: locale) {
-            guard let results = found.results, let answer = SpokenArithmetic.answer("calcula " + found.said, locale: locale) else { return nil }
-            return (found.keys, results, answer.text)
+            guard found.results != nil, let answer = SpokenArithmetic.answer("calcula " + found.said, locale: locale) else { return nil }
+            return (found.keys, answer.value.value, answer.text)
         } else {
             said = named.replacing(pattern: "^" + asking + " ", with: "").replacing(pattern: #" n[ao] (?:calculadora|calculator)$"#, with: "")
         }
         guard let answer = SpokenArithmetic.answer("calcula " + said, locale: locale), let keys = answer.keys,
-              let results = SeenDone.written(answer.value.value) else { return nil }
-        return (keys, results, answer.text)
+              SeenDone.written(answer.value.value) != nil else { return nil }
+        return (keys, answer.value.value, answer.text)
     }
 
     /// `request` with no accents, no marks at its ends and none of the words of courtesy before it.

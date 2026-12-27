@@ -212,7 +212,7 @@ struct ParakeetPauseTests {
         var published = session.transcripts.makeAsyncIterator()
         try await pause(1, &sound, to: session)
         try await speak(10, &sound, to: session)
-        await pollWhile(every: .milliseconds(2)) { await !transcriber.isHeld(0) }
+        await waitWhile(every: .milliseconds(2)) { await !transcriber.isHeld(0) }
         try await pause(3, &sound, to: session)
         #expect(await transcriber.calls.count == 1)
         await transcriber.release(0)
@@ -251,9 +251,10 @@ struct ParakeetPauseTests {
         try await pause(1, &sound, to: session)
         try await speak(5, &sound, to: session)
         try await pause(2, &sound, to: session)
-        await pollWhile(every: .milliseconds(2)) { await !transcriber.isHeld(0) }
+        // Released before it is held, the reading would be held for ever.
+        await waitWhile(every: .milliseconds(2)) { await !transcriber.isHeld(0) }
         let ending = Task { try await session.finishInput() }
-        await pollWhile(every: .milliseconds(2)) { !transcriber.heldCallCancelled.value }
+        await waitWhile(every: .milliseconds(2)) { !transcriber.heldCallCancelled.value }
         await transcriber.release(0)
         try await ending.value
         await session.cancel()

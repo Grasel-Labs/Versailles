@@ -4,9 +4,9 @@ import Testing
 import VersaillesCore
 import VersaillesPlatform
 import VersaillesProviders
-import VersaillesRuntime
 import VersaillesTestSupport
 @testable import VersaillesMac
+@testable import VersaillesRuntime
 
 @Suite("OpenCode and QuebraGalho in Settings", .timeLimit(.minutes(5))) @MainActor
 struct SharedKeyProviderTests {
@@ -415,6 +415,43 @@ struct SharedKeyProviderTests {
         #expect(try await harness.secrets.secret(for: oldRef)?.reveal() == "fake-key-of-zen")
         #expect(model.configuration.providers.contains(old))
         #expect(!harness.transport.recordedRequests().contains { $0.headers.values.contains { $0.contains("fake-key-of-zen") } })
+    }
+
+    /// Another account changes both models: the sentence with the names is said once, and the picker adds no generic caption.
+    @Test func anotherAccountUpdatesBothUsesAndSaysSoOnce() async throws {
+        let harness = try Harness()
+        defer { harness.clean() }
+        try await harness.reachProviders()
+        let model = harness.model
+        // Both uses saved with models this other account does not allow, on its shared key.
+        let text = ConfiguredProvider.quebraGalho(model: "modelo-fora-da-lista-texto")
+        let decision = ConfiguredProvider.quebraGalhoDecision(model: "modelo-fora-da-lista-decisao")
+        try await model.save([text, decision], key: Secret("fake-key-for-tests"))
+        // The login of the other account, as the account saved it: its name in defaults and its key in the vault.
+        let defaults = try #require(UserDefaults(suiteName: harness.suite))
+        let key = Secret("qg-sk-other-account")
+        defaults.set("Conta do teste", forKey: "quebraGalho.signIn.name")
+        defaults.set(QuebraGalhoAccount.mark(of: key), forKey: "quebraGalho.signIn.mark")
+        try await harness.secrets.setSecret(key, for: SharedKeyService.quebraGalho.secretRef)
+        model.notice = nil
+        await model.quebraGalho.load()
+        // The list arrives and the replacements are saved in the background: wait until they settle.
+        await waitWhile(every: .milliseconds(10)) {
+            model.busy || (try? harness.entry("quebragalho").model) == "modelo-fora-da-lista-texto"
+        }
+        await settle(model)
+        let firstText = try harness.entry("quebragalho").model
+        let firstDecision = try harness.entry("quebragalho-decision").model
+        #expect(firstText != "modelo-fora-da-lista-texto" && firstDecision != "modelo-fora-da-lista-decisao")
+        let named = SpokenMessages.isPortuguese() ? "Agora em uso: \(firstText)" : "Now in use: \(firstText)"
+        #expect(model.notice?.contains(named) == true, "the names of the models now in use are said")
+        #expect(model.notice?.components(separatedBy: named).count == 2, "said exactly once, not twice")
+        let generic = "O modelo anterior não está disponível."
+        let englishGeneric = "The previous model is unavailable."
+        #expect(model.notice?.contains(generic) != true && model.notice?.contains(englishGeneric) != true, "no generic caption")
+        let savedText = try harness.entry("quebragalho")
+        let savedDecision = try harness.entry("quebragalho-decision")
+        #expect(model.quebraGalho.state.allows(savedText) && model.quebraGalho.state.allows(savedDecision))
     }
 
     @Test func goingBackToTheSavedKeyForgetsTheTypedOne() async throws {

@@ -89,10 +89,13 @@ func passwordCover(count: Int, numbers: [Double], whole: Rect?) -> [Rect]? {
 
 /// Where the password fields of one window are, asked of its program through UI Automation with the IsPassword
 /// condition and the bounding rectangle cached by Windows; nil when they could not be checked and the window has
-/// no safe frame, which the caller must treat as no picture at all.
-func passwordRects(of window: HWND) -> [Rect]? {
+/// no safe frame, which the caller must treat as no picture at all. A browser stays covered until its page is read.
+func passwordRects(of window: HWND, isBrowser: Bool? = nil) -> [Rect]? {
     var numbers = [Double](repeating: 0, count: 4 * 64)
-    let count = Int(versailles_uia_password_rects(UInt(bitPattern: window), &numbers, 64))
+    var process: DWORD = 0
+    GetWindowThreadProcessId(window, &process)
+    let browser = isBrowser ?? KnownApplications.isBrowser(processAppRef(pid: Int32(bitPattern: process)).bundleID)
+    let count = Int(versailles_uia_password_rects(UInt(bitPattern: window), &numbers, 64, browser ? 1 : 0))
     return passwordCover(count: count, numbers: numbers, whole: wholeWindowRect(window))
 }
 

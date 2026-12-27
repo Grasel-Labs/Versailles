@@ -327,7 +327,13 @@ struct WhereThePartsMeetTests {
             var heard = LoopTestFixtures.transcript(answer)
             (heard.origin, heard.conversation) = (origin, sound)
             let turn = Task { await coordinator.runTurn(transcript: LoopTestFixtures.transcript(text)) }
-            #expect(await waitUntil { await coordinator.hasPendingConfirmation })
+            let isAsked = await waitUntil { await coordinator.hasPendingConfirmation }
+            #expect(isAsked)
+            // An answer to a question that comes later is lost, and the turn would wait for one for ever.
+            guard isAsked else {
+                turn.cancel()
+                return false
+            }
             await coordinator.handleTranscript(heard)
             let stays = await !overlay.hints.isEmpty
             if stays { await coordinator.interrupt(source: .escapeKey) }

@@ -128,4 +128,21 @@ struct SessionCoordinatorR7Tests {
         await collector.stop()
         await harness.coordinator.stop()
     }
+
+    @Test("With no network and nothing here to hear, the listening ends saying what to do")
+    func listeningEndedForLackOfAVoiceSaysWhatToDo() async throws {
+        let overlay = LoopFakeOverlay()
+        let harness = makeR7Coordinator(router: FakeTurnRouter { _, _ in .ignore }, overlay: overlay)
+        await harness.coordinator.start()
+        await harness.coordinator.beginListening()
+
+        await harness.voice.emitError(OfflineSpeechToText.nobodyHears)
+
+        let sentence = try #require(OfflineSpeechToText.warning(for: OfflineSpeechToText.nobodyHears))
+        let displayed = await waitUntil(timeout: .seconds(5).ceilingOnCI) {
+            await overlay.states.contains { $0.0 == .error && $0.1 == sentence }
+        }
+        #expect(displayed)
+        await harness.coordinator.stop()
+    }
 }

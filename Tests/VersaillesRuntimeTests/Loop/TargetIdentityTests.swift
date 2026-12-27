@@ -71,8 +71,10 @@ struct TargetIdentityTests {
                           provenance: StepProvenance(referencedElementIDs: [target], snapshotGeneration: generation))
     }
 
-    private static func carried(_ id: String, from earlier: AccessibilitySnapshot, to now: AccessibilitySnapshot) -> Action? {
-        PlannerRoundPolicy.carriedOver(click(id), plannedOn: earlier, now: now, nowGeneration: 2)?.action
+    private static func carried(
+        _ id: String, from earlier: AccessibilitySnapshot, to now: AccessibilitySnapshot, clocksForgiven: Bool = false
+    ) -> Action? {
+        PlannerRoundPolicy.carriedOver(click(id), plannedOn: earlier, now: now, nowGeneration: 2, clocksForgiven: clocksForgiven)?.action
     }
 
     @Test(arguments: Shape.allCases)
@@ -123,17 +125,86 @@ struct TargetIdentityTests {
         #expect(Self.carried("b", from: page("Rascunho"), to: page("Salvo às 18:40")) != nil)
     }
 
-    /// Two "+" in a form: each is told by the name on its line, whatever its number says.
-    @Test func aRepeatedButtonKeepsItsLineWhenAnotherLineChanges() {
-        func form(_ adults: String, _ children: String) -> AccessibilitySnapshot {
+    /// Two "+" in a form: each is told by the name on its line. A number on the line changing is the step button's own
+    /// doing, so it keeps the click; any other button ("Excluir") is told by its whole line and the number is part of it.
+    @Test func aRepeatedButtonKeepsItsLineWhenItsNumberChanges() {
+        func form(_ adults: String, _ children: String, button: String = "+") -> AccessibilitySnapshot {
             Self.screen([("Adultos", adults, 100.0), ("Crianças", children, 200.0)].enumerated().flatMap { index, line in
+                [Self.element("l\(index)", .staticText, "AXStaticText", value: line.0, y: line.2),
+                 Self.element("n\(index)", .staticText, "AXStaticText", value: line.1, x: 200, y: line.2),
+                 Self.element("b\(index)", .button, "AXButton", label: button, x: 300, y: line.2)]
+            })
+        }
+        #expect(Self.carried("b1", from: form("1", "0"), to: form("2", "0")) != nil)
+        #expect(Self.carried("b0", from: form("1", "0"), to: form("2", "0")) != nil, "the step button changes its own number")
+        #expect(Self.carried("b0", from: form("1", "0", button: "Excluir"), to: form("2", "0", button: "Excluir")) == nil,
+                "the number is part of what any other button's line says")
+    }
+
+    /// A step button that MOVED between one press and the next is not the same button: the line grew and the "+" went
+    /// from x=300 to x=340. It must stop and look again, even though only the number on the line changed.
+    @Test func aStepButtonThatMovedIsNotKept() {
+        func form(_ adults: String, _ children: String, plusX: Double) -> AccessibilitySnapshot {
+            Self.screen([("Adultos", adults, 100.0), ("Crianças", children, 200.0)].enumerated().flatMap { index, line in
+                [Self.element("l\(index)", .staticText, "AXStaticText", value: line.0, y: line.2),
+                 Self.element("n\(index)", .staticText, "AXStaticText", value: line.1, x: 200, y: line.2),
+                 Self.element("b\(index)", .button, "AXButton", label: "+", x: plusX, y: line.2)]
+            })
+        }
+        #expect(Self.carried("b0", from: form("1", "0", plusX: 300), to: form("2", "0", plusX: 300)) != nil,
+                "same place, only the number changed: the step button keeps the click")
+        #expect(Self.carried("b0", from: form("1", "0", plusX: 300), to: form("2", "0", plusX: 340)) == nil,
+                "the button moved: stop and look again")
+    }
+
+    /// Counting and progress read like a clock: "3 de 10" becoming "4 de 10" is the same dialog, and so is
+    /// "faltam 3 arquivos" becoming "faltam 2 arquivos". But a number that IS the question ("Apagar 3 arquivos?"
+    /// becoming "Apagar 30 arquivos?") or a price that changed is a real change and must not be forgiven.
+    @Test("Counting and progress are forgiven; the number that is the question is not", arguments: [
+        ("Enviando 3 de 10", "Enviando 4 de 10", true),
+        ("Enviando 3/10", "Enviando 4/10", true),
+        ("Sending 3 of 10", "Sending 4 of 10", true),
+        ("faltam 3 arquivos", "faltam 2 arquivos", true),
+        ("Apagar 3 arquivos?", "Apagar 30 arquivos?", false),
+        ("Total R$ 40,00", "Total R$ 90,00", false),
+        // A question is never a count or progress, even when it looks like one.
+        ("Excluir 3 de 10 itens?", "Excluir 9 de 10 itens?", false),
+        ("Cancelar o pedido 1001/2026?", "Cancelar o pedido 1002/2026?", false),
+        // A date is not a count: the right side is a year, or another slash is glued to it.
+        ("Pedido 1001/2026", "Pedido 1002/2026", false),
+        ("Consulta 03/10/2026", "Consulta 04/10/2026", false),
+    ])
+    func countingIsForgivenButTheQuestionNumberIsNot(was: String, now: String, same: Bool) {
+        func ask(_ line: String) -> AccessibilitySnapshot {
+            var box = Self.element("d", .group, "AXGroup", y: 100, width: 600, height: 300)
+            box.subrole = "AXApplicationDialog"
+            return Self.screen([box,
+                                Self.element("t", .staticText, "AXStaticText", value: line, y: 120, width: 400, parent: "d", depth: 2),
+                                Self.element("b", .button, "AXButton", label: "Cancelar", y: 350, parent: "d", depth: 2)])
+        }
+        #expect((Self.carried("b", from: ask(was), to: ask(now)) != nil) == same, "'\(was)' -> '\(now)'")
+    }
+
+    /// Two rows with the SAME name and a step button: when the first goes away and the second moves up into its place,
+    /// the "+" now in that place belongs to the other row. The step-button exception only holds when the line keeps a
+    /// word of its own, with no digit, that no other line has; two "Unidades" have none, so the click is cut.
+    @Test func aStepButtonOnARepeatedLineNameIsNotKept() {
+        func form(_ lines: [(String, String, Double)]) -> AccessibilitySnapshot {
+            Self.screen(lines.enumerated().flatMap { index, line in
                 [Self.element("l\(index)", .staticText, "AXStaticText", value: line.0, y: line.2),
                  Self.element("n\(index)", .staticText, "AXStaticText", value: line.1, x: 200, y: line.2),
                  Self.element("b\(index)", .button, "AXButton", label: "+", x: 300, y: line.2)]
             })
         }
-        #expect(Self.carried("b1", from: form("1", "0"), to: form("2", "0")) != nil)
-        #expect(Self.carried("b0", from: form("1", "0"), to: form("2", "0")) != nil, "its own number does not count")
+        // Different names: each line has a word of its own, and the step button keeps the click.
+        let adultsBefore = form([("Adultos", "1", 100.0), ("Crianças", "0", 200.0)])
+        let adultsAfter = form([("Adultos", "2", 100.0), ("Crianças", "0", 200.0)])
+        #expect(Self.carried("b0", from: adultsBefore, to: adultsAfter) != nil)
+        // Same name twice: the first goes away and the second moves up; the "+" now there is the other row's.
+        let sameBefore = form([("Unidades", "1", 100.0), ("Unidades", "2", 200.0)])
+        let sameAfter = form([("Unidades", "2", 100.0)])
+        #expect(Self.carried("b0", from: sameBefore, to: sameAfter) == nil,
+                "two rows called Unidades cannot tell which one is left")
     }
 
     @Test func aTextALinkAndACellWithoutANameAreTheirValue() {
@@ -188,8 +259,11 @@ struct TargetIdentityTests {
     }
 
     @Test(arguments: [
-        // The name stays, everything else may change.
-        ([["Ana", "há 2 min", "digitando…"], ["Bruno", "há 5 min", "online"]], [["Ana", "há 3 min", "online"], ["Bruno", "há 6 min", "online"]], true),
+        // Only what a clock counts moved, and that was already seen to move in this request.
+        ([["Ana", "há 2 min", "40%"], ["Bruno", "há 5 min"]], [["Ana", "há 3 min", "41%"], ["Bruno", "há 6 min"]], true),
+        // Something else of the item changed with the name kept.
+        ([["Ana", "há 2 min", "digitando…"], ["Bruno", "há 5 min", "online"]], [["Ana", "há 2 min", "online"], ["Bruno", "há 5 min", "online"]], false),
+        ([["Pendente", "Fatura 12 min"], ["Pago"]], [["Pendente", "Outro 12 min"], ["Pago"]], false),
         // The same name twice: nobody can say which one is left.
         ([["Sem título", "10:01"], ["Sem título", "10:02"]], [["Sem título", "10:01"], ["Sem título", "10:03"]], false),
         // A word of the place, not of the item: the row below moved up and is now the selected one.
@@ -199,9 +273,70 @@ struct TargetIdentityTests {
         // Numbered again after one left: the number is of the place.
         ([["Passageiro 1"], ["Passageiro 2"], ["Passageiro 3"]], [["Passageiro 1"], ["Passageiro 2"]], false),
         ([["Pedido 1001"], ["Pedido 1002"]], [["Pedido 1002"], ["Pedido 1003"]], false),
+        // A count or progress moves on its own: forgiven like a clock, once the first cut was seen.
+        ([["Ana", "3 de 10"], ["Bruno", "online"]], [["Ana", "4 de 10"], ["Bruno", "online"]], true),
+        ([["Ana", "faltam 3 arquivos"], ["Bruno", "online"]], [["Ana", "faltam 2 arquivos"], ["Bruno", "online"]], true),
+        // But a number that names the item is not a count: it still tells another item.
+        ([["Ana", "Pedido 3"], ["Bruno", "online"]], [["Ana", "Pedido 30"], ["Bruno", "online"]], false),
+        // A list scrolled by one: every row moved up, and the count alone must not carry a click to the next row.
+        ([["Aula 1 de 10"], ["Aula 2 de 10"], ["Aula 3 de 10"]], [["Aula 2 de 10"], ["Aula 3 de 10"], ["Aula 4 de 10"]], false),
     ] as [([[String]], [[String]], Bool)])
     func aRowIsKnownByATextOnlyItHas(before: [[String]], after: [[String]], same: Bool) {
-        #expect((Self.carried("b0", from: Self.rows(before), to: Self.rows(after)) != nil) == same)
+        #expect((Self.carried("b0", from: Self.rows(before), to: Self.rows(after), clocksForgiven: true) != nil) == same)
+    }
+
+    @Test("In a list the whole of an item tells it, numbers and all", arguments: [
+        ("Alice 12", "Beto 12"), ("Fatura 12 min", "Outro 12 min"), ("Pedido 1001", "Pedido 1002"), ("R$ 40,00", "R$ 90,00"),
+        ("relatorio 2.pdf", "relatorio 3.pdf"), ("3 itens", "4 itens"),
+    ])
+    func anotherItemThatSharesAWord(was: String, now: String) {
+        func list(_ text: String) -> AccessibilitySnapshot { Self.rows([["Pendente", text], ["Pendente", "Carla"]]) }
+        #expect(Self.carried("b0", from: list(was), to: list(now), clocksForgiven: true) == nil)
+        #expect(Self.carried("b1", from: list(was), to: list(now)) != nil, "the other row is as it was")
+    }
+
+    /// Cut once, so that a plan is made on the list as it is; from then on a clock is not a change.
+    @Test("What a clock alone counts cuts once", arguments: [("há 2 min", "há 3 min"), ("Baixando 40%", "Baixando 41%"), ("00:12", "00:13")])
+    func onlyAClockMoved(was: String, now: String) {
+        func list(_ text: String) -> AccessibilitySnapshot { Self.rows([["Ana", text], ["Bruno", "online"]]) }
+        #expect(Self.carried("b0", from: list(was), to: list(now)) == nil)
+        #expect(Self.carried("b0", from: list(was), to: list(now), clocksForgiven: true) != nil)
+        var forgiven = false
+        func carry() -> ActionStep? {
+            PlannerRoundPolicy.forgivingClocksOnce(&forgiven) {
+                PlannerRoundPolicy.carriedOver(Self.click("b0"), plannedOn: list(was), now: list(now), nowGeneration: 2, clocksForgiven: $0)
+            }
+        }
+        #expect(carry() == nil)
+        #expect(carry() != nil)
+    }
+
+    /// A step cut for more than a clock forgives nothing.
+    @Test func aCutForAnotherReasonForgivesNoClock() {
+        func list(_ name: String) -> AccessibilitySnapshot { Self.rows([[name, "há 2 min"]]) }
+        var forgiven = false
+        let cut = PlannerRoundPolicy.forgivingClocksOnce(&forgiven) {
+            PlannerRoundPolicy.carriedOver(Self.click("b0"), plannedOn: list("Ana"), now: list("Bruno"), nowGeneration: 2, clocksForgiven: $0)
+        }
+        #expect(cut == nil && !forgiven)
+    }
+
+    /// A sheet, a web page's dialog and a popover: "Cancelar" and the same warning come with any question.
+    @Test("A question is told by all it says outside its controls", arguments: [("AXSheet", String?.none), ("AXGroup", "AXApplicationDialog"), ("AXPopover", nil)])
+    func aQuestionIsToldByAllItSays(raw: String, subrole: String?) {
+        func ask(_ question: String, _ progress: String = "Enviando 40%") -> AccessibilitySnapshot {
+            var box = Self.element("d", .group, raw, y: 100, width: 600, height: 300)
+            box.subrole = subrole
+            return Self.screen([box]
+                + ["Esta ação não pode ser desfeita.", question, progress].enumerated().map {
+                    Self.element("t\($0.offset)", .staticText, "AXStaticText", value: $0.element, y: 120 + Double($0.offset) * 40, width: 400,
+                                 parent: "d", depth: 2)
+                }
+                + [Self.element("b", .button, "AXButton", label: "Cancelar", y: 350, parent: "d", depth: 2)])
+        }
+        #expect(Self.carried("b", from: ask("Apagar o arquivo?"), to: ask("Publicar agora?")) == nil)
+        #expect(Self.carried("b", from: ask("Apagar 3 arquivos?"), to: ask("Apagar 12 arquivos?")) == nil)
+        #expect(Self.carried("b", from: ask("Apagar o arquivo?"), to: ask("Apagar o arquivo?", "Enviando 41%")) != nil)
     }
 
     /// One item at a time in a group, with a button of its own: the texts of the group tell, by the same rule.

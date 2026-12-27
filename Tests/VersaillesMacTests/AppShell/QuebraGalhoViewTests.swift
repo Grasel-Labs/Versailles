@@ -59,7 +59,9 @@ struct QuebraGalhoViewTests {
         try await harness.add(.openCode)
         let others = shell.configuration.providers.filter { $0.sharedKeyService != .quebraGalho }
         shell.openBrowser = { _ in true }
-        try serve(harness)
+        // A key of its own: signing out ends it for the other tests too.
+        let approved = (200, #"{"access_token":"qg-sk-fake_to_sign_out"}"#)
+        try serve(harness, token: approved)
         shell.quebraGalho.signIn(clock: RecordingClock())
         await shell.quebraGalho.settle()
         #expect(shell.quebraGalho.connected)
@@ -67,7 +69,7 @@ struct QuebraGalhoViewTests {
         #expect(model("quebragalho-decision", harness) == "decider")
         #expect(shell.configuration.providers.filter { $0.sharedKeyService != .quebraGalho } == others)
         #expect(shell.notice?.contains("writer") == true && shell.notice?.contains("decider") == true)
-        #expect(try await harness.secrets.secret(for: SharedKeyService.quebraGalho.secretRef)?.reveal() == "qg-sk-fake_for_testing")
+        #expect(try await harness.secrets.secret(for: SharedKeyService.quebraGalho.secretRef)?.reveal() == "qg-sk-fake_to_sign_out")
         // It is what a next launch finds, too.
         let written = try ConfigurationStore(fileURL: harness.directory.appendingPathComponent("providers.json")).load()
         #expect(written == shell.configuration)
@@ -75,7 +77,7 @@ struct QuebraGalhoViewTests {
         shell.quebraGalho.signOut()
         await shell.quebraGalho.settle()
         #expect(shell.quebraGalho.phase == .signedOut)
-        try serve(harness, models: #"{"id":"other-writer","type":"text"},{"id":"decider","type":"decision"}"#)
+        try serve(harness, token: approved, models: #"{"id":"other-writer","type":"text"},{"id":"decider","type":"decision"}"#)
         shell.quebraGalho.signIn(clock: RecordingClock())
         await shell.quebraGalho.settle()
         #expect(model("quebragalho", harness) == "other-writer")

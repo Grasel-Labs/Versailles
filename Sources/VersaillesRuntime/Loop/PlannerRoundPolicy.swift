@@ -68,14 +68,15 @@ enum PlannerRoundPolicy {
         plannedOn earlier: AccessibilitySnapshot,
         now: AccessibilitySnapshot,
         nowGeneration: UInt64,
-        written: [ScreenElement] = []
+        written: [ScreenElement] = [],
+        clocksForgiven: Bool = false
     ) -> ActionStep? {
         guard nowGeneration > 0, earlier.app.pid == now.app.pid else { return nil }
         var mapped: [ElementID: ElementID] = [:]
         func element(_ id: ElementID) -> ElementID? {
             if let known = mapped[id] { return known }
             guard let before = earlier.elements.first(where: { $0.id == id }),
-                  let after = sameElement(as: before, on: earlier, in: now, written: written) else { return nil }
+                  let after = sameElement(as: before, on: earlier, in: now, written: written, clocksForgiven: clocksForgiven) else { return nil }
             mapped[id] = after.id
             return after.id
         }
@@ -86,7 +87,7 @@ enum PlannerRoundPolicy {
             case let .element(id):
                 return element(id).map(ActionTarget.element)
             case let .point(point):
-                return pointStillHits(point, earlier: earlier, now: now, written: written) ? .point(point) : nil
+                return pointStillHits(point, earlier: earlier, now: now, written: written, clocksForgiven: clocksForgiven) ? .point(point) : nil
             }
         }
 
@@ -124,6 +125,14 @@ enum PlannerRoundPolicy {
         return carried
     }
 
+    /// `carry`, with what a clock counts compared until that alone cuts a step: once in a request, or a page with a time or a
+    /// percentage in every item would cut every round of it.
+    static func forgivingClocksOnce(_ clocksForgiven: inout Bool, _ carry: (Bool) -> ActionStep?) -> ActionStep? {
+        if let step = carry(clocksForgiven) { return step }
+        if !clocksForgiven, carry(true) != nil { clocksForgiven = true }
+        return nil
+    }
+
     /// A step of a plan made while the person still spoke (`SpeculativePlannerStream`), addressed to the screen as
     /// it is now; nil when it does not hold there, and the answer is cut.
     ///
@@ -142,7 +151,8 @@ enum PlannerRoundPolicy {
         routed: AccessibilitySnapshot,
         now: AccessibilitySnapshot,
         nowGeneration: UInt64,
-        focusIsThePlanned: Bool
+        focusIsThePlanned: Bool,
+        clocksForgiven: Bool = false
     ) -> ActionStep? {
         if aimsAtBarePoint(step.action) { return nil }
         if let id = actedOn(by: step.action) {
@@ -155,7 +165,7 @@ enum PlannerRoundPolicy {
             guard DraftScreen.sameOverlays(earlier, now) else { return nil }
             if landsOnFocus(step.action), !sameFocus(earlier, now) { return nil }
         }
-        return carriedOver(step, plannedOn: earlier, now: now, nowGeneration: nowGeneration)
+        return carriedOver(step, plannedOn: earlier, now: now, nowGeneration: nowGeneration, clocksForgiven: clocksForgiven)
     }
 
     /// Whether a step is meant to take the focus somewhere: what comes after it goes there, not to the planned focus.
@@ -209,14 +219,14 @@ enum PlannerRoundPolicy {
             return earlier.focusedElement == nil && now.focusedElement == nil
         }
         guard let element = earlier.elements.first(where: { $0.id == before }) else { return false }
-        return sameElement(as: element, on: earlier, in: now)?.id == after
+        return sameElement(as: element, on: earlier, in: now, clocksForgiven: true)?.id == after
     }
 
     /// The one element of `snapshot` with the role, name and place of `element`, still enabled, and still of the same
     /// item: the row that holds it keeps a text of its own (`TargetIdentity`, also for `written`).
     static func sameElement(
         as element: ScreenElement, on earlier: AccessibilitySnapshot, in snapshot: AccessibilitySnapshot,
-        written: [ScreenElement] = []
+        written: [ScreenElement] = [], clocksForgiven: Bool = false
     ) -> ScreenElement? {
         guard let frame = element.frame else { return nil }
         let matches = snapshot.elements.filter { candidate in
@@ -230,7 +240,7 @@ enum PlannerRoundPolicy {
                 && candidate.frame.map { samePlace($0, frame) } == true
         }
         guard matches.count == 1,
-              TargetIdentity.isSameItem(element, on: earlier, matches[0], on: snapshot, written: written) else {
+              TargetIdentity.isSameItem(element, on: earlier, matches[0], on: snapshot, written: written, clocksForgiven: clocksForgiven) else {
             return nil
         }
         return matches[0]
@@ -238,11 +248,11 @@ enum PlannerRoundPolicy {
 
     /// Whether the element under `point` is the same before and after: found again, and still the one on top.
     private static func pointStillHits(
-        _ point: Point, earlier: AccessibilitySnapshot, now: AccessibilitySnapshot, written: [ScreenElement]
+        _ point: Point, earlier: AccessibilitySnapshot, now: AccessibilitySnapshot, written: [ScreenElement], clocksForgiven: Bool
     ) -> Bool {
         guard let before = topElement(at: point, in: earlier),
               let after = topElement(at: point, in: now),
-              let again = sameElement(as: before, on: earlier, in: now, written: written) else { return false }
+              let again = sameElement(as: before, on: earlier, in: now, written: written, clocksForgiven: clocksForgiven) else { return false }
         return again.id == after.id
     }
 

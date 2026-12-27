@@ -29,6 +29,7 @@ struct HeldStopAndEscapeTests {
     /// the test releases it or an interruption reaches it, as a real turn does.
     private actor Coordinator: InvocationTurnCoordinating {
         private(set) var log: [String] = []
+        private var ran: [UUID: String] = [:]
         private var gate: CheckedContinuation<Void, Never>?
         private var holdFirst: Bool
         private let ignored: Set<String>
@@ -39,7 +40,13 @@ struct HeldStopAndEscapeTests {
             self.ignored = ignored
         }
 
+        func takeBackTurn(of transcripts: [UUID]) async -> Bool {
+            record("start:back from \(transcripts.compactMap { ran[$0] }.first ?? "nothing")")
+            return true
+        }
+
         func runTurn(transcript: Transcript) async {
+            ran[transcript.id] = transcript.text
             record("start:\(transcript.text)")
             if holdFirst {
                 holdFirst = false
@@ -215,6 +222,46 @@ struct HeldStopAndEscapeTests {
         await settle()
         #expect(await f.coordinator.interruptions == [isReleased ? "interrupt:voice" : "interrupt-held:voice"])
         #expect(await f.coordinator.started == ["take me to X"], "neither the clause waiting nor the stop is a turn")
+        await f.controller.shutdown()
+    }
+
+    /// The volume moves at the first pause. What is said after it takes that step back, unless it never started or a number says where to stop.
+    @Test(arguments: [
+        ("aumenta o volume, cancela", ["aumenta o volume", "back from aumenta o volume"]),
+        ("aumenta o volume do Spotify", ["aumenta o volume", "back from aumenta o volume", "aumenta o volume do Spotify"]),
+        ("aumenta o volume mais um pouco", ["aumenta o volume", "aumenta o volume mais um pouco"]),
+        ("aumenta o volume, tá bom", ["aumenta o volume"]),
+        ("aumenta o volume para 30", ["aumenta o volume", "aumenta o volume para 30"]),
+        ("aumenta o volume", ["aumenta o volume"]),
+    ])
+    func theVolumeOfTheFirstPauseIsTakenBack(_ said: (whole: String, turns: [String])) async {
+        let f = fixture(holdFirst: false)
+        f.controller.open(hold: true)
+        f.voice.emit(.transcript(transcript("aumenta o volume", final: false, pause: true)))
+        await f.coordinator.wait { $0.contains("end:aumenta o volume") }
+        f.controller.endHold(.talk)
+        f.voice.emit(.transcript(transcript(said.whole, final: true)))
+        f.voice.emit(.endpointReached)
+        await f.screen.wait { f.screen.dismissals > 0 }
+        await settle()
+        #expect(await f.coordinator.started == said.turns)
+        await f.controller.shutdown()
+    }
+
+    /// The session knows that turn as none of its own (`onlyTheTurnThatIsNamedIsTakenBack`).
+    @Test func aStepOfTheVolumeThatNeverStartedBringsNothingElseBack() async {
+        let f = fixture()
+        f.controller.open(hold: true)
+        f.voice.emit(.transcript(transcript("take me to X, rola", final: false)))
+        await f.coordinator.wait { $0.contains("start:take me to X") }
+        f.voice.emit(.transcript(transcript("take me to X, aumenta o volume", final: false, pause: true)))
+        await settle()
+        f.controller.endHold(.talk)
+        f.voice.emit(.transcript(transcript("take me to X, aumenta o volume, cancela", final: true)))
+        f.voice.emit(.endpointReached)
+        await f.screen.wait { f.screen.dismissals > 0 }
+        await settle()
+        #expect(await f.coordinator.started == ["take me to X", "back from nothing"])
         await f.controller.shutdown()
     }
 

@@ -59,7 +59,7 @@ struct QuebraGalhoPanel: View {
         VStack(alignment: .leading, spacing: 9) {
             switch phase {
             case .signedOut, .reconnect, .failed:
-                if case let .failed(reason) = phase { SetupWarning(message: Self.failure(reason)) }
+                if case let .failed(reason) = phase { SetupWarning(message: reason.message()) }
                 if phase == .reconnect { SetupWarning(message: Self.spoken(phase)) }
                 HStack(spacing: 8) {
                     Button(title) { manual = false; act(.start) }.buttonStyle(SetupButtonStyle(prominent: true))
@@ -105,7 +105,7 @@ struct QuebraGalhoPanel: View {
         case let .connected(name): appText("QuebraGalho conectado: \(name).", "QuebraGalho connected: \(name).")
         case .signingOut: appText("Saindo…", "Signing out…")
         case .reconnect: appText("O acesso ao QuebraGalho terminou.", "QuebraGalho access ended.")
-        case let .failed(reason): failure(reason)
+        case let .failed(reason): reason.message()
         }
     }
 
@@ -127,37 +127,19 @@ struct QuebraGalhoPanel: View {
         Button(appText("Copiar link", "Copy Link")) { act(.copy) }
         cancel
     }
-
-    private static func failure(_ reason: QuebraGalhoSignIn.Failure) -> String {
-        switch reason {
-        case .denied: appText("O QuebraGalho não autorizou o acesso.", "QuebraGalho denied access.")
-        case .expired: appText("O código venceu.", "The code expired.")
-        case .offline: appText("Sem conexão com o QuebraGalho.", "Can’t reach QuebraGalho.")
-        case .unavailable: appText("Não foi possível entrar no QuebraGalho.", "Couldn’t sign in to QuebraGalho.")
-        case .storage: appText("Não foi possível salvar a chave. Ela foi revogada.", "Couldn’t save the key. It was revoked.")
-        case .revokeManually: appText("Não foi possível salvar a chave. Revogue-a no painel do QuebraGalho.",
-                                    "Couldn’t save the key. Revoke it in the QuebraGalho dashboard.")
-        }
-    }
 }
 
 struct QuebraGalhoModelPicker: View {
     let account: QuebraGalhoAccount
     let entry: ConfiguredProvider
     @Binding var name: String
-    @State private var replaced = false
 
     var body: some View {
-        let models = account.models(for: entry)
+        let models = account.state.models(for: entry)
         VStack(alignment: .leading, spacing: 5) {
             if !models.isEmpty {
                 Picker(appText("Modelo", "Model"), selection: $name) {
                     ForEach(models, id: \.self) { Text(verbatim: $0).tag($0) }
-                }
-                if replaced {
-                    Text(appText("O modelo anterior não está disponível. Selecionamos o primeiro liberado.",
-                                 "The previous model is unavailable. We selected the first one allowed."))
-                        .font(.caption).foregroundStyle(Color.setupSecondary)
                 }
             } else if account.catalog != nil {
                 SetupWarning(message: appText("Esta chave não libera modelos para este uso.", "This key allows no models for this use."))
@@ -168,9 +150,8 @@ struct QuebraGalhoModelPicker: View {
             }
         }
         .onChange(of: models, initial: true) { _, _ in
-            if let choice = account.selection(for: entry), choice != name {
+            if let choice = account.state.selection(for: entry), choice != name {
                 name = choice
-                replaced = true
             }
         }
     }

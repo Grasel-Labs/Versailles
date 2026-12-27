@@ -73,4 +73,46 @@ struct CalculatorEndTests {
         let run = await MacInFront(answers: ["click @e3\nclick @e4\ndone", "done"], show: show).run("abre o app Calculadora e aperta 8 e vezes")
         #expect(run.log.contains { $0.hasSuffix("its target did not change @e4 -> @e3") }, "\(run.log)")
     }
+
+    // MARK: The display by its value
+
+    private static func shows(_ display: String, expression: String? = nil, history: [String] = []) -> AccessibilitySnapshot {
+        let calculator = AppRef(bundleID: "com.apple.calculator", name: "Calculadora", pid: 5)
+        func element(_ id: String, _ role: ElementRole, _ value: String?, parent: String? = nil) -> ScreenElement {
+            ScreenElement(id: ElementID(rawValue: id), role: role, rawRole: role.rawValue, value: value,
+                          frame: Rect(x: 0, y: 0, width: 100, height: 20), parent: parent.map(ElementID.init(rawValue:)), app: calculator)
+        }
+        var elements = [element("w", .window, nil)]
+        if let expression { elements.append(element("x", .staticText, expression, parent: "w")) }
+        elements.append(element("d", .staticText, display, parent: "w"))
+        elements.append(element("h", .list, nil, parent: "w"))
+        for (index, line) in history.enumerated() {
+            elements.append(element("r\(index)", .row, nil, parent: "h"))
+            elements.append(element("t\(index)", .staticText, line, parent: "r\(index)"))
+        }
+        var screen = LoopTestFixtures.snapshot(elements: elements, focused: nil)
+        screen.app = calculator
+        return screen
+    }
+
+    private static func isDoubted(_ sum: String, _ screen: AccessibilitySnapshot) -> Bool {
+        EndCheck.Watch(request: "abre a calculadora e faz \(sum)", copiesBefore: nil, system: .mac, locale: "pt-BR").wrongSum(on: screen) != nil
+    }
+
+    @Test("The right number, however the display writes it, is not doubted", arguments: [
+        ("12 vezes 8", "96"), ("12 vezes 8", "= 96"), ("12 vezes 8", "A exibição é 96"), ("12 vezes 8", "\u{200E}96"),
+        ("9 dividido por 2", "4,5"), ("9 dividido por 2", "4,50"), ("9 dividido por 2", "4.50"), ("3 menos 6", "-3"), ("3 menos 6", "− 3"),
+        ("3 menos 6", "\u{200E}−3"), ("1000 vezes 5", "5000"), ("1000 vezes 5", "5.000"), ("1000 vezes 5", "5,000.00"), ("1000 vezes 5", "5 000"),
+        ("123456 vezes 10000", "1,23456E9"), ("123456 vezes 10000", "1.23456e9"), ("12 vezes 8", "9,6E1"),
+    ])
+    func rightDisplay(sum: String, display: String) {
+        #expect(!Self.isDoubted(sum, Self.shows(display, expression: "12×8", history: ["7×8", "56"])))
+    }
+
+    @Test("Another number is doubted, whatever the history and the sum being written hold", arguments: [
+        ("12 vezes 8", "97"), ("12 vezes 8", "9,6"), ("9 dividido por 2", "4,6"), ("9 dividido por 2", "45"), ("3 menos 6", "3"), ("1000 vezes 5", "500"),
+    ])
+    func anotherNumber(sum: String, display: String) {
+        #expect(Self.isDoubted(sum, Self.shows(display, expression: "12+8", history: ["12×8", "96", "4,5", "-3", "5000"])))
+    }
 }

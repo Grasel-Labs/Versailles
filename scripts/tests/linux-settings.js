@@ -234,16 +234,40 @@ check(before.get_y() - needs.get_y() - needs.get_height() <= 8 && bounds('One is
 draw('window\tSetup\nsetup\t3\t7\tStep\t268\tVoice\tChoose one.\nrow\t\t\t\tbare\nlevel\nbutton\ttest\tTest\nrow\tModel\tFast\tvoice\nbutton\tget\tDownload\nrow\t\tSilent\t\tbare\nswitch\tsilent\t1\t\t\tleft', null);
 check(bounds('Model').get_x() > 48 + 268 && place(named('silent')).get_x() < bounds('Silent').get_x(), 'The models and the switch are there');
 
-// All of a provider is in one card, with what goes for all of them after it.
-draw(`window\tExample\npage\tproviders\tProviders\nrow\t\tWho decides\t\tbare\ngroup\tOmega\nbutton\tprovider.back\tList\tlink\nrow\tActive\tNot saved\nstatus\tkey\tKey saved\nswitch\tprovider.edit.enabled\t1\nrow\tAddress\thttps://example.test/v1\nrow\tKey\tKept here\nsecret\tprovider.edit.key\t0\tNew key\nrow\tWhere\thttps://example.test/keys\nbutton\tprovider.keyPage:a\tGet a key\tlink\n`
-    + `row\tModel\t\ntext\tprovider.edit.model\talpha-1\t260\tName\nbutton\tprovider.edit.models\tList models\nrow\t\tTesting saves\nbutton\tprovider.edit.test\tTest\nbutton\tprovider.edit.save\tSave\tmain\nrow\tReal call\tIt is paid\nbutton\tprovider.edit.paidTest\tTest with money\nrow\t\tThey hear you\t\tbare\n${close}`, 'providers', 900);
+// All of a provider is in one card, with what goes for all of them after it, as `WindowsSettings+Providers.swift` says it.
+const editor = (address, typed = 0) => `window\tExample\npage\tproviders\tProviders\ntabs\tprovider.tab\tb\ta\tOne\tb\tTwo\nbutton\tprovider.add\tAdd\ticon\t\t\uE710\nrow\t\tWho decides\t\tbare\nrow\tOmega\t\nbutton\tprovider.back\tList\tback\t\nswitch\tprovider.edit.enabled\t1\t\tActive\n`
+    + (typed ? '' : 'row\t\t\t\tflow\nstatus\tkey\tKey saved\n') + `row\t\t${address}\t\tjoined\nrow\t\t\t\tjoined\nsecret\tprovider.edit.key\t${typed}\tNew key\nrow\t\tKept here\t\tjoined\nrow\t\t\t\tflow\nbutton\tprovider.keyPage:a\tGet a key\tlink\t\n`
+    + 'row\t\t\t\tjoined\ntext\tprovider.edit.model\talpha-1\t260\tModel\tModel\nbutton\tprovider.edit.models\tList models\t\t\nrow\t\t\t\tflow\nbutton\tprovider.edit.save\tSave\tmain\t\nbutton\tprovider.edit.test\tTest\t\t\nstatus\tsmall\tTesting saves\n'
+    + `row\t\t\t\tflow\nbutton\tprovider.edit.paidTest\tTest with money\t\t\nrow\t\tThey hear you\t\tbare\n${close}`;
+draw(editor('https://example.test/v1'), 'providers', 900);
 const inCard = name => named(name).get_ancestor(Gtk.ListBoxRow), theCard = inCard('provider.back'), keyField = place(named('provider.edit.key')), nameField = place(named('provider.edit.model'));
 check(['provider.edit.enabled', 'provider.edit.key', 'provider.keyPage:a', 'provider.edit.model', 'provider.edit.save', 'provider.edit.paidTest'].every(name => inCard(name) === theCard), 'The editor is one card');
+check(!inCard('provider.add') && !words.find(w => w.label === 'Who decides').get_ancestor(Gtk.ListBox) && bounds('Who decides').get_y() < place(theCard).get_y(), 'The tabs and what they are for stay over the card');
 check(!words.find(w => w.label === 'They hear you').get_ancestor(Gtk.ListBox) && bounds('They hear you').get_y() > place(named('provider.edit.paidTest')).get_y(), 'What goes for all of them is after the card');
 check(place(named('provider.back')).get_x() < bounds('Omega').get_x() && place(named('provider.edit.enabled')).get_x() < bounds('Active').get_x() && Math.abs(middle(bounds('Active')) - middle(bounds('Omega'))) < 2, 'The way back, the name and the switch are in one line');
+check(Gtk.test_accessible_has_property(named('provider.back'), Gtk.AccessibleProperty.LABEL) && [...all(named('provider.back'), Gtk.Label)][0].get_prev_sibling(), 'The way back has its arrow and its name');
+const edges = place(theCard);
+check(edges.get_x() + edges.get_width() - bounds('Active').get_x() - bounds('Active').get_width() < 20 && place(named('provider.back')).get_x() - edges.get_x() < 20, 'The switch ends the line, and the way back begins it');
 check(keyField.get_width() > 760 && bounds('Kept here').get_y() > keyField.get_y() && place(named('provider.edit.models')).get_x() > nameField.get_x() + nameField.get_width(), 'The key takes the width, and the model leaves room for its button');
+check(['provider.keyPage:a', 'provider.edit.save', 'provider.edit.paidTest'].every(name => place(named(name)).get_x() === place(named('provider.back')).get_x()), 'What has no words of its own goes from the left');
 check(place(named('provider.edit.save')).get_x() < place(named('provider.edit.test')).get_x() && bounds('Testing saves').get_x() > place(named('provider.edit.test')).get_x(), 'Whoever saves comes first, and what the test does last');
-check(!words.some(w => ['Address', 'Where', 'Real call', 'Not saved'].includes(w.label)), 'The buttons and the address say it by themselves');
+// The name of the field is the same for all of them: a key stays with the provider it was typed for.
+named('provider.edit.key').text = 'invented-key';
+named('provider.edit.key').emit('activate');
+draw(editor('https://example.test/v1', 1), 'providers', 900);
+check(named('provider.edit.key').text === 'invented-key', 'The key stays in its field when the card says less');
+draw(editor('https://other.test/v1', 1), 'providers', 900);
+check(named('provider.edit.key').text === '', 'The key does not go to another provider with the same name');
+
+// The form of a new one, with its login: the code of the browser is large and read by its own words, and who is in is in one line.
+const adding = (...lines) => [`window\tExample\npage\tproviders\tProviders\nrow\tSigma\t\nbutton\tprovider.back\tBack\t\t`, ...lines, 'row\t\tThey hear you\t\tbare', close].join('\n');
+draw(adding('row\t\t\t\tflow', 'status\tcode\tWXYZ-1234\tCheck W X Y Z', 'row\t\tCheck it there\t\tjoined', 'row\t\t\t\tflow', 'button\tagain\tOpen again\t\t', 'button\tcancel\tCancel\t\t'), 'providers', 900);
+const code = words.find(w => w.label === 'WXYZ-1234');
+check(code.has_css_class('code') && Gtk.test_accessible_has_property(code, Gtk.AccessibleProperty.LABEL) && bounds('WXYZ-1234').get_height() > 1.4 * bounds('Check it there').get_height(), 'The code is large, with words of its own for a screen reader');
+check(place(named('provider.back')).get_x() > bounds('Sigma').get_x() + bounds('Sigma').get_width() && place(named('cancel')).get_x() > place(named('again')).get_x() && place(named('again')).get_y() === place(named('cancel')).get_y(), 'What gives the form up is at the end of its title, and the buttons are side by side');
+draw(adding('row\tSigned in\tExample account\tcheck\tjoined', 'button\tout\tSign out\t\t', 'row\t\tUse it to write\t\tjoined', 'switch\tuse\t1\t\t\tleft', 'row\tModel\t\t\tinline', 'list\tmodel\tb\t260', 'item\ta\talpha', 'item\tb\tbeta'), 'providers', 900);
+check(Math.abs(middle(place(named('out'))) - middle(place(words.find(w => w.label === 'Signed in').get_ancestor(Adw.WrapBox)))) < 2 && place(named('out')).get_x() > bounds('Signed in').get_x() + 300, 'The way out is at the end of the line of who is in');
+check(place(named('use')).get_x() < bounds('Use it to write').get_x() && bounds('Model').get_x() < place(named('model')).get_x() && place(named('model')).get_x() - bounds('Model').get_x() - bounds('Model').get_width() < 12, 'A switch goes before its words, and a list right after them');
 
 // What no choice changes is written on the page, with no card, under its lock.
 draw(`window\tExample\npage\tasking\tAsking\ngroup\tAsk before\nrow\tSend\tA message\nswitch\tsend\t1\t\tAsk\nnote\tFor what you asked\ngroup\tAlways blocked\t\tlock\nrow\t\tPasswords\t\tbare\nnote\tNobody turns it off\n${close}`, 'asking');

@@ -1718,7 +1718,7 @@ struct AppShellTests {
 
     /// Wi-Fi off takes the voice in the cloud with it, and asking for Wi-Fi back still has to be heard.
     @Test(arguments: [AppleSpeechReadiness.ready, .requiresNewerMacOS])
-    func withNoNetworkTheCloudVoiceGivesWayToTheOneOnThisMac(_ onThisMac: AppleSpeechReadiness) async throws {
+    func theCloudVoiceHasTheOneOnThisMacBehindIt(_ onThisMac: AppleSpeechReadiness) async throws {
         let empty = ParakeetModelManager(modelDirectory: FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString), files: [ParakeetModelFile(path: "model.bin", size: 1, sha256: "")])
         let fixture = try Fixture(parakeetManager: empty, appleAssets: FakeAppleAssets(onThisMac).assets, hasNetwork: { false })
@@ -1726,18 +1726,18 @@ struct AppShellTests {
         try await fixture.reachProviders()
         let cloud = ConfiguredProvider.openAISpeechToText(priority: 500, enabled: true)
         try await fixture.model.save(cloud, key: Secret(UUID().uuidString))
+        try await fixture.model.save(.openAITextToSpeech(priority: 500, enabled: true), key: Secret(UUID().uuidString))
         try await fixture.model.choose(.cloudBYOK)
 
         let (speech, synthesis) = try await fixture.model.voiceProviders()
-        let hears = await fixture.model.hearsWithoutNetwork()
-        if onThisMac == .ready {
-            #expect(speech.id.rawValue == "apple-speech")
-            #expect(synthesis == nil)
-            #expect(hears)
-        } else {
-            #expect(speech.id == cloud.id)
-            #expect(!hears)
-        }
+
+        // Still the chosen voice: what takes over does it sentence by sentence, inside the session.
+        #expect(speech.id == cloud.id)
+        let hearing = try #require(speech as? OfflineSpeechToText)
+        #expect(await hearing.here()?.id.rawValue == (onThisMac == .ready ? "apple-speech" : nil))
+        let speaking = try #require(synthesis as? OfflineTextToSpeech)
+        #expect(speaking.here is AppleTextToSpeechProvider)
+        #expect(await fixture.model.hearsWithoutNetwork() == (onThisMac == .ready))
         #expect(fixture.transport.recordedRequests().isEmpty)
     }
 

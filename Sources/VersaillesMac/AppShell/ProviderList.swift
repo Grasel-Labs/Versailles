@@ -860,7 +860,7 @@ private struct ProviderEditor: View {
         let shared = entry.sharedKeyService == .quebraGalho && entry.secretRef == SharedKeyService.quebraGalho.secretRef
         let signedIn = shared && model.quebraGalho.connected
         let canConnect = (entry.type != .chatGPTSubscription || model.chatGPT.isConnected)
-            && (!signedIn || model.quebraGalho.allows(entry))
+            && (!signedIn || model.quebraGalho.state.allows(entry))
             && (!shared || model.quebraGalho.isIdle || signedIn || manual)
         VStack(alignment: .leading, spacing: 10) {
             HStack {

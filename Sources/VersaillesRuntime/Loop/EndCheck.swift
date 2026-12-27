@@ -31,7 +31,7 @@ enum EndCheck {
         let system: HostSystem
         private let goesOn: Bool
         /// The sum the request asks for, when it asks for one and no more.
-        private let sum: (keys: String, results: Set<String>, text: String)?
+        private let sum: (keys: String, value: Decimal, text: String)?
         private(set) var isSpent = false
         private var doubted: PlannedStep?
         private var round = 0
@@ -56,8 +56,7 @@ enum EndCheck {
 
         /// The calculator's display is what counts: a number on it, and not the one of the sum asked.
         func wrongSum(on screen: AccessibilitySnapshot?) -> Doubt? {
-            guard let sum, let screen, TurnRouterEngine.isCalculator(screen.app), SeenDone.showsANumber(on: screen),
-                  SeenDone.displays(of: sum.results, on: screen) == 0 else { return nil }
+            guard let sum, let screen, TurnRouterEngine.isCalculator(screen.app), SeenDone.showsAnotherNumber(than: sum.value, on: screen) else { return nil }
             return .wrongSum(keys: sum.keys, sum: String(sum.text.prefix { !"=≈".contains($0) }).trimmingCharacters(in: .whitespaces))
         }
 

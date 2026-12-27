@@ -282,7 +282,7 @@ final class InvocationLiveSpeech {
         case let .stop(transcript):
             return transcript.conversation != .playing || StopPhrases.stopsTheAssistant(transcript.text)
                 || transcript.isFinal && isRequest(transcript)
-        case .deferred, .finalHandled, .corrected: return true
+        case .deferred, .finalHandled, .corrected, .takeBack: return true
         }
     }
 
@@ -340,7 +340,7 @@ final class InvocationLiveSpeech {
                 ShortcutTrace.log("live: final dedup skipped=\(request.skippedClauses) remaining-chars=0")
             case .corrected:
                 ShortcutTrace.log("live: final corrected an executed clause skipped=0 final-chars=\(finalCharacters)", level: .warning)
-            case .immediate, .clauseTurn, .deferred, .stop:
+            case .immediate, .clauseTurn, .deferred, .stop, .takeBack:
                 break
             }
         }
@@ -484,6 +484,10 @@ final class InvocationLiveSpeech {
                 needsFinalTurn = true
                 host.show(request.detail)
                 ShortcutTrace.log("live: deferred until release kind=\(request.clause.rawValue) chars=\(text.count)")
+            case let .takeBack(turns):
+                // One dropped before it started, by the stop in front of this, is no turn of the session's.
+                let isBack = await coordinator.takeBackTurn(of: turns)
+                ShortcutTrace.log("live: taken back=\(isBack)")
             case .stop:
                 // Handled when it arrives (`stop`), never queued.
                 break
@@ -597,7 +601,7 @@ final class InvocationLiveSpeech {
             if item(in: said) == nil { return [stop, request] }
             guard case .finalTurn = request.kind else { return [stop] }
             return [stop, LiveSpeechRequest(kind: .finalHandled, detail: request.detail)]
-        case .deferred, .finalHandled, .corrected, .stop: return [request]
+        case .deferred, .finalHandled, .corrected, .stop, .takeBack: return [request]
         }
     }
 
@@ -623,7 +627,7 @@ final class InvocationLiveSpeech {
     nonisolated static func isEarlyClause(_ request: LiveSpeechRequest) -> Bool {
         switch request.kind {
         case .immediate, .clauseTurn: true
-        case .deferred, .finalTurn, .finalHandled, .corrected, .stop: false
+        case .deferred, .finalTurn, .finalHandled, .corrected, .stop, .takeBack: false
         }
     }
 
@@ -635,7 +639,7 @@ final class InvocationLiveSpeech {
     private nonisolated static func words(of request: LiveSpeechRequest) -> Transcript? {
         switch request.kind {
         case let .immediate(words), let .clauseTurn(words), let .finalTurn(words): words
-        case .stop, .finalHandled, .deferred, .corrected: nil
+        case .stop, .finalHandled, .deferred, .corrected, .takeBack: nil
         }
     }
 
@@ -648,7 +652,7 @@ final class InvocationLiveSpeech {
     private nonisolated static func isOfTheFinal(_ request: LiveSpeechRequest) -> Bool {
         switch request.kind {
         case .finalTurn, .finalHandled, .corrected: true
-        case .immediate, .clauseTurn, .deferred, .stop: false
+        case .immediate, .clauseTurn, .deferred, .stop, .takeBack: false
         }
     }
 

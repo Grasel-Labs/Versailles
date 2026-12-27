@@ -475,6 +475,16 @@ struct ConfigurationTests {
             #expect(!ConfigurationValidator.isValidIdentifier("quebragalho" + end))
         }
 
+        // However short, a key of QuebraGalho is no name.
+        for text in ["qg-sk-a", "x-qg-sk-a.b"] {
+            var named = ConfiguredProvider.openAI()
+            named.model = text
+            #expect(ConfigurationValidator.validate(named) != nil)
+            named = .openAI()
+            named.displayName = text
+            #expect(ConfigurationValidator.validate(named) != nil)
+        }
+
         // model format: no spaces, max 128 chars, valid chars.
         var spaceModel = ConfiguredProvider.openAI()
         spaceModel.model = "gpt 6 luna"

@@ -64,6 +64,8 @@ public protocol InvocationTurnCoordinating: Sendable {
     func stopWhatWasAskedElsewhere(saidAt moment: Date) async -> Bool
     /// When the stop of what ran last was said, if it was stopped. Nil by default.
     var stoppedAt: Date? { get async }
+    /// What the last turn did is undone, with what it went on with, if it ran one of `transcripts`. False when nothing was, or not all of it.
+    func takeBackTurn(of transcripts: [UUID]) async -> Bool
 }
 
 extension InvocationTurnCoordinating {
@@ -71,6 +73,7 @@ extension InvocationTurnCoordinating {
     public var stoppedAt: Date? { get async { nil } }
     public func dropWhichOne() async {}
     public func stopWhatWasAskedElsewhere(saidAt moment: Date) async -> Bool { false }
+    public func takeBackTurn(of transcripts: [UUID]) async -> Bool { false }
     public func speculate(partial: Transcript) async {}
     public func beginSpeech(handsOverPartials: Bool) async {}
     public func cancelSpeech() async {}
@@ -124,6 +127,7 @@ public struct InvocationCoordinatorAdapter: InvocationTurnCoordinating {
     public var isAsking: Bool { get async { await session.isAsking } }
     public var stoppedAt: Date? { get async { await session.stoppedAt } }
     public func dropWhichOne() async { await session.dropWhichOne() }
+    public func takeBackTurn(of transcripts: [UUID]) async -> Bool { await session.takeBackTurn(of: transcripts) }
 
     public func stopWhatWasAskedElsewhere(saidAt moment: Date) async -> Bool {
         switch await session.state {
