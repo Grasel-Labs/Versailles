@@ -111,8 +111,11 @@ jobs:
           apt-get -qq update
           apt-get -qq install -y --no-install-recommends libglib2.0-dev libsecret-1-dev libgcrypt20-dev libpng-dev \
             libturbojpeg0-dev libpulse-dev libsqlite3-dev espeak-ng locales dpkg-dev python3 gjs gir1.2-gtk-4.0 \
-            gir1.2-adw-1 xvfb xauth > /dev/null
+            gir1.2-adw-1 xvfb xauth fonts-adwaita-sans > /dev/null
           localedef -i pt_BR -f UTF-8 pt_BR.UTF-8
+          # The font of an Ubuntu desktop. Without a desktop GTK takes a smaller one, and the window measures short.
+          mkdir -p /etc/gtk-4.0
+          printf '[Settings]\ngtk-font-name=Adwaita Sans 11\n' > /etc/gtk-4.0/settings.ini
       # Another compiler, system, folder or Package.swift means another key, so the build starts from nothing.
       - name: Name the build to keep
         id: kept
