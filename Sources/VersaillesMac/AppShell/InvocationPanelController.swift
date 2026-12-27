@@ -746,8 +746,10 @@ public final class InvocationPanelController {
     }
 
     private func subscribeToVoice() {
+        let session = (coordinator as? InvocationCoordinatorAdapter)?.session
         voiceTask = Task { [weak self, voice] in
-            for await event in voice.events {
+            // A "não" does not wait behind the words this reader is still busy with.
+            for await event in voice.events.telling(session?.onTheirWay, { await session?.heard($0) }) {
                 guard !Task.isCancelled else { break }
                 if let delivery = self?.liveSpeechDelivery {
                     if case let .transcript(said) = event, said.isFinal, self?.isOnlyAStop(said) == true { self?.live.stop(said) }
@@ -986,6 +988,8 @@ public final class InvocationPanelController {
     /// The answer to the question on the screen, or what sounds like a stop, says what it was heard over and what the microphone measured, as a request
     /// does, and whether it had the name.
     func markedAsAnswer(_ heard: Transcript) async -> Transcript {
+        // Read before anything is waited for: the next sentence has marks of its own.
+        let hadHeardSound = utteranceHeardSound
         var answer = markedAsConversation(heard)
         utteranceHeardSound = false
         utteranceHasWords = false
@@ -993,7 +997,11 @@ public final class InvocationPanelController {
             answer.text = words
             answer.origin = .wakePhrase
         }
-        let isAnAnswer = await (coordinator as? InvocationCoordinatorAdapter)?.session.isAnswer(answer.text) ?? ConfirmationMatcher.isAnswer(answer.text)
+        let session = (coordinator as? InvocationCoordinatorAdapter)?.session
+        let isAnAnswer = await session?.isAnswer(answer.text) ?? ConfirmationMatcher.isAnswer(answer.text)
+        // What plays by now began after the words, or during them: the question knows which, for it listened the whole time (`QuietWatch`).
+        // Of a request that would take its place, nobody else knows.
+        if isAnAnswer, await session?.pendingQuestion != nil { answer.conversation = hadHeardSound ? .playing : .silence }
         // Not the rest: whoever is in the room, talk over sound takes no question's place.
         if answer.conversation == .playing, !StopPhrases.stopsTheAssistant(answer.text), isAnAnswer
             || StopPhrases.isStop(normalized: TextNormalizer.normalize(answer.text), config: .default, isAtWork: true) {
@@ -1344,6 +1352,7 @@ public final class InvocationPanelController {
             model.showQuestion(nil)
         }
         let entered = ContinuousClock.now
+        coordinator.isComing(transcript)
         submissionTask = Task { [weak self, coordinator, releaseFocus] in
             let started = ContinuousClock.now
             await releaseFocus()

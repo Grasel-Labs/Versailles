@@ -1007,7 +1007,9 @@ export class Settings {
             else top.append(control);
             if (kind !== 'switch') continue;
             control.update_property([Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION], [fields[3], head.title]);
-            top.append(besideSwitch(fields[3]));
+            const word = besideSwitch(fields[3]);
+            word.wrap = false;
+            top.append(word);
         }
         content.append(top);
         let isUnderCode = false;

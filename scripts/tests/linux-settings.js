@@ -246,6 +246,7 @@ check(!inCard('provider.add') && !words.find(w => w.label === 'Who decides').get
 check(!words.find(w => w.label === 'They hear you').get_ancestor(Gtk.ListBox) && bounds('They hear you').get_y() > place(named('provider.edit.paidTest')).get_y(), 'What goes for all of them is after the card');
 check(place(named('provider.back')).get_x() < bounds('Omega').get_x() && place(named('provider.edit.enabled')).get_x() < bounds('Active').get_x() && Math.abs(middle(bounds('Active')) - middle(bounds('Omega'))) < 2, 'The way back, the name and the switch are in one line');
 check(Gtk.test_accessible_has_property(named('provider.back'), Gtk.AccessibleProperty.LABEL) && [...all(named('provider.back'), Gtk.Label)][0].get_prev_sibling(), 'The way back has its arrow and its name');
+check(words.find(w => w.label === 'Active').get_layout().get_line_count() === 1, 'The word of the switch is never cut in two');
 const edges = place(theCard);
 check(edges.get_x() + edges.get_width() - bounds('Active').get_x() - bounds('Active').get_width() < 20 && place(named('provider.back')).get_x() - edges.get_x() < 20, 'The switch ends the line, and the way back begins it');
 check(keyField.get_width() > 760 && bounds('Kept here').get_y() > keyField.get_y() && place(named('provider.edit.models')).get_x() > nameField.get_x() + nameField.get_width(), 'The key takes the width, and the model leaves room for its button');
