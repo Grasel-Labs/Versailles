@@ -166,7 +166,10 @@ final class WindowsLiveSpeech {
             return false
         }
         let acted = hasActed
-        guard acted || live.hasRequestRunning else {
+        // Its own request asks, and only the session has the answer.
+        let isAnswered = question != nil && !acted && !live.isTurnRunning
+        let waits = question == nil && !acted ? await waitsForTheOneBefore(final) : false
+        guard !isAnswered, acted || live.hasRequestRunning || waits else {
             // What ran of it was taken back: all of it is the session's, once it listens again.
             if owesTheEnd {
                 await resuming?.value
@@ -203,6 +206,15 @@ final class WindowsLiveSpeech {
         await session.endUtterance()
         live.enqueue(requests)
         return true
+    }
+
+    /// Said whole, the request before is the session's alone, and the next one would take its place. As on the Mac, it waits instead. Not a
+    /// stop, which the session reads.
+    private func waitsForTheOneBefore(_ final: Transcript) async -> Bool {
+        let normalized = TextNormalizer.normalize(final.text)
+        guard live.speech != nil, !normalized.isEmpty, !StopPhrases.isStop(normalized: normalized, config: .default, isAtWork: true,
+                                                                       isQuestion: StopPhrases.endsAsAQuestion(final.text)) else { return false }
+        return live.queueTask != nil ? true : await session.hasRequest
     }
 
     /// The session has a whole sentence. The person is done talking for it too: a question about it may open a microphone of its own.
@@ -338,6 +350,8 @@ extension WindowsLiveSpeech: InvocationLiveSpeechHost {
     /// The bar already gave way to the first words (`CalledVoiceIO`), and the pill never takes the keyboard.
     func makeWay(early: Bool) async {
         await resuming?.value
+        // The session may have one that came whole, not from this queue.
+        await session.whenTheRequestEnds()
         // The hand stopped what ran: what waited behind it was stopped too.
         if await session.wasStopped, !stopsItself { return giveUp() }
         await drawing?.value
