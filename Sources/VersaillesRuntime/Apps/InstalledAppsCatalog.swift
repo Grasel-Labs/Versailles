@@ -113,6 +113,10 @@ public final class InstalledAppsCatalog: InstalledAppResolving, @unchecked Senda
         resolver().application(wholeNamed: name)
     }
 
+    public func applicationNameLengths(startingWith word: String) -> Set<Int>? {
+        resolver().applicationNameLengths(startingWith: word)
+    }
+
     public func otherNames(of application: FastPathApplication) -> [String] { resolver().otherNames(of: application) }
 
     public func applications(beginningWith name: String, where isWanted: (FastPathApplication) -> Bool) -> [FastPathApplication] {

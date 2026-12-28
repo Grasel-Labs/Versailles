@@ -267,7 +267,7 @@ struct ClockRoutingTests {
     ])
     func theTimeNeedsNoModel(_ said: String) async throws {
         let (steps, calls) = try await route(said)
-        #expect(steps == [.control(.answer(PlannerAnswer(text: "08:12 de quarta-feira em Tóquio", readsScreen: false)))])
+        #expect(steps == [.control(.answer(PlannerAnswer(text: "08:12 de quarta-feira em Tóquio", readsScreen: false, byTheApp: true)))])
         #expect(calls == 0)
     }
 

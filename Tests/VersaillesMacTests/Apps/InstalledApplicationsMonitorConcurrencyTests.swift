@@ -51,6 +51,24 @@ struct InstalledApplicationsMonitorConcurrencyTests {
         await monitor.stop()
     }
 
+    @Test(.timeLimit(.minutes(5))) func lookingAgainDoesNotPutTheFoldersInThePlaceOfAFullerList() async throws {
+        let source = FailsAfterTheFirstScanSource(folders: [first], full: [first, late])
+        let catalog = InstalledAppsCatalog()
+        let monitor = InstalledApplicationsMonitor(catalog: catalog, source: source)
+
+        await monitor.start()
+        try await waitUntil { catalog.snapshot() == [first, late] }
+        // A rescan fails, and so does the one that looks again.
+        await monitor.refresh(minimumInterval: .zero)
+        try await waitUntil { await !monitor.isRunning }
+        await monitor.refresh(minimumInterval: .zero)
+        try await waitUntil { await !monitor.isRunning }
+
+        #expect(source.scanCount == 2)
+        #expect(catalog.snapshot() == [first, late])
+        await monitor.stop()
+    }
+
     @Test(.timeLimit(.minutes(5))) func staleTaskCannotPublishAfterStopAndRestart() async {
         let oldSource = BlockingScanSource(apps: [late])
         let newSource = BlockingScanSource(apps: [first])
@@ -131,6 +149,43 @@ private final class FailOnceScanSource: InstalledApplicationScanSourcing, @unche
             continuation.yield(apps)
             continuation.finish()
         }
+    }
+}
+
+private final class FailsAfterTheFirstScanSource: InstalledApplicationScanSourcing, InstalledApplicationFolderScanning,
+    InstalledApplicationRefreshing, @unchecked Sendable {
+    private enum TestError: Error { case failed }
+    private let folders: [InstalledApp]
+    private let full: [InstalledApp]
+    private let lock = NSLock()
+    private var scans = 0
+    private var watching: AsyncThrowingStream<[InstalledApp], Error>.Continuation?
+
+    init(folders: [InstalledApp], full: [InstalledApp]) {
+        self.folders = folders
+        self.full = full
+    }
+
+    var scanCount: Int { lock.withLock { scans } }
+
+    func scanFoldersOnly() async throws -> [InstalledApp] { folders }
+
+    func scan() async throws -> [InstalledApp] {
+        let first = lock.withLock { () -> Bool in
+            scans += 1
+            return scans == 1
+        }
+        if first { return full }
+        throw TestError.failed
+    }
+
+    func updates() -> AsyncThrowingStream<[InstalledApp], Error> {
+        AsyncThrowingStream { continuation in lock.withLock { watching = continuation } }
+    }
+
+    /// The rescan asked for fails, which ends the stream, as with the real source.
+    func refresh() {
+        lock.withLock { watching }?.finish(throwing: TestError.failed)
     }
 }
 

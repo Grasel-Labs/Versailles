@@ -68,7 +68,7 @@ struct QuestionBackTests {
         // Neither when the model has no question of its own, nor when the search is its idea.
         let refusal = "Não sei dizer."
         #expect(try await steps(request, answering(refusal)) == [.control(.answer(PlannerAnswer(text: refusal)))])
-        #expect(try await steps(request, [try search(String(request.dropLast()))]) == [.control(.cannot(SpokenMessages.requestNotUnderstood(heard: request)))])
+        #expect(try await steps(request, [try search(String(request.dropLast()))]) == [.control(.appCannot(SpokenMessages.requestNotUnderstood(heard: request)))])
         // A search that names what it is about is the model's to open.
         let named = [try search("Torre Eiffel")]
         #expect(try await steps(request, named) == named)

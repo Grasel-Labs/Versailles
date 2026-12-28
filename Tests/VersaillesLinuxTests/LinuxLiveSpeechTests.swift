@@ -120,6 +120,8 @@ private final class UnansweredOverlay: Overlay {
                                                   cannotTell && pill.couldNotTell == 0 && pill.base.recordedStates().last?.state == .awaitingConfirmation ? nil : plays
                                               },
                                               inACall: { false })
+            // With the computer busy the microphone takes longer to open than the app waits for one that never answers, and it gives up.
+            assembly.voiceSession.opensWithin(.seconds(60))
             assembly.voiceModels = bench.voice
             assembly.test = .init(observer: EditorInFront(), executor: hands, applications: programs, gate: asks.map { AsksFirst(limit: $0) }, recognizer: writer)
             if let takenForTalk { assembly.test.router = { [said] in HearsTalk(base: $0, talk: takenForTalk, said: said) } }
@@ -130,10 +132,11 @@ private final class UnansweredOverlay: Overlay {
         }
 
         /// The person goes on talking until something happens. Half a second of it at most once they are heard: a test hears faster than the
-        /// clock, and words that stand still for long enough end the sentence, however slow the computer is.
+        /// clock, and words that stand still for long enough end the sentence, however slow the computer is. The waits here have no clock of
+        /// their own: what ends a sentence is counted in sound, and a busy computer feeds little of it in a long time.
         func talks(until what: Comment, sourceLocation: SourceLocation = #_sourceLocation, _ isDone: () async -> Bool) async throws {
             var heard = 0
-            try await eventually(what, sourceLocation: sourceLocation) {
+            try await comes(what, sourceLocation: sourceLocation) {
                 if await isDone() { return true }
                 guard heard < 50 else { return false }
                 if assembly.voiceOfTheSession?.isHearing == true { heard += 1 }
@@ -148,14 +151,16 @@ private final class UnansweredOverlay: Overlay {
             while case let clock = WindowsAudioInput.hostTimeNanos(), clock < now { try await Task.sleep(for: .nanoseconds(Int64(now - clock))) }
             now = WindowsAudioInput.hostTimeNanos()
         }
-        /// At the pace of a person: a loud sound that goes on for long enough is the noise of the room.
+        /// At the pace of a person: a loud sound that goes on for long enough is the noise of the room. A tenth of a second at a time: a busy
+        /// computer is late at each wake-up.
         func talks(for milliseconds: Int) async throws { try await hears(12_000, for: milliseconds) }
         func pauses(for milliseconds: Int) async throws { try await hears(0, for: milliseconds) }
         private func hears(_ level: Int16, for milliseconds: Int) async throws {
-            for _ in 0..<milliseconds / 10 {
-                microphone.hear([level], from: now)
-                now += 10_000_000
-                try await Task.sleep(for: .milliseconds(10))
+            for left in stride(from: milliseconds / 10, to: 0, by: -10) {
+                let pieces = min(left, 10)
+                microphone.hear([Int16](repeating: level, count: pieces), from: now)
+                now += UInt64(pieces) * 10_000_000
+                try await Task.sleep(for: .milliseconds(10 * pieces))
             }
         }
         /// All that was said, but for the last moment. What was said while the microphone was on its way comes in one go, and words never
@@ -185,7 +190,7 @@ private final class UnansweredOverlay: Overlay {
         /// The person stops talking, and the room is quiet until something happens.
         func pauses(until what: Comment, sourceLocation: SourceLocation = #_sourceLocation, _ isDone: () async -> Bool) async throws {
             do {
-                try await eventually(what, sourceLocation: sourceLocation) {
+                try await comes(what, sourceLocation: sourceLocation) {
                     if await isDone() { return true }
                     microphone.hear([0], from: now)
                     now += 10_000_000
@@ -234,7 +239,7 @@ private final class UnansweredOverlay: Overlay {
                 if await assembly.isResting() { return true }
                 return await session?.state == .listening && voice?.listensFor == .conversation
             }
-            do { try await eventually("nothing goes on", isOver) } catch {
+            do { try await comes("nothing goes on", isOver) } catch {
                 await tellWhereItStopped()
                 throw error
             }
@@ -374,6 +379,8 @@ private final class UnansweredOverlay: Overlay {
         try await app.talks(for: 1_500)
         #expect(await app.opened.isEmpty)
         app.writer.ends(with: "Abre a calculadora.")
+        // More than the quiet that ends it, at once: fed a piece per look, a busy computer takes longer than the test may.
+        try await app.pauses(for: 2_000)
         try await app.pauses(until: "the end brings it") { await !app.opened.isEmpty }
         try await app.rests()
         #expect(await app.opened == ["Calculadora"])

@@ -137,7 +137,7 @@ struct PrivateQuestionTests {
 
     @Test func theAnswerSaysItIsNotOnTheScreen() async throws {
         let said = try await steps("o que tem na planilha de demissões", ["Não", "Não consigo ver a", "Não consigo ver a planilha."])
-        #expect(said == [.control(.answer(PlannerAnswer(text: SpokenMessages.notFoundOnTheScreen())))])
+        #expect(said == [.control(.answer(PlannerAnswer(text: SpokenMessages.notFoundOnTheScreen(), byTheApp: true)))])
         #expect(SpokenMessages.notFoundOnTheScreen(preferredLanguages: ["pt-BR"]) == "Não achei isso na tela.")
     }
 

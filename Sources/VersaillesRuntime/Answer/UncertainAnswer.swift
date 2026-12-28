@@ -335,6 +335,7 @@ enum UncertainAnswer {
                 for try await step in stream {
                     if case let .action(action) = step, case let .openURL(page) = action.action, let words = wordsSearched(page) {
                         if isTheirs {
+                            // Not marked as the app's: a copy still to be made, or a screen the model has just left, gets it one more round.
                             continuation.yield(.control(.answer(PlannerAnswer(text: SpokenMessages.notFoundOnTheScreen()))))
                             continue
                         }
@@ -389,14 +390,14 @@ enum UncertainAnswer {
                             continuation.yield(search(page))
                             continuation.yield(.control(.done))
                         } else {
-                            continuation.yield(.control(.answer(otherwise.map { PlannerAnswer(text: $0) } ?? answer)))
+                            continuation.yield(.control(.answer(otherwise.map { PlannerAnswer(text: $0, byTheApp: true) } ?? answer)))
                         }
                     case let .action(step):
                         guard case let .openURL(asked) = step.action, asked != page, isLoose(asked) else {
                             continuation.yield(.action(step))
                             continue
                         }
-                        continuation.yield(page.map(search) ?? .control(.cannot(loose)))
+                        continuation.yield(page.map(search) ?? .control(.appCannot(loose)))
                     default:
                         continuation.yield(step)
                     }

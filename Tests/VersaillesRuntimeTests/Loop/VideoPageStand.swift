@@ -378,6 +378,8 @@ struct VideoSession {
         var asked: Int
         var errors: [String]
         var shown: [String]
+        var answers: [String]
+        var spoken: [String]
         var took: Duration
         /// Readings after the last thing that was done, and how long after it the last one was.
         var readings: Int
@@ -420,9 +422,11 @@ struct VideoSession {
     /// `model`: the steps it answers with, for a request that goes to it whatever the app would have decided.
     static func say(
         _ text: String, _ page: VideoStand.Page, model: [Action]? = nil, soundElsewhere: Bool = false, soundIsKnown: Bool = true, then next: String? = nil,
-        after earlier: [String] = []
+        after earlier: [String] = [], languages: [String]? = nil
     ) async -> Outcome {
-        let time = PassingTime(), stand = VideoStand(page, time: time), engine = TurnRouterEngine(), asked = Lines(), lines = Lines(), overlay = LoopFakeOverlay()
+        let time = PassingTime(), stand = VideoStand(page, time: time), asked = Lines(), lines = Lines(), overlay = LoopFakeOverlay(), voice = FakeVoiceIO()
+        var engine = TurnRouterEngine()
+        engine.answerLanguages = languages
         let steps = (model ?? []).map { PlannedStep.action(LoopTestFixtures.step($0)) } + [.control(.done)]
         let router = Router(app: InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }),
                             model: model == nil ? nil : steps, asked: asked)
@@ -433,7 +437,7 @@ struct VideoSession {
                     await stand.act(step.action, fromHere: ScreenIntentResolver.secondsFromHere(step.rationale))
                     return ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
                 }),
-                observer: stand, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
+                observer: stand, voice: voice, overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
                 diagnostics: { lines.add($0) }, mediaPlayback: Sound(stand: stand, elsewhere: soundElsewhere, isKnown: soundIsKnown)),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(80)),
             timeSource: time.source)
@@ -449,6 +453,6 @@ struct VideoSession {
         return await Outcome(
             done: stand.done, second: stand.second, plays: stand.plays, isList: stand.isList, isFullScreen: stand.isFullScreen, anotherPlays: stand.anotherPlays,
             radioPlays: stand.radioPlays,
-            asked: asked.all.count, errors: states.filter { $0.0 == .error }.compactMap(\.1), shown: states.compactMap(\.1), took: took, readings: readings, after: after, lines: lines.all)
+            asked: asked.all.count, errors: states.filter { $0.0 == .error }.compactMap(\.1), shown: states.compactMap(\.1), answers: await overlay.answers.map(\.text), spoken: await voice.spokenTexts, took: took, readings: readings, after: after, lines: lines.all)
     }
 }

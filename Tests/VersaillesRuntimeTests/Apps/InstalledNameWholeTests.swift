@@ -36,6 +36,14 @@ struct InstalledNameWholeTests {
         #expect(decision.actions == [.openApplication(name: name)], "\(decision.route) \(String(describing: decision.clarification))")
     }
 
+    @Test(arguments: ["mostra o Finder. Play Music Studio Pro Plus Max", "show me Finder. Play Games With Friends Online Today"])
+    func aNameAfterOtherWordsKeepsItsInnerVerb(_ text: String) {
+        var reader = LiveSpeechSegmenter(apps: Self.resolver)
+        let result = reader.ingest(text + " and scroll down")
+        #expect(result.ready.map(\.text) == [text])
+        #expect(result.remaining == "scroll down")
+    }
+
     /// A pause after each word: nothing handed over holds only a piece of the name.
     @Test(arguments: cases)
     func nothingIsHandedOverBeforeTheNameIsWhole(_ text: String, _ name: String) {

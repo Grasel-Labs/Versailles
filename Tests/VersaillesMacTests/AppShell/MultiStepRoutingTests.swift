@@ -76,7 +76,7 @@ struct MultiStepRoutingTests {
         }
         var steps: [PlannedStep] = []
         for try await step in stream { steps.append(step) }
-        guard case let .action(open)? = steps.first, case let .control(.cannot(reason))? = steps.last else {
+        guard case let .action(open)? = steps.first, case let .control(.appCannot(reason))? = steps.last else {
             Issue.record("got \(steps)")
             return
         }
@@ -90,7 +90,7 @@ struct MultiStepRoutingTests {
         var next: [PlannedStep] = []
         for try await step in more { next.append(step) }
         #expect(next.count == 1)
-        if case .control(.cannot)? = next.first {} else { Issue.record("got \(next)") }
+        if case .control(.appCannot)? = next.first {} else { Issue.record("got \(next)") }
     }
 
     private struct WindowMenu: MenuCommandPressing {

@@ -11,12 +11,12 @@ enum EndCheck {
     enum End {
         case done, ask(String), cannot(String), answer(String)
 
-        /// Nil for a step, and for `done`, which is judged when the whole answer is over.
+        /// Nil for a step, for `done`, which is judged when the whole answer is over, and for words the app wrote itself.
         init?(_ step: PlannedStep) {
             switch step {
             case let .control(.ask(question)): self = .ask(question)
             case let .control(.cannot(reason)): self = .cannot(reason)
-            case let .control(.answer(answer)): self = .answer(answer.text)
+            case let .control(.answer(answer)) where !answer.byTheApp: self = .answer(answer.text)
             default: return nil
             }
         }

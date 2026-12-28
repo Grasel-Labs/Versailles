@@ -103,6 +103,7 @@ public struct AppNameMatcher: Sendable {
         var viaLabel = false
     }
 
+    let nameLengths: [String: Set<Int>]
     private let wholeNames: Set<String>
     private let indexedApps: [IndexedApp]
     private let aliases: [String: String]
@@ -135,6 +136,12 @@ public struct AppNameMatcher: Sendable {
         }
         self.aliases = aliases.reduce(into: [:]) { result, row in
             result[AppNameMatcher.normalize(row.key)] = row.value
+        }
+        self.nameLengths = wholeNames.union(self.aliases.keys).reduce(into: [:]) { lengths, name in
+            let words = name.split(separator: " ")
+            if let first = words.first {
+                lengths[String(first), default: []].insert(words.count)
+            }
         }
     }
 

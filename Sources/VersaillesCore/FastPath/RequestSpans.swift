@@ -20,15 +20,20 @@ package struct RequestSpans: Sendable {
     /// Ask it only where a cut is about to be made, since each asking reads the catalog.
     private func partsAName(_ word: Int) -> Bool {
         guard let apps, word > 0, word < words.count else { return false }
-        // Longer than any name said in the middle of a request; one right after the opening may be as long as it is.
-        let longest = 6
         // Neither is a name parted from the "o aplicativo" that announces it.
         let last = Self.markers.contains(words[word - 1]) ? word : word - 1
-        return (max(0, word - longest + 1)...last).contains { start in
-            let shortest = max(word + 1, start + 2), most = min(words.count, start + longest)
-            return shortest <= most && (shortest...most).contains { apps.application(wholeNamed: words[start..<$0].joined(separator: " ")) != nil }
-                || isStillSaid && words.count - start <= longest && apps.isApplicationNameContinued(words[start...].joined(separator: " ")) == true
+        for start in 0...last {
+            let minimum = max(2, word - start + 1), available = words.count - start
+            let lengths = apps.applicationNameLengths(startingWith: words[start])
+            if let lengths, !lengths.contains(where: { $0 >= minimum }) { continue }
+            if isStillSaid, lengths?.contains(where: { $0 > available }) != false,
+               apps.isApplicationNameContinued(words[start...].joined(separator: " ")) == true { return true }
+            guard minimum <= available else { continue }
+            for length in minimum...available where lengths?.contains(length) != false {
+                if apps.application(wholeNamed: words[start..<(start + length)].joined(separator: " ")) != nil { return true }
+            }
         }
+        return false
     }
 
     static let pairs: [Character: Character] = ["\"": "\"", "“": "”", "‘": "’", "'": "'", "«": "»", "‹": "›", "„": "“", "「": "」", "『": "』", "`": "`"]

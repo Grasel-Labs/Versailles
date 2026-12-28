@@ -279,7 +279,7 @@ struct SumRoutingTests {
     @Test(arguments: ["50 vezes 62", "quanto é 50 vezes 62?"])
     func aSumNeedsNoModel(_ said: String) async throws {
         let (steps, calls) = try await route(said, on: RoutingFixtures.snapshot(named: "mail-compose-pt")!)
-        #expect(steps == [.control(.answer(PlannerAnswer(text: "50 × 62 = 3.100", readsScreen: false)))])
+        #expect(steps == [.control(.answer(PlannerAnswer(text: "50 × 62 = 3.100", readsScreen: false, byTheApp: true)))])
         #expect(calls == 0)
     }
 

@@ -60,6 +60,10 @@ public struct InstalledAppResolver: InstalledAppResolving {
         matcher.matchWhole(name).map(Self.application)
     }
 
+    public func applicationNameLengths(startingWith word: String) -> Set<Int>? {
+        matcher.nameLengths[word] ?? []
+    }
+
     public func otherNames(of application: FastPathApplication) -> [String] { matcher.otherNames(of: application.bundleID) }
 
     public func applications(beginningWith name: String, where isWanted: (FastPathApplication) -> Bool) -> [FastPathApplication] {

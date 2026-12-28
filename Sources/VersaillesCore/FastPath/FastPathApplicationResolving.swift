@@ -62,6 +62,9 @@ public protocol FastPathApplicationResolving: Sendable {
     /// never a prefix, a part or a near miss. For finding names inside a sentence, where a tolerant match would turn
     /// common words into apps.
     func application(wholeNamed name: String) -> FastPathApplication?
+    /// Possible word counts of whole names and aliases starting with this normalized word.
+    /// Nil for a resolver without an index, an empty set when no name starts there.
+    func applicationNameLengths(startingWith word: String) -> Set<Int>?
     /// The names `application` answers to besides the one it shows ("Sticky Notes" for "Notas Autoadesivas").
     func otherNames(of application: FastPathApplication) -> [String]
     /// The installed applications `isWanted` with a name that is `name` or begins with it, in whole words ("Editor de Texto" for
@@ -84,6 +87,7 @@ public extension FastPathApplicationResolving {
     func frontBundleID() -> String? { nil }
     func isBrowserInFront() -> Bool? { frontBundleID().map { KnownApplications.isBrowser($0) } }
     func application(wholeNamed name: String) -> FastPathApplication? { resolveExactApplication(named: name) }
+    func applicationNameLengths(startingWith word: String) -> Set<Int>? { nil }
     func otherNames(of application: FastPathApplication) -> [String] { [] }
     func applications(beginningWith name: String, where isWanted: (FastPathApplication) -> Bool) -> [FastPathApplication] { [] }
 }
@@ -157,6 +161,7 @@ public struct DefaultBrowserApplicationResolver: FastPathApplicationResolving {
     public func tiedApplications(for name: String) -> [FastPathApplication] { base.tiedApplications(for: name) }
     public func sameNameApplications(for name: String) -> [FastPathApplication] { base.sameNameApplications(for: name) }
     public func application(wholeNamed name: String) -> FastPathApplication? { base.application(wholeNamed: name) }
+    public func applicationNameLengths(startingWith word: String) -> Set<Int>? { base.applicationNameLengths(startingWith: word) }
     public func otherNames(of application: FastPathApplication) -> [String] { base.otherNames(of: application) }
     public func applications(beginningWith name: String, where isWanted: (FastPathApplication) -> Bool) -> [FastPathApplication] {
         base.applications(beginningWith: name, where: isWanted)

@@ -84,14 +84,14 @@ struct JevOnlyRoutingTests {
             transcript: transcript, snapshot: JevOnlyFixtures.resultsPage(), screenImage: nil,
             context: RouterSessionContext(sessionOpen: true), speculated: nil
         ))
-        guard case let .control(.cannot(reason))? = first.last else {
+        guard case let .control(.appCannot(reason))? = first.last else {
             Issue.record("the old ending must stay, got \(first)")
             return
         }
         #expect(reason.contains("modelo de texto") || reason.contains("text model"))
         let context = RoutingContext(snapshot: JevOnlyFixtures.resultsPage(), iteration: 1, sessionOpen: true)
         let next = try await collect(try #require(try await router.continuePlanner(transcript: transcript, context: context)))
-        guard case .control(.cannot)? = next.first else {
+        guard case .control(.appCannot)? = next.first else {
             Issue.record("expected the old explanation, got \(next)")
             return
         }

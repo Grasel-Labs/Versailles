@@ -393,7 +393,7 @@ struct WindowRequestTests {
         guard case let .planned(stream, _) = routed.decision else { Issue.record("not told"); return }
         var told: [PlannedStep] = []
         for try await step in stream { told.append(step) }
-        #expect(told == [.control(.answer(PlannerAnswer(text: SpokenMessages.windowNotPlaced(.left, on: .mac), readsScreen: false)))] && routed.modelCalls == 0)
+        #expect(told == [.control(.answer(PlannerAnswer(text: SpokenMessages.windowNotPlaced(.left, on: .mac), readsScreen: false, byTheApp: true)))] && routed.modelCalls == 0)
         #expect(SpokenMessages.windowNotPlaced(.right, preferredLanguages: ["pt-BR"], on: .mac) == "Não deu pra pôr a janela na direita.")
         #expect(SpokenMessages.windowNotPlaced(.bottomLeft, preferredLanguages: ["pt-BR"], on: .mac) == "Não deu pra pôr a janela no canto inferior esquerdo.")
         #expect(SpokenMessages.windowNotPlaced(.left, preferredLanguages: ["en-US"], on: .mac) == "I couldn't put the window on the left.")
@@ -415,7 +415,7 @@ struct WindowRequestTests {
         var told: [PlannedStep] = []
         for try await step in stream { told.append(step) }
         let expected = failure == .taken ? SpokenMessages.windowLeft() : SpokenMessages.windowNotPlaced(.left, failure: failure, on: .linux)
-        #expect(told == [.control(.answer(PlannerAnswer(text: expected, readsScreen: false)))])
+        #expect(told == [.control(.answer(PlannerAnswer(text: expected, readsScreen: false, byTheApp: true)))])
     }
 
     @Test("On Linux a window the person took is not a step that failed: it is left to them")
@@ -588,7 +588,7 @@ struct WindowRequestTests {
         guard case let .planned(stream, _) = try await route("põe essa janela na direita", menu: menu).decision else { Issue.record("not told"); return }
         var told: [PlannedStep] = []
         for try await step in stream { told.append(step) }
-        #expect(told == [.control(.answer(PlannerAnswer(text: ScreenOutOfReach.systemWindow.message(), readsScreen: false)))])
+        #expect(told == [.control(.answer(PlannerAnswer(text: ScreenOutOfReach.systemWindow.message(), readsScreen: false, byTheApp: true)))])
         // With none in front, what is told is that it did not go there.
         #expect(try await press(Self.right, menu: Menu(.notPressed, isFirst: isFirst)).outOfReach == nil)
         #expect(await menu.asked.isEmpty)
@@ -617,7 +617,7 @@ struct WindowRequestTests {
         guard case let .planned(stream, _) = try await route("põe essa janela na esquerda", menu: menu).decision else { Issue.record("told as done"); return }
         var told: [PlannedStep] = []
         for try await step in stream { told.append(step) }
-        #expect(told == [.control(.answer(PlannerAnswer(text: SpokenMessages.windowLeft(), readsScreen: false)))])
+        #expect(told == [.control(.answer(PlannerAnswer(text: SpokenMessages.windowLeft(), readsScreen: false, byTheApp: true)))])
         // What else was asked is still done.
         guard case let .steps(steps, metrics, _) = try await route("put Lumora on the left and Letters on the right", menu: menu).decision else { Issue.record("not local"); return }
         #expect(steps.count == 2 && !metrics.pressedMenuItem)

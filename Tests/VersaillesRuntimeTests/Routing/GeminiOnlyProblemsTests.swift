@@ -183,7 +183,7 @@ struct GeminiOnlyProblemsTests {
         let stream = try #require(try await engine.continuePlanner(transcript: said, context: context))
         var steps: [PlannedStep] = []
         for try await step in stream { steps.append(step) }
-        guard case let .control(.cannot(reason))? = steps.first, steps.count == 1 else {
+        guard case let .control(.appCannot(reason))? = steps.first, steps.count == 1 else {
             Issue.record("got \(steps)")
             return
         }

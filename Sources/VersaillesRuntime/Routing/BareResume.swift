@@ -18,6 +18,7 @@ extension TurnRouterEngine {
         // With no video, a button that plays or goes on may be what is meant: that is for the model.
         if !hasAVideo, grammar.seesAButtonThatGoesOn(on: snapshot)
             || !ScreenIntentResolver.buttons(in: snapshot.elements, named: ScreenControlVocabulary.play).isEmpty { return nil }
+        let languages = answerLanguages ?? Locale.preferredLanguages
         func answer(_ text: String) -> RouteDecision {
             .planned(Self.stream(of: [.control(.answer(PlannerAnswer(text: text, readsScreen: false)))]), metrics: initial)
         }
@@ -31,16 +32,16 @@ extension TurnRouterEngine {
                 return step
             }, metrics: initial, route: .local)
         }
-        if context.videoPlayback == .playing { return answer(SpokenMessages.alreadyPlaying()) }
+        if context.videoPlayback == .playing { return answer(SpokenMessages.alreadyPlaying(preferredLanguages: languages)) }
         switch ScreenIntentResolver(on: plannerPromptBuilder.configuration.system)
             .resolve(.media(.play), on: snapshot, audioPlaying: context.audioPlaying) {
         case .alreadyDone:
-            return answer(SpokenMessages.alreadyPlaying())
+            return answer(SpokenMessages.alreadyPlaying(preferredLanguages: languages))
         case let .actions(actions) where actions != [ScreenIntentResolver.mediaKey]:
             guard case let .performElementAction(id, _)? = actions.first else { return nil }
             switch context.videoPlayback {
             case .stopped(id): return local(actions)
-            case .unproven: return answer(SpokenMessages.pauseUnknown())
+            case .unproven: return answer(SpokenMessages.pauseUnknown(preferredLanguages: languages))
             default: return nil
             }
         default:
@@ -48,7 +49,7 @@ extension TurnRouterEngine {
             if hasAVideo { return nil }
             // What a player says of itself comes before what was paused.
             switch context.openPlayer {
-            case .playing: return answer(SpokenMessages.alreadyPlaying())
+            case .playing: return answer(SpokenMessages.alreadyPlaying(preferredLanguages: languages))
             // Told to play, not toggled: safe even where the sound cannot be heard of.
             case .stopped: return local([ScreenIntentResolver.mediaKey], resumesAPlayer: true)
             // The key toggles: only into known silence, for a player that is open or what the app itself paused.

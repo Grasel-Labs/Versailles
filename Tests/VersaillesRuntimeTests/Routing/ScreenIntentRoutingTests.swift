@@ -175,7 +175,7 @@ struct ScreenIntentRoutingTests {
         }
         var planned: [PlannedStep] = []
         for try await step in stream { planned.append(step) }
-        #expect(planned == [.control(.answer(PlannerAnswer(text: SpokenMessages.alreadySo(), readsScreen: false)))])
+        #expect(planned == [.control(.answer(PlannerAnswer(text: SpokenMessages.alreadySo(), readsScreen: false, byTheApp: true)))])
         #expect(SpokenMessages.alreadySo(preferredLanguages: ["pt-BR"]) == "Já está assim.")
         #expect(SpokenMessages.alreadySo(preferredLanguages: ["en-US"]) == "It is already like that.")
     }

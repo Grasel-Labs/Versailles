@@ -84,7 +84,7 @@ struct MultiStepRequestTests {
         }
         #expect(open.action == .openApplication(name: "Ardia"))
         #expect(open.origin == .fastPath)
-        guard case let .control(.cannot(reason))? = steps.last else {
+        guard case let .control(.appCannot(reason))? = steps.last else {
             Issue.record("the rest must be explained, got \(steps)")
             return
         }
@@ -130,7 +130,7 @@ struct MultiStepRequestTests {
         let stream = try #require(try await router.continuePlanner(transcript: typed(Self.request), context: context))
         var steps: [PlannedStep] = []
         for try await step in stream { steps.append(step) }
-        guard case let .control(.cannot(reason))? = steps.first, steps.count == 1 else {
+        guard case let .control(.appCannot(reason))? = steps.first, steps.count == 1 else {
             Issue.record("expected one cannot control, got \(steps)")
             return
         }

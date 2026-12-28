@@ -82,6 +82,8 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
     public var menuCommandTimeout: Duration = .milliseconds(150)
     /// The app's own tab search, for a browser whose tab strip cannot be read. Nil: never used.
     public var tabSearch: TabSearch?
+    /// The person's languages for what "continua" is answered; nil: this computer's. A test says them.
+    var answerLanguages: [String]?
     /// Finds the apps of this Mac that a request names, for the planner's prompt. Nil: the prompt says nothing of them.
     public var citedApplications: CitedApplicationFinder?
     /// Told how each screen command closed (`ScreenIntentReport.logLine`): kinds, counts and times, never words.
@@ -1429,10 +1431,10 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         return partialNorm == finalNorm
     }
 
-    /// A finished stream of already-decided planner steps.
+    /// A finished stream of steps the app decided on its own: what they say is marked as the app's.
     static func stream(of steps: [PlannedStep]) -> AsyncThrowingStream<PlannedStep, Error> {
         AsyncThrowingStream { continuation in
-            for step in steps { continuation.yield(step) }
+            for step in steps { continuation.yield(step.writtenByTheApp) }
             continuation.finish()
         }
     }

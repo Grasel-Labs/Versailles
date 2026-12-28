@@ -19,7 +19,7 @@ struct SpotlightInstalledApplicationSourceTests {
                 startQuery: { query in
                     attempts.increment()
                     if attempts.value == 1 { return false }
-                    return query.start()
+                    return finishGatheringAtOnce(query)
                 }
             )
             defer { source.stop() }
@@ -33,6 +33,52 @@ struct SpotlightInstalledApplicationSourceTests {
             let apps = try await source.scan()
             #expect(attempts.value >= 2)
             #expect(apps.contains { $0.bundleID == "test.example" })
+        }
+    }
+
+    @Test(.timeLimit(.minutes(2))) func aQueryRefusedAtTheStartOrAtARescanIsRunAgainAtTheNextRefresh() async throws {
+        try await withTemporarySpotlightDirectory { root in
+            try makeSpotlightTestApp(at: root, name: "Example", bundleID: "test.example")
+            let attempts = LockedAttempts()
+            let source = SpotlightInstalledApplicationSource(
+                scanner: InstalledApplicationScanner(),
+                roots: [root],
+                startQuery: { query in
+                    attempts.increment()
+                    if attempts.value == 1 || attempts.value == 3 { return false }
+                    return finishGatheringAtOnce(query)
+                }
+            )
+            defer { source.stop() }
+            let monitor = InstalledApplicationsMonitor(catalog: InstalledAppsCatalog(), source: source)
+
+            await monitor.start()
+            await pollWhile { await monitor.isRunning }
+            #expect(attempts.value == 1)
+            #expect(await monitor.lastError != nil)
+
+            // Looks again, and this time the query starts and the monitor goes on watching.
+            await monitor.refresh(minimumInterval: .zero)
+            await pollWhile { attempts.value < 2 }
+            #expect(await monitor.isRunning)
+            #expect(await monitor.lastError == nil)
+
+            // A rescan that is refused ends the watching too.
+            await monitor.refresh(minimumInterval: .zero)
+            await pollWhile { await monitor.isRunning }
+            #expect(attempts.value == 3)
+            #expect(await monitor.lastError != nil)
+
+            await monitor.refresh(minimumInterval: .zero)
+            await pollWhile { attempts.value < 4 }
+            #expect(await monitor.isRunning)
+            #expect(await monitor.lastError == nil)
+            #expect(await monitor.snapshot().contains { $0.bundleID == "test.example" })
+
+            // Stopped on purpose, it stays stopped.
+            await monitor.stop()
+            await monitor.refresh(minimumInterval: .zero)
+            #expect(await !monitor.isRunning)
         }
     }
 
@@ -192,7 +238,7 @@ struct SpotlightInstalledApplicationSourceTests {
             roots: [],
             startQuery: { query in
                 attempts.increment()
-                return query.start()
+                return finishGatheringAtOnce(query)
             }
         )
         defer { source.stop() }

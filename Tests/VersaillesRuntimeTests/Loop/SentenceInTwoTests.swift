@@ -204,8 +204,10 @@ private struct Asking: TurnRouter, ScreenlessRouting {
                     do {
                         for try await step in stream {
                             // The start of it was done here, and with a model the rest would be asked of it.
-                            if case .control(.cannot) = step {
+                            switch step {
+                            case .control(.cannot), .control(.appCannot):
                                 asked.update { $0.append(Asked(text: "from its start: " + transcript.text, goesOn: transcript.continuesLastAction, state: state)) }
+                            default: break
                             }
                             continuation.yield(step)
                         }

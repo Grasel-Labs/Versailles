@@ -10,6 +10,8 @@ public enum PlannerControl: Hashable, Sendable {
     case ask(String)
     /// The request cannot be done on this computer; the reason is shown to the person as is.
     case cannot(String)
+    /// `cannot` in the app's own words. Never written by a model, and never doubted (`EndCheck`).
+    case appCannot(String)
     /// The request was a question, and this is the answer: words for the person, never an instruction.
     case answer(PlannerAnswer)
     /// The words were for somebody else in the room. Read only when the request offered it (`GoingOn.perhaps`).
@@ -22,10 +24,13 @@ public struct PlannerAnswer: Hashable, Sendable {
     /// Whether it may say something the screen showed. False only when the model noted, before it, that this is a fact
     /// that does not change: such an answer holds on any screen.
     public var readsScreen: Bool
+    /// Whether the app wrote it, not a model: such words are never doubted (`EndCheck`).
+    public var byTheApp: Bool
 
-    public init(text: String, readsScreen: Bool = true) {
+    public init(text: String, readsScreen: Bool = true, byTheApp: Bool = false) {
         self.text = text
         self.readsScreen = readsScreen
+        self.byTheApp = byTheApp
     }
 }
 
@@ -58,6 +63,17 @@ public enum PlannedStep: Hashable, Sendable {
     case answering(PlannerAnswer)
     /// A single invalid line. Consecutive line errors can still abort the stream.
     case lineError(PlannerLineError)
+
+    /// An end the app wrote itself, marked as such.
+    var writtenByTheApp: PlannedStep {
+        switch self {
+        case var .control(.answer(answer)):
+            answer.byTheApp = true
+            return .control(.answer(answer))
+        case let .control(.cannot(reason)): return .control(.appCannot(reason))
+        default: return self
+        }
+    }
 
     /// The snapshot provenance attached to an action step; controls and line errors have none.
     public var provenance: StepProvenance? {

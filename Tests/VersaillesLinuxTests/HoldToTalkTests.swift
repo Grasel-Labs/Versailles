@@ -18,6 +18,17 @@ func eventually(_ what: Comment, isolation: isolated (any Actor)? = #isolation, 
     }
 }
 
+/// Waits for what the app does with no clock of its own: a busy computer makes anything slow, and a wait that ends well took 18 s there.
+/// Only for a test with a `.timeLimit`, which is what ends the wait for what never comes; what was waited for is told then.
+func comes(_ what: Comment, isolation: isolated (any Actor)? = #isolation, sourceLocation: SourceLocation = #_sourceLocation, _ isDone: () async -> Bool) async throws {
+    do {
+        while await !isDone() { try await Task.sleep(for: .milliseconds(2)) }
+    } catch {
+        Issue.record("still waiting: \(what.rawValue)", sourceLocation: sourceLocation)
+        throw error
+    }
+}
+
 /// What takes its time to be ready, until a test says it is.
 final class Gate: @unchecked Sendable {
     private let condition = NSCondition()
@@ -182,11 +193,11 @@ actor CountingHands: StepExecutor {
         }
         /// The session says it before its microphone is open.
         func listens() async throws {
-            try await eventually("it listens") { await assembly.currentSession()?.state == .listening && microphone.isOpen }
+            try await comes("it listens") { await assembly.currentSession()?.state == .listening && microphone.isOpen }
         }
         /// To the second press: the microphone of the first one may still be closing, and what is said to that one is nobody's.
         func listensAgain() async throws {
-            try await eventually("the new press takes the microphone") { assembly.voiceSession.presses == 2 && !assembly.voiceSession.isOpening }
+            try await comes("the new press takes the microphone") { assembly.voiceSession.presses == 2 && !assembly.voiceSession.isOpening }
             try await listens()
         }
         var hasListened: Bool { overlay.recordedStates().contains { $0.state == .listening } }
@@ -197,15 +208,15 @@ actor CountingHands: StepExecutor {
             defer { gate.open() }
             if slow == .session {
                 assembly.sessionPartsChanged()
-                try await eventually("the session is built again") { gate.isReached }
+                try await comes("the session is built again") { gate.isReached }
             }
             if button { assembly.heard(.invocationVoiceToggle) } else { keys(.pressed, at: 0) }
-            if slow == .microphone { try await eventually("the microphone is asked for") { gate.isReached } }
+            if slow == .microphone { try await comes("the microphone is asked for") { gate.isReached } }
             try await meanwhile()
         }
-        func isClosed() async throws { try await eventually("the microphone closes") { !microphone.isOpen } }
-        func rests() async throws { try await eventually("nothing goes on") { await assembly.isResting() } }
-        func acts() async throws { try await eventually("something is done") { await !hands.actions.isEmpty } }
+        func isClosed() async throws { try await comes("the microphone closes") { !microphone.isOpen } }
+        func rests() async throws { try await comes("nothing goes on") { await assembly.isResting() } }
+        func acts() async throws { try await comes("something is done") { await !hands.actions.isEmpty } }
         func end() async {
             await assembly.stop()
             host.stop()

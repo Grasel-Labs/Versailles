@@ -136,6 +136,22 @@ struct InstalledNameNeverCutTests {
         #expect(evaluate(text).actions == [.openApplication(name: name)], "\(text): \(evaluate(text).route) \(evaluate(text).remainder ?? "")")
     }
 
+    @Test(arguments: ["mostra o ", "show me "])
+    func aLongNameLaterInTheSentenceStaysWhole(_ lead: String) {
+        let name = "Finder. Play Music Studio Pro Plus Max Edition"
+        let catalog = Apps(installed: ["Finder", name])
+        let text = lead + name
+        var reader = LiveSpeechSegmenter(apps: catalog)
+        let words = text.split(separator: " ")
+        for end in 1...words.count {
+            let part = words.prefix(end).joined(separator: " ")
+            #expect(reader.ingest(part).ready.isEmpty, "\(part)")
+        }
+        let result = reader.ingest(text + " and scroll down")
+        #expect(result.ready.map(\.text) == [text])
+        #expect(result.remaining == "scroll down")
+    }
+
     /// Only a name that may still go on holds an opening back.
     @Test(arguments: [("abre o Finder agora", "abre o Finder"), ("open Safari now", "open Safari")])
     func anOpeningNoNameGoesOnFromIsNotDelayed(_ text: String, _ opening: String) {
