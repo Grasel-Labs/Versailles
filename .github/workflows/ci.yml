@@ -251,6 +251,8 @@ jobs:
     timeout-minutes: 90
     env:
       SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 64
+      # The tests run against an optimized VersaillesCore, as on the Mac: see Package.swift.
+      VERSAILLES_FAST_TESTS: 1
     steps:
       - name: Check the desktop result
         if: runner.os == 'Linux'
