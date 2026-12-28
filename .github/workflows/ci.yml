@@ -104,7 +104,7 @@ jobs:
     # throwaway BoxLite box (`boxlite-4vcpu-16gbmem-40gbdisk`; one compiler process alone takes more than 8 GB).
     # Without it, and always for a fork, the job runs on GitHub. Deleting the variable is the way back.
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 25
+    timeout-minutes: 40
     container: swift:6.4
     env:
       # Same limit as scripts/test.sh, and for the same reason.
