@@ -75,9 +75,7 @@ What is different from the Mac:
   permission windows of Windows.
 - **Open tabs:** the search through all of them works in Edge and Chrome only.
 
-This is the first Windows version. It was tested on Windows 11 in a virtual
-machine, with a real microphone, and on test machines in the cloud. See
-[Not there yet](#not-there-yet) for what has not been proven.
+See [Not there yet](#not-there-yet) for what has not been proven on Windows.
 
 ### Linux
 
@@ -97,12 +95,19 @@ are not supported.
    walks you through the rest.
 
 - **Update:** once a day the app checks for a new version, downloads it and
-  checks its signature and SHA-256, as on Windows. Click **Install** in
-  Settings › General, type the administrator password in the window of the
-  system, then log out and in again. If the new version fails to start, the
-  previous one comes back. Your settings, keys and memory stay.
-- **Remove:** `sudo apt remove versailles`. Your settings, memory and downloaded
-  voices stay in your home folder, and the keys in the system keyring.
+  checks its signature, name, version and SHA-256, as on Windows. Click
+  **Install** in Settings › General and type the administrator password in the
+  window of the system. The app stays open in the version you have until you log
+  out and in again.
+- **If the new version does not work:** if the update fails its checks, or the
+  installation stops halfway, the previous version comes back by itself, with the
+  same password. If the new version installs but fails to open three times in a
+  row, Versailles offers to go back to the previous version. You can also go back
+  at any time from the icon's menu: "Go back to the previous version". The copy
+  holds only the program; your settings, memory and voices stay where they are.
+- **Remove:** `sudo apt remove versailles`. It also removes the saved previous
+  version. Your settings, memory and downloaded voices stay in your home folder,
+  and the keys stay in the system keyring.
 
 What is different from the Mac: the shortcut is `Ctrl+Alt+Space`, the voice is a
 download in Settings › Voice, and the app does nothing while the screen is locked
@@ -143,23 +148,25 @@ Wayland, on virtual machines.
   switches tabs, searches open tabs (on Windows, Edge and Chrome support the
   tab-search shortcut), and searches YouTube, Google, Wikipedia, GitHub, Amazon
   and Mercado Livre (plus YouTube Music on Windows).
-- **Music and video.** Play, pause, skip, seek, volume and full screen.
+- **Music and video.** Play, pause, skip, volume and full screen.
 - **Questions and sums.** Answers appear in the pill, the small panel where you
   talk to it, and can be read aloud. The app answers simple sums, the time and
   date (here or in another city), "good morning" and "who are you?" locally.
-- **Confirmations.** By default it asks before deleting something for good and
-  before using password managers or installers. When you speak without the
-  shortcut, it also asks before sending, publishing, paying or buying. To post
-  and send without being asked, turn off "Send or publish, when I speak without
-  the shortcut". In Settings you can have it ask every time before sending,
-  paying, quitting apps and more. Some things, such as password, card and tax ID
-  fields, are always blocked. When you asked by voice, answer with a click, or
-  just say "confirm" or "cancel". Paying, sharing and the like also need its
-  name ("Versailles, confirm"). Deleting, installers, password managers, the
-  terminal and system settings need the shortcut held down to confirm, or a
-  click.
+- **Confirmations.** Settings › Confirmations has four lines: Buy or pay (on by
+  default), Send or publish (asks when you speak without the shortcut), Delete
+  permanently, and Passwords and installers. Some things, such as password, card
+  and tax ID fields, are always blocked. Buy or pay asks at the last step, the one
+  that spends the money; on some pages it may ask more than once. When the app
+  asks a question, answer with a click, or by voice. With the computer quiet,
+  "yes" works for any question, deleting and paying included. With sound playing,
+  or during a call, only a voice the app can tell is from someone in the room
+  counts, or a click. On Linux, with music playing, the app may ask you to repeat
+  or to click. On a Mac older than macOS 14.2, which cannot tell whether sound is
+  playing, hold the shortcut to say yes. "No" always works.
 - **Stops when told.** Say "stop" (or "pare"), press Escape twice (or once to
-  close the bar or an open conversation), move or click the mouse, or press a key.
+  close the bar or an open conversation), click the mouse, or press a key. On the
+  Mac and on Windows, moving the mouse stops it too. On Linux, moving the mouse
+  does not.
 
 Simple commands run on your computer without calling a model. Everything else
 needs a decision model.
@@ -177,8 +184,9 @@ Windows Credential Manager on Windows and in the system keyring on Linux.
 | Decisions (what to do next) | TypeSafe Jev, Google Gemini Decisions, OpenCode, QuebraGalho, or none (local commands only) |
 | Text (multi-step requests, writing, answers) | OpenAI, Anthropic, Google Gemini, OpenRouter, Ollama, LM Studio, OpenCode, QuebraGalho, any OpenAI- or Anthropic-compatible endpoint, your ChatGPT plan, or your Claude subscription through an installed Claude Code (after a risk notice) |
 | Speech to text (Mac) | Apple (on the Mac, macOS 26+), Apple + Parakeet (both on the Mac, checking each other; Apple Silicon; Parakeet Ultra, with 25 languages including English and Portuguese, is downloaded on request and works alone before macOS 26), or OpenAI-compatible (cloud) |
-| Speech to text (Windows) | Downloaded on request in Settings › Voice (requires at least 6 GB of RAM): Parakeet v3 (~693 MB, faster) or Fluid Speech Pro (~822 MB, slower on CPU); both support 25 languages including English and Portuguese with no key, and when both are installed the second checks unclear phrases locally. An OpenAI-compatible cloud provider can also be turned on as a reserve |
-| Spoken replies | Off until you turn them on in Settings; macOS voices (Mac), Windows voices (Windows), or an OpenAI-compatible cloud provider |
+| Speech to text (Windows) | Downloaded on request in Settings › Voice (requires at least 6 GB of RAM): Parakeet v3 (faster) or Fluid Speech Pro (more accurate, slower). Parakeet v3 supports 25 languages, including English and Portuguese, with no key. When both are installed, the second one checks unclear phrases locally. An OpenAI-compatible cloud provider can also be turned on as a reserve |
+| Speech to text (Linux) | Downloaded on request in Settings › Voice, on this computer: Parakeet v3 or Fluid Speech Pro. No key needed |
+| Spoken replies | Off until you turn them on in Settings; macOS voices (Mac), Windows voices (Windows), Piper voices in Portuguese and English (Linux, with eSpeak NG reading when a Piper voice is missing or does not open), or an OpenAI-compatible cloud provider |
 
 ## Permissions
 
