@@ -67,12 +67,10 @@ $env:SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH = '64'
 # and still fail now and then, so they run last and never change the verdict.
 $realApps = 'reopeningBringsSettingsInFrontOfAnotherApp',
     'aFolderThatWindowsKnowsOpensInFront',
-    'deletingAFileByNameSelectsIt',
     'endOfPageWithFocusOnTheBrowserButton',
     'firstResultLinkAlmostOffScreen',
     'goingToADuplicatedTabName',
     'theGateIsToldWhereALinkThatSendsGoes',
-    'theTabsOfABrowserAreReadAndSearched',
     'oneClickOnAFileChoosesItWithoutOpeningIt'
 TestTarget WindowsPillTests @($realApps | ForEach-Object { '--skip', $_ })
 $only = @($realApps | ForEach-Object { '--filter', $_ })

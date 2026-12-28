@@ -316,12 +316,10 @@ jobs:
           scripts\build-windows.cmd test --build-system native --skip-build --event-stream-output-path events-pill.jsonl --filter WindowsPillTests
           --skip reopeningBringsSettingsInFrontOfAnotherApp
           --skip aFolderThatWindowsKnowsOpensInFront
-          --skip deletingAFileByNameSelectsIt
           --skip endOfPageWithFocusOnTheBrowserButton
           --skip firstResultLinkAlmostOffScreen
           --skip goingToADuplicatedTabName
           --skip theGateIsToldWhereALinkThatSendsGoes
-          --skip theTabsOfABrowserAreReadAndSearched
           --skip oneClickOnAFileChoosesItWithoutOpeningIt
       # The output of `swift test` only shows here when the run ends, so a step that runs out of time names no test.
       - name: Say which tests did not finish
