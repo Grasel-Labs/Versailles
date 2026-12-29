@@ -122,14 +122,22 @@ extension EnvironmentValues {
 
 /// Indeterminate work never reports a fabricated percentage.
 struct MareProgress: View {
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.mareVisible) private var visible
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduced || !visible)) { time in
-            Circle().trim(from: 0, to: 0.74)
-                .stroke(Color.setupAccent.gradient, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                .rotationEffect(.degrees(reduced ? 0 : time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1) * 360))
+        let ring = Circle().trim(from: 0, to: 0.74)
+            .stroke(Color.setupAccent.gradient, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+            .frame(width: 18, height: 18)
+        Group {
+            if visible && !reduced {
+                MovingMark(content: ring.padding(2).environment(\.colorScheme, scheme), spinning: true, side: 22, period: 1)
+                    .id(scheme)
+                    .frame(width: 22, height: 22)
+            } else {
+                ring
+            }
         }
         .frame(width: 18, height: 18).accessibilityLabel(appText("Em andamento", "In progress"))
     }

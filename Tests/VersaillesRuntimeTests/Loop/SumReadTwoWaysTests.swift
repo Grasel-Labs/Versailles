@@ -168,6 +168,7 @@ struct SumReadTwoWaysTests {
         let talk = Talk(model: "R$ 180,00.", to: "quanto fica 1800 em 10 vezes?")
         talk.conversation.note(.init(said: "quanto mesmo?", outcome: .answered("R$ 180,00.")), at: start)
         #expect(await talk.say("e em 12 vezes?") == nil)
+        #expect(talk.isForIt("e em 12 vezes?") == true)
     }
 
     @Test(arguments: [
@@ -198,6 +199,11 @@ struct SumReadTwoWaysTests {
     @Test(arguments: ["Em 3 vezes 900 reais", "quanto fica em 3 vezes 900 reais", "em 3x 900", "Em 20 vezes 90.", "3 vezes, 900 reais, quanto fica?", "em 3 vezes de 900"])
     func withNoPauseTheyAreForTheModel(_ said: String) {
         #expect(SpokenArithmetic.answer(said, locale: "pt-BR") == nil)
+        var transcript = LoopTestFixtures.transcript(said)
+        transcript.origin = .shortcut
+        let decision = FastPathEngine().evaluate(
+            transcript: transcript, sessionOpen: false, snapshot: nil, lastActionLine: nil)
+        #expect(decision.route == .planner, "\(said): \(decision)")
     }
 
     /// "Por N" divides by a few, and by fewer than there are.

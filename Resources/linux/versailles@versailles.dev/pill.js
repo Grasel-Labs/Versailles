@@ -69,11 +69,15 @@ export class Pill {
 
         this._clock = new Clutter.Timeline({actor: this.actor, duration: 1000, repeat_count: -1});
         this._clock.connect('new-frame', () => this._step());
+        // The bars have their own phase between audio samples. Only the mark needs repainting.
+        this._voice = new Clutter.Timeline({actor: this._mark, duration: 1000, repeat_count: -1});
+        this._voice.connect('new-frame', () => this._paintVoice(now()));
     }
 
     destroy() {
         this._motion = null;
         this._clock.stop();
+        this._voice.stop();
         this._cancelButtons();
         this._drop.destroy();
         this.actor.destroy();
@@ -115,6 +119,7 @@ export class Pill {
             const {width: most, height} = this._measure();
             this._motion = Motion.to(this._motion, now(), most, {height, inPlace: true, reduced: !St.Settings.get().enable_animations});
             this._dress();
+            this._syncVoice();
             this._go();
         } else if (this._motion) {
             this._draw();
@@ -138,6 +143,7 @@ export class Pill {
         this._motion = Motion.to(this._motion, now(), width, {height, inPlace, reduced: isReduced});
         this._dress();
         this._move();
+        this._syncVoice();
         this.actor.show();
         this.actor.reactive = this._scroll.reactive = true;
         if (!keepsButtons) this._bringButtons(face.kind === 'question' ? null : this._motion.start + this._motion.duration - now());
@@ -149,9 +155,10 @@ export class Pill {
         const time = now(), reduced = !St.Settings.get().enable_animations, {answer} = this, isNew = !this.hasAnswer;
         if (isNew) {
             const frame = this.isOpen && !answer.isOn ? this._motion.at(time) : null, isAppearing = this._motion?.opening && time - this._motion.start < 0.16;
+            this._voice.stop();
             answer.begin(time, {width: frame?.width ?? CAPSULE, height: CAPSULE, mark: this._mark, fadesIn: !frame || isAppearing, reduced, available: this._available});
         }
-        answer.write(time, text, isComplete);
+        if (!answer.write(time, text, isComplete)) return;
         const {width, height} = answer.size;
         this._face = {state: this._face?.state ?? 'ready', title: '', detail: null, isMessage: false, kind: null};
         this._motion = new Motion({start: time - 10, fromWidth: width, toWidth: width, fromHeight: height, toHeight: height, reduced});
@@ -192,6 +199,7 @@ export class Pill {
 
     leave() {
         if (!this.isOpen) return;
+        this._voice.stop();
         this._stood = this._motion.toHeight;
         if (this.answer.isOn) this._stopGrowing();
         this._motion = Motion.to(this._motion, now(), CAPSULE, {closing: true, reduced: !St.Settings.get().enable_animations});
@@ -205,6 +213,7 @@ export class Pill {
     /** At once: nothing of it is there for the first look at the screen of who asked. */
     vanish() {
         this._clock.stop();
+        this._voice.stop();
         this._cancelButtons();
         this._motion = this._frame = null;
         this._leaveAnswer();
@@ -214,9 +223,26 @@ export class Pill {
     }
 
     setLevel(level) {
-        if (this._face?.state !== 'listening') return;
-        this._level = Math.min(1, Math.max(0, Number.isFinite(level) ? level : 0));
+        if (!this.isOpen || this.answer.isOn || this.state !== 'listening') return;
+        const next = Math.min(1, Math.max(0, Number.isFinite(level) ? level : 0));
+        if (next === this._level) return;
+        this._level = next;
+        this._syncVoice();
+        if (!this._level || this._motion.reduced) this._mark.queue_repaint();
+    }
+
+    _paintVoice(time) {
+        if (!this.isOpen || !this._level || this._motion.reduced || this.state !== 'listening' || this.answer.isOn) return;
+        // Skip the extra paints on fast displays, keeping the cadence anchored across late frames.
+        const next = this._nextVoice ?? time;
+        if (time + 0.001 < next) return;
+        this._nextVoice = (time - next >= 1 / 60 ? time : next) + 1 / 60;
         this._mark.queue_repaint();
+    }
+
+    _syncVoice() {
+        if (this.state === 'listening' && this._level > 0 && !this._motion.reduced) this._voice.start();
+        else this._voice.stop();
     }
 
     // MARK: Under a question

@@ -64,17 +64,24 @@ final class AnswerPresentation {
     var targetSize: CGSize { layout.size }
 
     func write(_ text: String, isComplete: Bool, at now: TimeInterval) {
+        guard text != self.text || isComplete != self.isComplete else { return }
         let grew = !text.isEmpty && text != self.text
         if grew {
             // Words the model did not repeat (redacted on the way) start over; the usual case only adds.
             let kept = text.hasPrefix(self.text) ? self.text.count : 0
             arrivals.removeAll { $0.end > kept }
+            // The fully visible prefix needs only its last boundary, even on a long stream.
+            if let last = arrivals.lastIndex(where: { now - $0.at >= Self.wordFade }), last > 0 {
+                arrivals.removeFirst(last)
+            }
             // The first ones wait until "Pensando" is gone: two texts are never one over the other.
             arrivals.append((text.count, arrivals.isEmpty && !fadesIn ? max(now, begin + Self.titleFade * 0.8) : now))
         }
         self.text = text
         self.isComplete = isComplete
-        layout = AnswerLayout(text, isComplete: isComplete)
+        let previous = layout
+        layout = AnswerLayout(text, isComplete: isComplete, previous: previous)
+        if scroll > scrollLimit { scroll = scrollLimit }
         if reduced || (fadesIn && arrivals.count <= 1) {
             width = DobraSpring(layout.size.width, at: now)
             height = DobraSpring(layout.size.height, at: now)
@@ -82,7 +89,16 @@ final class AnswerPresentation {
             width.move(to: layout.size.width, at: now)
             height.move(to: layout.size.height, at: now)
         }
-        moves(for: DobraSpring.duration, from: now)
+        if previous.size != layout.size && !reduced {
+            moves(for: DobraSpring.duration, from: now)
+        }
+        // Appending below the clip needs neither a new spring nor a word fade on screen.
+        if grew, !reduced, let newest = arrivals.last {
+            let first = arrivals.dropLast().last?.end ?? 0
+            if layout.visibleRows(at: scroll).contains(where: { layout.rows[$0].characters.upperBound > first }) {
+                moves(for: Self.wordFade, from: newest.at)
+            }
+        }
     }
 
     func setMark(_ mark: Mark, at now: TimeInterval) {
@@ -175,7 +191,7 @@ struct AnswerPill: View {
         if let instant {
             pill(at: instant)
         } else {
-            TimelineView(.animation(minimumInterval: 1 / 120, paused: answer.settled)) { _ in
+            TimelineView(.animation(paused: answer.settled)) { _ in
                 pill(at: CACurrentMediaTime())
             }
         }
@@ -212,8 +228,7 @@ struct AnswerPill: View {
             .frame(width: frame.width, height: frame.height, alignment: .topLeading)
             .clipShape(shape)
             .overlay(shape.strokeBorder(palette.borderGradient, lineWidth: palette.borderWidth))
-            .shadow(color: palette.primaryShadowColor, radius: 16, y: 12)
-            .shadow(color: palette.secondaryShadowColor, radius: 4, y: 4)
+            .background { PillShadow(shape: shape, palette: palette).allowsHitTesting(false) }
             .opacity(frame.opacity)
             .offset(y: frame.verticalOffset)
             .padding(.top, 36 + answer.topExtension)
@@ -224,35 +239,35 @@ struct AnswerPill: View {
 
     private func words(at now: TimeInterval, palette: DobraPalette) -> some View {
         let layout = answer.layout
-        let pieces = answer.pieces(at: now)
-        // The scan goes line by line over the same characters the arrivals count.
-        var cursor = answer.text.startIndex
-        let lines = layout.lines.map { line -> AttributedString in
-            var styled = AttributedString(line)
-            guard let found = answer.text.range(of: line, range: cursor..<answer.text.endIndex) else { return styled }
-            let first = answer.text.distance(from: answer.text.startIndex, to: found.lowerBound)
-            cursor = found.upperBound
-            for piece in pieces where piece.opacity < 1 {
-                let range = piece.range.clamped(to: first..<(first + line.count))
-                guard !range.isEmpty else { continue }
-                let from = styled.index(styled.startIndex, offsetByCharacters: range.lowerBound - first)
-                let to = styled.index(from, offsetByCharacters: range.count)
-                styled[from..<to].foregroundColor = palette.primaryText.opacity(piece.opacity)
-            }
-            return styled
-        }
+        let pieces = answer.pieces(at: now).filter { $0.opacity < 1 }
+        let visible = layout.visibleRows(at: answer.scroll)
         return VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                Text(line).font(.system(size: AnswerLayout.fontSize, weight: .medium))
+            ForEach(visible, id: \.self) { index in
+                let row = layout.rows[index]
+                line(row, pieces: pieces, ink: palette.primaryText)
+                    .font(.system(size: AnswerLayout.fontSize, weight: .medium))
                     .lineLimit(1).fixedSize()
                     .frame(height: AnswerLayout.lineHeight)
             }
         }
         .foregroundStyle(palette.primaryText)
-        .offset(y: -answer.scroll)
+        .offset(y: CGFloat(visible.lowerBound) * AnswerLayout.lineHeight - answer.scroll)
         .frame(width: AnswerLayout.maximumTextWidth + 4, height: layout.visibleHeight, alignment: .topLeading)
         .clipped()
         .mask(edges)
+    }
+
+    private func line(_ row: AnswerLayout.Row, pieces: [(range: Range<Int>, opacity: Double)], ink: Color) -> Text {
+        guard pieces.contains(where: { $0.range.overlaps(row.characters) }) else { return Text(verbatim: row.text) }
+        var styled = AttributedString(row.text)
+        for piece in pieces {
+            let range = piece.range.clamped(to: row.characters)
+            guard !range.isEmpty else { continue }
+            let from = styled.index(styled.startIndex, offsetByCharacters: range.lowerBound - row.characters.lowerBound)
+            let to = styled.index(from, offsetByCharacters: range.count)
+            styled[from..<to].foregroundColor = ink.opacity(piece.opacity)
+        }
+        return Text(styled)
     }
 
     /// More text above or below fades out instead of being cut in the middle of a letter.
@@ -275,6 +290,9 @@ struct AnswerPill: View {
         }
         .frame(width: 32, height: 32)
         .shadow(color: palette.markShadowColor, radius: palette.markShadowRadius)
+        .padding(12)
+        .drawingGroup()
+        .padding(-12)
     }
 
     @ViewBuilder private func mark(_ mark: AnswerPresentation.Mark, palette: DobraPalette, at now: TimeInterval) -> some View {

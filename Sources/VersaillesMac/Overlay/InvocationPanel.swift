@@ -193,8 +193,7 @@ private struct InvocationEditor: View {
                         .clipShape(shape)
                         .background(DobraSurface(shape: shape, theme: theme))
                         .overlay(shape.strokeBorder(palette.borderGradient, lineWidth: palette.borderWidth))
-                        .shadow(color: palette.primaryShadowColor, radius: 16, y: 12)
-                        .shadow(color: palette.secondaryShadowColor, radius: 4, y: 4)
+                        .background { PillShadow(shape: shape, palette: palette).allowsHitTesting(false) }
                         .scaleEffect(x: frame.width / motion.toWidth, y: reduced ? 1 : 0.6 + 0.4 * frame.contentOpacity)
                         .opacity(frame.opacity)
 
@@ -253,7 +252,10 @@ private struct InvocationEditor: View {
                 }
                 if !talking { Spacer(minLength: 0) }
                 if talking ? !noteNeedsTheWave : model.phase == .listening && model.mode != .textOnly {
-                    levelMeter(palette: palette).transition(LiveWordsLine.oneAfterTheOther)
+                    InvocationMeter(model: model, color: palette.meterAccent, reduced: reduced)
+                        .frame(width: 39, height: 24)
+                        .accessibilityHidden(true)
+                        .transition(LiveWordsLine.oneAfterTheOther)
                 }
                 if model.offersTalk { talkButton(palette: palette) }
                 // Held, the hand is on the keys and letting go is what ends it.
@@ -338,18 +340,59 @@ private struct InvocationEditor: View {
     private var liveWidth: CGFloat {
         editorWidth - 2 * panelPadding - 32 - 12 - waveWidth - (model.listening == .held ? 0 : 28 + 12)
     }
+}
 
-    private func levelMeter(palette: DobraPalette) -> some View {
-        let level = reduced ? 0.55 : min(1, max(0, model.audioLevel))
-        return HStack(spacing: 3) {
-            ForEach(0..<7, id: \.self) { index in
-                Capsule().fill(palette.meterAccent)
-                    .frame(width: 3, height: 4 + level * (20 - Double(abs(index - 3)) * 5))
+/// Observe the audio here so a sample never lays out the words, glass or buttons again.
+struct InvocationMeter: NSViewRepresentable {
+    let model: InvocationPanelModel
+    let color: Color
+    let reduced: Bool
+
+    func makeNSView(context: Context) -> Bars { Bars(frame: .zero) }
+    func updateNSView(_ bars: Bars, context: Context) {
+        bars.update(level: reduced ? 0.55 : min(1, max(0, model.audioLevel)), color: color, reduced: reduced)
+    }
+
+    static func dismantleNSView(_ bars: Bars, coordinator: ()) { bars.stop() }
+
+    final class Bars: MarkView {
+        private let bars = (0..<7).map { _ in CALayer() }
+        private var active = false
+
+        func update(level: Double, color: Color, reduced: Bool) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if animate == nil {
+                wantsLayer = true
+                for (index, bar) in bars.enumerated() {
+                    bar.position = CGPoint(x: 1.5 + 6 * Double(index), y: 12)
+                    bar.cornerRadius = 1.5
+                    layer?.addSublayer(bar)
+                }
+                animate = { [weak self] active in
+                    self?.active = active
+                    if !active { self?.bars.forEach { $0.removeAllAnimations() } }
+                }
             }
+            let ink = NSColor(color).cgColor
+            for (index, bar) in bars.enumerated() {
+                bar.backgroundColor = ink
+                let height = 4 + level * (20 - Double(abs(index - 3)) * 5)
+                if reduced { bar.removeAllAnimations() }
+                guard bar.bounds.height != height else { continue }
+                if active && !reduced && bar.bounds.height > 0 {
+                    let change = CABasicAnimation(keyPath: "bounds.size.height")
+                    change.fromValue = bar.presentation()?.bounds.height ?? bar.bounds.height
+                    change.toValue = height
+                    change.duration = 0.18
+                    change.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    change.preferredFrameRateRange = DobraMotion.frameRate
+                    bar.add(change, forKey: "level")
+                }
+                bar.bounds.size = CGSize(width: 3, height: height)
+            }
+            CATransaction.commit()
         }
-        .frame(height: 24)
-        .animation(reduced ? nil : .easeOut(duration: 0.18), value: level)
-        .accessibilityHidden(true)
     }
 }
 

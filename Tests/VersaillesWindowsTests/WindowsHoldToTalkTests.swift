@@ -438,6 +438,39 @@ extension WindowsHoldToTalkTests {
         #expect(assembly.currentSession() == nil)
         await assembly.stop()
     }
+
+    /// Holding while a request runs opens the microphone from key down and keeps what was said; a short tap discards it.
+    @Test(.timeLimit(.minutes(1))) func holdingWhileARequestRunsKeepsSpeechAndTapDiscardsIt() async throws {
+        let tap = Bench(.init(canHold: false, requestGoesOn: true))
+        tap.shortcut(.pressed, at: 0)
+        #expect(tap.acted() == [.openInstead])
+        try await tap.isListenedTo()
+        tap.say([Int16](repeating: 12_000, count: 10))
+        tap.shortcut(.released, at: 100)
+        #expect(tap.hold.isCalledOff)
+        await tap.device.isClosed()
+        #expect(tap.microphone.heldUntil == nil)
+        tap.hold.opened()
+        #expect(tap.acted() == [.cancel])
+
+        let talk = Bench(.init(canHold: false, requestGoesOn: true))
+        talk.shortcut(.pressed, at: 0)
+        #expect(talk.acted() == [.openInstead])
+        try await talk.isListenedTo()
+        talk.say([Int16](repeating: 12_000, count: 60))
+        talk.shortcut(.released, at: 500)
+        #expect(talk.acted().isEmpty)
+        #expect(talk.hold.isSpeaking && !talk.hold.isCalledOff)
+        try await talk.isKept(until: 500)
+        talk.hold.opened()
+        #expect(talk.acted() == [.end(.talk)])
+        talk.microphone.dropTheHold()
+        await talk.microphone.closeIfUnused()
+
+        let question = Bench(.init(canHold: false, canAnswer: true, requestGoesOn: true))
+        question.shortcut(.pressed, at: 0)
+        #expect(question.acted() == [.answer])
+    }
 }
 
 extension WindowsPillTests {

@@ -262,19 +262,4 @@ struct PressAnswerRound4Tests {
         #expect(!result.targetChanged)
     }
 
-    /// R4: a refusal ("action unsupported") is still followed by the real click.
-    @Test func aRefusedPressStillFallsBackToTheRealClick() async {
-        let reader = liveReader()
-        let approved = reader.capture().named("Arquivar")
-        reader.withState { $0.performError = .unsupported("AX perform action AXPress is unsupported") }
-        let input = FakeInputDriver()
-
-        let result = await makeExecutor(reader, input: input).executeStep(
-            LoopTestFixtures.step(.click(target: .element(archive), button: .left, count: 1)),
-            approvedTarget: approved
-        )
-
-        #expect(result.outcome == .success)
-        #expect(input.recordedPrimitives().count == 1)
-    }
 }

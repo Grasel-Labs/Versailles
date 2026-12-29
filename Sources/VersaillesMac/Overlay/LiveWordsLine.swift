@@ -65,20 +65,9 @@ struct LiveWordsLine: View {
     let width: CGFloat
     let palette: DobraPalette
     let reduced: Bool
-    @State private var layout: LiveWordsLayout
+    @State private var layout = LiveWordsLayout()
 
     private var isLongNote: Bool { note.map { LiveWordsLayout.noteNeedsLines($0, width: width) } ?? false }
-
-    init(words: String, note: String?, width: CGFloat, palette: DobraPalette, reduced: Bool) {
-        self.words = words
-        self.note = note
-        self.width = width
-        self.palette = palette
-        self.reduced = reduced
-        var layout = LiveWordsLayout()
-        layout.hear(words, width: width)
-        _layout = State(initialValue: layout)
-    }
 
     /// What was written leaves first: two texts are never one over the other.
     static let oneAfterTheOther = AnyTransition.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.14).delay(0.07)),
@@ -98,10 +87,11 @@ struct LiveWordsLine: View {
                         Text(verbatim: word.text).font(.system(size: LiveWordsLayout.fontSize, weight: .medium))
                             .contentTransition(.opacity)
                             .fixedSize()
-                            .offset(x: word.x - layout.shift)
+                            .offset(x: word.x)
                             .transition(.opacity)
                     }
                 }
+                .offset(x: -layout.shift)
                 .frame(width: width, alignment: .leading)
                 .clipped()
                 .mask {
@@ -115,8 +105,9 @@ struct LiveWordsLine: View {
         .frame(width: width, height: isLongNote ? 50 : 28, alignment: .leading)
         .foregroundStyle(palette.primaryText)
         .animation(.easeOut(duration: 0.16), value: note)
-        .onChange(of: words) { _, words in
-            withAnimation(reduced ? .easeOut(duration: 0.12) : .smooth(duration: 0.24)) {
+        .onChange(of: words, initial: true) { previous, words in
+            let motion: Animation = reduced ? .easeOut(duration: 0.12) : .smooth(duration: 0.24)
+            withAnimation(previous == words ? nil : motion) {
                 layout.hear(words, width: width)
             }
         }

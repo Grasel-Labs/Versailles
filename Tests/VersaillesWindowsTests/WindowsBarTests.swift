@@ -148,8 +148,10 @@ extension WindowsPillTests {
         try await Task.sleep(for: .milliseconds(1500))
         over.letGo()
         let shown = try #require(await over.entered())
+        let question = try #require(shown, "no question came with the words")
+        #expect(question.id == over.question)
         // The clock of the messages moves in steps of 16 ms.
-        if let shown { #expect(Duration.milliseconds(shown.drawnFor) <= pressed - asked + .milliseconds(32)) }
+        #expect(Duration.milliseconds(question.drawnFor) <= pressed - asked + .milliseconds(32))
     }
 
     @Test func anEnterPressedBeforeTheQuestionWasDrawnIsToNone() async throws {

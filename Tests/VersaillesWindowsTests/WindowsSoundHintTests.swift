@@ -46,15 +46,22 @@ import VersaillesTestSupport
     }
 
     @Test func theSameWordsInSilenceShowNothing() async throws {
-        let source = Source(), shown = Locked<[String]>([])
-        let voice = CalledVoiceIO(source, soundPlaying: { false }, isRequest: { _, _ in false },
+        let source = Source(), shown = Locked<[String]>([]), (judged, judge) = AsyncStream<String>.makeStream()
+        let voice = CalledVoiceIO(source, soundPlaying: { false }, isRequest: { words, _ in
+            judge.yield(words)
+            return false
+        },
             soundHint: { _ in "nao deve aparecer" }, showSoundHint: { hint in shown.update { $0.append(hint) } })
         let events = voice.events
         let forwarding = Task { for await _ in events {} }
         voice.goOn()
         try await voice.startListening(locale: "pt-BR", format: format)
         source.say("abre o navegador")
-        try await Task.sleep(for: .milliseconds(30))
+        var questions = judged.makeAsyncIterator()
+        #expect(await questions.next() == "abre o navegador")
+        // The next final is judged only after the first one was completely handled.
+        source.say("depois")
+        #expect(await questions.next() == "depois")
         #expect(shown.value.isEmpty)
         await voice.stopListening()
         forwarding.cancel()

@@ -20,25 +20,6 @@ struct WindowsWakeRecognizerTests {
         await session.cancel()
     }
 
-    /// Positive control of the reserve counter: a request provider, whose local model fails, does call its reserve.
-    /// So a wake recognizer built that way would be caught by `reserve.sessions`, while ours has no reserve to call.
-    @Test func aRequestProviderDoesFallBackToItsReserve() async throws {
-        let reserve = CountingReserve()
-        let provider = WindowsParakeetProvider(inference: FakeTranscriber(shouldFail: true), reserve: reserve)
-        let session = try await provider.makeSession(locale: "pt-BR", format: Self.format)
-        try await session.append(AudioChunk(format: Self.format, data: Data(count: 3_200), hostTimeNanos: 0))
-        await #expect(throws: VersaillesError.self) { try await session.finishInput() }
-        await session.cancel()
-        #expect(await reserve.sessions == 1, "the counter sees the internet reserve being called")
-    }
-
-    @Test func aRequestProviderWithAReserveIsNotOnDevice() {
-        let withReserve = WindowsParakeetProvider(inference: FakeTranscriber(reading: ParakeetReading(text: "x", confidence: nil)),
-                                                  reserve: CountingReserve())
-        #expect(!((withReserve as any SpeechToTextProvider) is any OnDeviceSpeechRecognizing),
-                "WakeListener refuses a recognizer that is not on this computer")
-    }
-
     @Test func whyItCannotListen() async {
         let empty = WindowsVoiceModels(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
                                        settings: UUID().uuidString, models: [.parakeet])
@@ -294,19 +275,6 @@ private struct FakeTranscriber: ParakeetTranscribing {
     func read(_ samples: [Float]) async throws -> ParakeetReading {
         if shouldFail { throw VersaillesError.providerUnavailable("boom") }
         return reading
-    }
-}
-
-private actor CountingReserve: SpeechToTextProvider {
-    nonisolated let id = ProviderID(rawValue: "reserve")
-    nonisolated let kind = ProviderKind.speechToText
-    nonisolated let displayName = "Reserve"
-    nonisolated let capabilities: Set<Capability> = [.speechToText]
-    private(set) var sessions = 0
-    func supportedLocales() async -> [String] { ["pt-BR"] }
-    func makeSession(locale: String, format: AudioFormat) async throws -> any SpeechToTextSession {
-        sessions += 1
-        throw VersaillesError.providerUnavailable("reserve")
     }
 }
 

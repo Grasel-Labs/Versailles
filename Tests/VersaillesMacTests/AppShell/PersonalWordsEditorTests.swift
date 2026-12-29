@@ -181,7 +181,7 @@ struct PersonalWordsEditorTests {
         let report = try draft.prepare()
         #expect(report.package.errors.count == 1 && report.package.logAttachment != nil)
         var texts = [report.preview(), String(decoding: report.body, as: UTF8.self)]
-        let logs = await failures.store.existingLogFileURLs()
+        let logs = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         #expect(!logs.isEmpty)
         for url in logs { texts.append(try String(contentsOf: url, encoding: .utf8)) }
         #expect(store.saved == ["Kowalski", "Zoraide"])

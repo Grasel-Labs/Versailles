@@ -63,14 +63,14 @@ import VersaillesTestSupport
     }
 
     @Test func theLogIsOnTheComputerOnlyWhileItIsWanted() async throws {
-        let (bench, log, folder) = try await bench()
+        let (bench, _, folder) = try await bench()
         defer { bench.end(); try? FileManager.default.removeItem(at: folder) }
-        let kept = try #require(await log.existingLogFileURLs().first)
+        let kept = try #require(FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first)
         let mode = try #require(FileManager.default.attributesOfItem(atPath: kept.path)[.posixPermissions] as? Int)
         #expect(mode == 0o600, "nobody else of this computer reads it")
         await bench.settings.show()
         await bench.take("privacy.log\t0")
-        #expect(await log.existingLogFileURLs().isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
     }
 
     /// The person reads the whole text first, and what leaves is that text, once they say so.

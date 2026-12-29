@@ -83,11 +83,14 @@ struct DobraPalette: Sendable {
         usesDarkInks ? 3 : 6
     }
 
-    var meterGradient: LinearGradient {
-        let colors: [Color] = usesDarkInks
+    var meterColors: [Color] {
+        usesDarkInks
             ? [Color(dobra: 0x0e47b0), Color(dobra: 0x176ae0), Color(dobra: 0x2382eb)]
             : [.white, .reflection, Color(dobra: 0x7096ff)]
-        return LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
+    }
+
+    var meterGradient: LinearGradient {
+        LinearGradient(colors: meterColors, startPoint: .top, endPoint: .bottom)
     }
 
     var meterAccent: Color {

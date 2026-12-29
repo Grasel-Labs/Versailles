@@ -32,7 +32,8 @@ struct TheRightPostTests {
         #expect(await session.page.pressed == [])
     }
 
-    @Test(arguments: ["Responde o post da Joana: que lindo", "Comenta no post da Joana: que lindo", "Reply to Joana's post: so nice"])
+    @Test(arguments: ["Responde o post da Joana: que lindo", "Comenta no post da Joana: que lindo", "Reply to Joana's post: so nice",
+                      "Comenta que lindo no post da Joana", "Responde a Joana: que lindo", "Comment so nice on Joana's post"])
     func aReplyToSomebodyElseAsks(_ text: String) async {
         let session = Session(answers: .deny(), model: "reply.1")
         await session.say(text, .shortcut)
@@ -90,14 +91,6 @@ struct TheRightPostTests {
         let session = Session(answers: .deny(), model: "repost.1")
         await session.say(text, origin)
         #expect(await session.overlay.confirmationRequests.map(\.summary) == [Self.asked("Davi Rocha")])
-        #expect(await session.page.pressed == [])
-    }
-
-    @Test(arguments: ["Comenta que lindo no post da Joana", "Responde a Joana: que lindo", "Comment so nice on Joana's post"])
-    func aReplyInOtherWordsAsksToo(_ text: String) async {
-        let session = Session(answers: .deny(), model: "reply.1")
-        await session.say(text, .shortcut)
-        #expect(await session.overlay.confirmationRequests.map(\.summary) == [Self.asked("Davi Rocha", ItemRequest(action: .comment), opens: true)])
         #expect(await session.page.pressed == [])
     }
 

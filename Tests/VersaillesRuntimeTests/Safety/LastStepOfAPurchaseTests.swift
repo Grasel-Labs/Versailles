@@ -326,23 +326,17 @@ struct LastStepOfAPurchaseTests {
 
     // MARK: Choosing on the way there
 
-    @Test(arguments: ["Aumentar quantidade", "Increase quantity", "Parcelar em 3x", "Em até 12x", "Visa •••• 4242", "Mastercard final 4242", "Dinheiro", "Outro meio de pagamento", "Receber amanhã R$ 9,90"])
+    @Test(arguments: [
+        "Aumentar quantidade", "Increase quantity", "Parcelar em 3x", "Em até 12x", "Visa •••• 4242", "Mastercard final 4242", "Dinheiro", "Outro meio de pagamento", "Receber amanhã R$ 9,90",
+        "No, continue without insurance", "Booking details", "Reservation details",
+        "Ir para o pagamento R$ 299,90", "Continuar para o pagamento R$ 90,00", "Ir para o carrinho R$ 299,90", "Continue to payment · $29.90",
+    ])
     func quantityAndTheWayToPayDoNot(_ name: String) async {
         for place in [ButtonsOfAPurchase.Place.checkout, .page] { #expect(await Self.at(name, place, Self.paidWith) == .runs, "\(place)") }
     }
 
     @Test func installmentsAtABankAsk() async {
         #expect(await Self.at("Parcelar em 12x", .bank, Self.paidWith) == .pays)
-    }
-
-    @Test(arguments: ["No, continue without insurance", "Booking details", "Reservation details"])
-    func aPlainNoAndTheDetailsDoNot(_ name: String) async {
-        for place in [ButtonsOfAPurchase.Place.checkout, .page] { #expect(await Self.at(name, place, Self.paidWith) == .runs, "\(place)") }
-    }
-
-    @Test(arguments: ["Ir para o pagamento R$ 299,90", "Continuar para o pagamento R$ 90,00", "Ir para o carrinho R$ 299,90", "Continue to payment · $29.90"])
-    func thePricedStepThereDoesNot(_ name: String) async {
-        for place in [ButtonsOfAPurchase.Place.checkout, .page] { #expect(await Self.at(name, place, Self.paidWith) == .runs, "\(place)") }
     }
 
     @Test func aPricedStartStillAsks() async {

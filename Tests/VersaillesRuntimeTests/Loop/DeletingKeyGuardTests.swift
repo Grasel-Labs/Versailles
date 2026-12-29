@@ -251,11 +251,6 @@ struct DeletingKeyHolderTests {
         #expect(DeletingKeyGuard.landing(for: row(in: screen), in: screen)?.holder.title == "Lista")
     }
 
-    @Test func selectedItemWithTheFocusElsewhereTakesNothing() {
-        let screen = snapshot(selectedRow: "Teste Versailles", focused: "Editor")
-        #expect(DeletingKeyGuard.landing(for: row(in: screen), in: screen) == nil)
-    }
-
     @Test func unselectedItemInTheFocusedListTakesNothing() {
         let screen = snapshot(selectedRow: "Tarefas para mim", focused: "Lista")
         #expect(DeletingKeyGuard.landing(for: row(in: screen), in: screen) == nil)

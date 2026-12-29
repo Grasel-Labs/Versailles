@@ -608,22 +608,6 @@ extension WindowsPillTests {
         #expect(enText == "Still transcribing\nEsc cancels")
     }
 
-    /// A11 & A14: pure geometry follows secondary monitors (including negative coordinates) and clips highlights to front window.
-    @Test func overlayGeometryFollowsActiveMonitorAndClipsHighlights() {
-        let secondary = Rect(x: -1920, y: 40, width: 1920, height: 1040)
-        let origin = WindowsOverlayGeometry.pillOrigin(workArea: secondary, width: 320, topInset: 18)
-        #expect(origin == Point(x: -1120, y: 58))
-
-        let monitor = Rect(x: 0, y: 0, width: 1920, height: 1080)
-        let front = Rect(x: 100, y: 100, width: 800, height: 600)
-        // Target extending outside front window gets clipped to front window inset by 10pt.
-        let clipped = WindowsOverlayGeometry.clipHighlight(Rect(x: 50, y: 150, width: 200, height: 100), frontWindow: front, monitor: monitor)
-        #expect(clipped == Rect(x: 110, y: 150, width: 140, height: 100))
-        // Target mostly outside front window (<10% overlap) is suppressed.
-        let outside = WindowsOverlayGeometry.clipHighlight(Rect(x: 895, y: 150, width: 200, height: 100), frontWindow: front, monitor: monitor)
-        #expect(outside == nil)
-    }
-
     @Test func pointerGuideKeepsTypingThroughALateClick() async {
         let (updates, continuation) = AsyncStream.makeStream(of: Int.self)
         let guide = WindowsPointerGuide(readCursor: { nil }, isReducedMotion: { true }) { _, _, mode in

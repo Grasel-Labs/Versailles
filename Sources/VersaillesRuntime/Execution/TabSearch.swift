@@ -88,7 +88,7 @@ public struct TabSearch: Sendable {
     public static let titles = ["Search Tabs", "Pesquisar guias", "Pesquisar separadores"]
 
     static let step = Duration.milliseconds(10)
-    static let fieldLimit = Duration.milliseconds(600)
+    static let fieldLimit = Duration.milliseconds(1_500)
     static let listLimit = Duration.milliseconds(500)
     static let listQuiet = Duration.milliseconds(60)
     /// A list that keeps what it had may not have been narrowed yet.
@@ -165,7 +165,7 @@ public struct TabSearch: Sendable {
         let fieldDeadline = clock.now() + Self.fieldLimit
         while true {
             try Task.checkCancellation()
-            if let focus = await surface.focus(in: app), wasOpen || focus.id != before?.id {
+            if clock.now() < fieldDeadline, let focus = await surface.focus(in: app), wasOpen || focus.id != before?.id {
                 if Self.isSearchField(focus) {
                     field = focus
                     report.opened = true
@@ -179,8 +179,11 @@ public struct TabSearch: Sendable {
             try await clock.sleep(Self.step)
         }
         guard let opened = field else {
-            // Something else took the focus: it is closed. Nothing moved: no Escape for whatever is in front.
-            if other != nil, await surface.isInFront(app) { try await send(.press(Self.key("escape"))) }
+            // Something else took the focus, or the field came only after the wait: it is closed. Nothing moved: no
+            // Escape for whatever is in front.
+            let later = await surface.focus(in: app)
+            let moved = other != nil || later.map { $0.id != before?.id } ?? false
+            if moved, await surface.isInFront(app) { try await send(.press(Self.key("escape"))) }
             return .noField
         }
         guard !list.isEmpty else { return .noList }

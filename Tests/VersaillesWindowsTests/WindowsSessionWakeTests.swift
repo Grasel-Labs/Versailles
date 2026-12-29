@@ -34,6 +34,19 @@ struct WindowsSessionWakeTests {
         // The end of the request is told to the listening a moment after it.
         await waitWhile { await !assembly.wakeIsAtRest() }
         #expect(await assembly.wakeIsAtRest())
+        let controller = try #require(assembly.wakeOnMainForTest.controller)
+        #expect(!assembly.wakeStateForTest().idle)
+        #expect(assembly.wakeStateForTest().observing)
+        var listening: WakeListeningState?
+        await waitWhile {
+            guard let listener = controller.listenerForTesting else { return true }
+            let state = await listener.state
+            if state == .busy { return true }
+            listening = state
+            return false
+        }
+        let state = try #require(listening, "the listening for the name did not come back")
+        expectTheListeningCameBack(state, "the listening for the name did not come back")
         await assembly.stop()
     }
 
@@ -152,7 +165,32 @@ struct WindowsSessionWakeTests {
         }
         await waitWhile { assembly.wakeStateForTest().busy }
         #expect(!assembly.wakeStateForTest().busy)
+        let controller = try #require(assembly.wakeOnMainForTest.controller)
+        var listening: WakeListeningState?
+        await waitWhile {
+            guard let listener = controller.listenerForTesting else { return true }
+            let state = await listener.state
+            if state == .busy { return true }
+            listening = state
+            return false
+        }
+        let state = try #require(listening, "the listening for the name did not come back")
+        #expect(!assembly.wakeStateForTest().idle)
+        #expect(assembly.wakeStateForTest().observing)
+        if nothingSaid {
+            // Without a previous window, requestDismissed only leaves the listener dormant.
+            #expect(state == .dormant)
+        } else {
+            expectTheListeningCameBack(state, "after a request the listening did not come back")
+        }
         await assembly.stop()
+    }
+
+    private func expectTheListeningCameBack(_ state: WakeListeningState, _ message: String) {
+        switch state {
+        case .followUp, .dormant: break
+        default: Issue.record("\(message): \(state)")
+        }
     }
 
     @MainActor private func makeAssembly(_ microphone: AgentTestAudioInput, overlay: (any Overlay)? = nil) -> WindowsSessionAssembly {

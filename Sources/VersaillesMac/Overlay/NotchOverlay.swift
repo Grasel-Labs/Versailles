@@ -34,7 +34,6 @@ public final class NotchOverlay: Overlay {
     private var actionHoldDeadline: ContinuousClock.Instant?
     private var pendingAfterAction: PendingAfterAction?
     private var finishingSession = false
-    private var flight: Task<Void, Never>?
     private var motion: DobraMotion? {
         didSet {
             if oldValue == nil, motion != nil { appeared() }
@@ -93,6 +92,21 @@ public final class NotchOverlay: Overlay {
         self.actionHoldDuration = actionHoldDuration
         self.onStop = onStop
         self.onRetry = onRetry
+        // Pay for the first SwiftUI layout before the drop starts, without ordering a window on screen.
+        if NSApp != nil, let layout = DobraLayout.current {
+            let width = AgentState.listening.pillWidth
+            let still = PillSignals()
+            still.settled = true
+            let motion = DobraMotion(start: 0, fromWidth: width, toWidth: width, opening: false, closing: false, reduced: true)
+            let view = DobraPill(state: .listening, detail: nil, controls: .stop, motion: motion, signals: still)
+            pill.prepare(view, in: layout.panelFrame(width: width + 96, height: 92 + motion.fromHeight))
+            pill.contentView?.layoutSubtreeIfNeeded()
+            // Warm the first button layout off screen too. The action is installed only after the spring.
+            let stop = DobraButtons(controls: .stop, initiallyVisible: true) { _ in }
+            let frame = layout.controlsFrame(pillWidth: width, controlsWidth: PillControls.stop.width, centerY: 64)
+            buttons.prepare(stop, in: frame)
+            buttons.contentView?.layoutSubtreeIfNeeded()
+        }
         if let audioLevels {
             audio = Task { [weak self] in
                 for await level in audioLevels { self?.updateAudioLevel(level) }
@@ -109,7 +123,6 @@ public final class NotchOverlay: Overlay {
         actionHoldTask?.cancel()
         audio?.cancel()
         transition?.cancel()
-        flight?.cancel()
         for task in observers { task.cancel() }
         Task { @MainActor [pill, buttons, target, pointer] in
             for panel in [pill, buttons, target, pointer] { panel.dismiss() }
@@ -482,7 +495,8 @@ public final class NotchOverlay: Overlay {
         let reduced = reduceMotion()
         if reduced, !isComplete { return }
         let now = CACurrentMediaTime()
-        if answer == nil {
+        let opening = answer == nil
+        if opening {
             cancelActionHold()
             cancelErrorExpiry()
             clearMarks()
@@ -499,14 +513,16 @@ public final class NotchOverlay: Overlay {
             controls = .none
         }
         guard let answer else { return }
+        let wasStill = answer.settled
         answer.write(text, isComplete: isComplete, at: now)
         // The next state starts from the size this one has.
         motion = DobraMotion(start: now - 10, fromWidth: answer.targetSize.width, toWidth: answer.targetSize.width,
                              opening: false, closing: false, reduced: reduced)
-        placeAnswer()
-        stopTimelineWhenStill(answer)
+        // The panel has a fixed frame. Screen changes have their own observer.
+        if opening || isComplete { placeAnswer() }
+        // A running task already checks the latest deadline when it wakes.
+        if opening || (wasStill && !answer.settled) { stopTimelineWhenStill(answer) }
         guard isComplete else { return }
-        installAnswerPointer(answer)
         watchEscape()
         // Spoken by VoiceOver once and whole, never word by word.
         AccessibilityNotification.Announcement(text).post()
@@ -534,7 +550,7 @@ public final class NotchOverlay: Overlay {
         } else {
             pill.display(AnswerPill(answer: answer), in: raised)
         }
-        if answer.isComplete { installAnswerPointer(answer) }
+        if answer.isComplete { installAnswerPointer(answer, layout: layout) }
     }
 
     private func stopTimelineWhenStill(_ answer: AnswerPresentation) {
@@ -547,8 +563,7 @@ public final class NotchOverlay: Overlay {
         }
     }
 
-    private func installAnswerPointer(_ answer: AnswerPresentation) {
-        guard let layout = screenLayout() else { return }
+    private func installAnswerPointer(_ answer: AnswerPresentation, layout: DobraLayout) {
         let size = answer.targetSize
         let frame = CGRect(x: layout.anchor.x - size.width / 2, y: layout.anchor.y - 36 - size.height,
                            width: size.width, height: size.height)
@@ -760,7 +775,6 @@ public final class NotchOverlay: Overlay {
     }
 
     public func showPointerIntent(at point: Point) async {
-        flight?.cancel()
         pointer.dismiss()
         signals.pointing = false
         guard let top = NSScreen.screens.first?.frame.maxY else { return }
@@ -773,23 +787,38 @@ public final class NotchOverlay: Overlay {
         }
         signals.pointing = true
         let frame = CGRect(x: start.x - 10, y: start.y - 44, width: 48, height: 54)
-        pointer.display(DobraPointer(), in: frame)
-        guard start != end else { return }
-        flight = Task { [weak self] in
-            let began = CACurrentMediaTime()
-            while !Task.isCancelled {
-                let t = DobraMotion.ease((CACurrentMediaTime() - began) / 1.13)
-                let arc = sin(.pi * t)
-                self?.pointer.setFrameOrigin(CGPoint(x: frame.minX + (end.x - start.x) * t + 55 * arc,
-                                                     y: frame.minY + (end.y - start.y) * t + 25 * arc))
-                if t >= 1 { break }
-                try? await Task.sleep(for: .milliseconds(16))
-            }
+        guard start != end else {
+            pointer.display(DobraPointer(), in: frame)
+            return
         }
+
+        // As in AzougueCursor, move the drawing in one stationary panel. The arc bows up and to the right.
+        let dx = end.x - start.x, dy = end.y - start.y
+        var bounds = frame.union(frame.offsetBy(dx: dx, dy: dy))
+        bounds.size.width += 55
+        bounds.size.height += 25
+        let canvas = NSView(frame: CGRect(origin: .zero, size: bounds.size))
+        canvas.wantsLayer = true
+        let arrow = NSHostingView(rootView: DobraPointer())
+        arrow.sizingOptions = []
+        arrow.frame = frame.offsetBy(dx: dx - bounds.minX, dy: dy - bounds.minY)
+        arrow.wantsLayer = true
+        canvas.addSubview(arrow)
+        pointer.display(canvas, in: bounds)
+        let travel = CAKeyframeAnimation(keyPath: "position")
+        travel.isAdditive = true
+        travel.duration = 1.13
+        travel.preferredFrameRateRange = DobraMotion.frameRate
+        let steps = Int(ceil(travel.duration * Double(DobraMotion.frameRate.maximum)))
+        travel.values = (0...steps).map { step in
+            let t = DobraMotion.ease(Double(step) / Double(steps))
+            let arc = sin(.pi * t)
+            return CGPoint(x: dx * (t - 1) + 55 * arc, y: dy * (t - 1) + 25 * arc)
+        }
+        arrow.layer?.add(travel, forKey: "travel")
     }
 
     private func clearMarks() {
-        flight?.cancel()
         signals.pointing = false
         target.dismiss()
         pointer.dismiss()

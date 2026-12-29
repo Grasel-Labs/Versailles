@@ -4,6 +4,10 @@ import VersaillesRuntime
 
 /// Settings section for selecting the Dobra pill visual theme with immediate persistence.
 struct PillThemePicker: View {
+    @Binding var ready: Bool
+    @Environment(\.mareVisible) private var visible
+    let reduced: Bool
+    @State private var previews = 0
     @AppStorage(PillThemeSettings.themeKey) private var storedTheme = PillThemeSettings.defaultTheme.rawValue
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -38,7 +42,12 @@ struct PillThemePicker: View {
                             }
                             .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 12)
-                            PillThemePreview(theme: theme)
+                            Color.clear.frame(width: 146, height: 48)
+                                .overlay {
+                                    if reduced || PillTheme.allCases.prefix(previews).contains(theme) {
+                                        PillThemePreview(theme: theme)
+                                    }
+                                }
                                 .accessibilityHidden(true)
                         }
                         .padding(12)
@@ -61,6 +70,14 @@ struct PillThemePicker: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+        .background {
+            // Keep the cards in place during the turn, then mount at most one glass sample per frame.
+            if visible && ready && !reduced && previews < PillTheme.allCases.count {
+                TimelineView(.animation) { frame in
+                    Color.clear.onChange(of: frame.date) { previews += 1 }
+                }
+            }
         }
     }
 }

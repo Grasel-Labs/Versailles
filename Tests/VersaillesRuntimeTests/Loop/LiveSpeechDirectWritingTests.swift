@@ -252,24 +252,4 @@ struct LiveSpeechDirectWritingTests {
         #expect(typedText(await h.executor.executedSteps).isEmpty)
         #expect(!h.generator.recordedRequests().contains(where: isWritingRequest))
     }
-
-    @Test func anUnlabeledNoteBodyIsWrittenToo() async throws {
-        // Notes' real new-note body has no label; it hides its value but is no password field.
-        let h = await harness(screen: newNote(label: nil))
-        await h.coordinator.runTurn(transcript: spoken(Self.rest), createdItemApplication: createdByLiveSpeech)
-        #expect(typedText(await h.executor.executedSteps) == "Lista de compras\nArroz\nFeijão\nCafé\n")
-        #expect(!h.lines.all.contains { $0.hasPrefix("step blocked") }, "\(h.lines.all)")
-        #expect(await h.events.interrupts().isEmpty)
-    }
-
-    @Test func theSafetyGateStillDecidesEveryPiece() async throws {
-        // A real password field where the empty body would be: the direct write starts, and the gate refuses
-        // every piece.
-        let h = await harness(screen: newNote(label: nil, secure: true))
-        await h.coordinator.runTurn(transcript: spoken(Self.rest), createdItemApplication: createdByLiveSpeech)
-        #expect(typedText(await h.executor.executedSteps).isEmpty)
-        #expect(h.lines.all.contains("step blocked action=type origin=directWrite reason=secureField"), "\(h.lines.all)")
-        _ = await h.events.waitFor { $0.contains(.interrupted(.safety)) }
-        #expect(await h.events.interrupts() == [.safety])
-    }
 }

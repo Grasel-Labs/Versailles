@@ -153,6 +153,8 @@ struct CutRoundsReviewTests {
         let result = await run(wanted, latency: latency) { tick in S.conversations { _ in "há \(tick + 2) min" } }
         print("ROUNDS twelve rows latency=\(latency) steps=\(result.steps.count) calls=\(result.calls) model-seconds=\(result.seconds) message=\(result.message ?? "-")")
         #expect(result.steps == wanted)
+        #expect(result.seconds < Double(wanted.count) * latency, "model-seconds: \(result.seconds)")
+        #expect(result.calls < wanted.count, "calls: \(result.calls)")
     }
 
     /// The same, when the model reads in the history that it already waited and does not wait again.
@@ -207,6 +209,7 @@ struct CutRoundsReviewTests {
             })
         }
         print("ROUNDS field+button steps=\(result.steps.count) calls=\(result.calls)")
+        #expect(result.steps == wanted)
         #expect(result.calls == 1)
     }
 }

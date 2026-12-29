@@ -120,7 +120,9 @@ public struct ChatGPTSignIn: Sendable {
         if newAccount {
             // Reuse a pending client ID if a previous switch failed before completing, so retries
             // do not mint extra registrations at OpenAI. Never leak hints from the active account.
-            registration = ChatGPTRegistration(hostID: registration.hostID, clientID: registration.pendingClientID)
+            registration = ChatGPTRegistration(
+                hostID: registration.hostID, clientID: registration.pendingClientID, needsConsent: registration.needsConsent
+            )
         }
 
         var fields: [(String, String)] = [
@@ -140,8 +142,8 @@ public struct ChatGPTSignIn: Sendable {
         } else {
             if let email = registration.email { fields.append(("login_hint", email)) }
             if let tokens = try await session.tokens() { fields.append(("id_token_hint", tokens.identity.reveal())) }
-            if registration.needsConsent { fields.append(("prompt", "consent")) }
         }
+        if registration.needsConsent { fields.append(("prompt", "consent")) }
         var components = URLComponents(url: client.endpoints.authorize, resolvingAgainstBaseURL: false)
         components?.percentEncodedQuery = ChatGPTTokenClient.formEncoded(fields)
         guard let url = components?.url else { throw ChatGPTSignInError.invalidResponse }
@@ -165,8 +167,12 @@ public struct ChatGPTSignIn: Sendable {
         if let error = fields["error"] {
             guard error == "access_denied" else { throw ChatGPTSignInError.exchangeFailed }
             if registration.clientID != nil {
-                registration.needsConsent = true
-                try await session.save(registration)
+                if attempt.isNewAccount {
+                    try await markStoredNeedsConsent(hostID: registration.hostID)
+                } else {
+                    registration.needsConsent = true
+                    try await session.save(registration)
+                }
             }
             throw ChatGPTSignInError.declined
         }
@@ -215,10 +221,13 @@ public struct ChatGPTSignIn: Sendable {
             registration.email = identity.email
             registration.needsConsent = !scopes.contains(ChatGPTEndpoints.planUseScope)
             registration.pendingClientID = nil
-            try await session.save(registration)
-            guard !registration.needsConsent else { throw ChatGPTSignInError.planUseNotGranted }
+            if registration.needsConsent {
+                // Keep the account already shown intact, and only remember that consent is needed.
+                try await markStoredNeedsConsent(hostID: registration.hostID)
+                throw ChatGPTSignInError.planUseNotGranted
+            }
             try Task.checkCancellation()
-            try await session.save(ChatGPTTokens(
+            try await session.saveSignedIn(registration: registration, tokens: ChatGPTTokens(
                 clientID: clientID, access: response.access, refresh: refresh, identity: idToken,
                 scopes: scopes, expiresAt: verifier.now() + response.lifetime
             ))
@@ -230,6 +239,13 @@ public struct ChatGPTSignIn: Sendable {
             _ = await Task { await session.revoke(refresh, clientID: clientID) }.value
             throw error
         }
+    }
+
+    /// Keeps the stored account as it is and only asks for consent on the next attempt.
+    private func markStoredNeedsConsent(hostID: String) async throws {
+        var stored = try await session.registration() ?? ChatGPTRegistration(hostID: hostID)
+        stored.needsConsent = true
+        try await session.save(stored)
     }
 
     private static func clientID(saved: String?, returned: String?) throws -> String {

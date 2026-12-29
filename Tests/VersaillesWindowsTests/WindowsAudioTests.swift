@@ -2,7 +2,11 @@ import Foundation
 import Testing
 import VersaillesCore
 import VersaillesPlatform
+#if canImport(VersaillesLinux)
+@testable import VersaillesLinux
+#else
 @testable import VersaillesWindows
+#endif
 
 /// The sound of the app with devices of the test: none of these opens a microphone or plays anything.
 @Suite("the microphone and the speakers of Windows", .serialized)

@@ -14,13 +14,20 @@ struct AnswerLayout: Equatable {
     static let leading: CGFloat = 58
     static let trailing: CGFloat = 24
 
-    let lines: [String]
+    struct Row: Equatable {
+        let text: String
+        let characters: Range<Int>
+        let width: CGFloat
+    }
+
+    let rows: [Row]
+    var lines: [String] { rows.map(\.text) }
     let widestLine: CGFloat
 
     static func font() -> NSFont { .systemFont(ofSize: fontSize, weight: .medium) }
 
     /// `isComplete`: nothing else comes, so a last line with one short word may borrow the word before it.
-    init(_ text: String, isComplete: Bool, maximumWidth: CGFloat = Self.maximumTextWidth) {
+    init(_ text: String, isComplete: Bool, maximumWidth: CGFloat = Self.maximumTextWidth, previous: AnswerLayout? = nil) {
         let attributes: [NSAttributedString.Key: Any] = [.font: Self.font()]
         let string = text as NSString
         let typesetter = CTTypesetterCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
@@ -51,14 +58,34 @@ struct AnswerLayout: Equatable {
                 }
             }
         }
-        lines = ranges.map { string.substring(with: $0).trimmingCharacters(in: .whitespacesAndNewlines) }
-        widestLine = ranges.map(width).max() ?? 0
+        // Keep the original character positions, including spaces and paragraph breaks.
+        // Only a changed line needs a new width. A correction or final rebalance can change more than one.
+        var offset = 0
+        rows = ranges.enumerated().map { index, range in
+            let raw = string.substring(with: range)
+            let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let first = offset + raw.prefix(while: \.isWhitespace).count
+            offset += raw.count
+            let characters = first..<(first + line.count)
+            if let previous, index < previous.rows.count {
+                let old = previous.rows[index]
+                if old.characters == characters, old.text == line { return old }
+            }
+            return Row(text: line, characters: characters, width: width(range))
+        }
+        widestLine = rows.map(\.width).max() ?? 0
     }
 
-    var scrolls: Bool { lines.count > Self.maximumLines }
-    var textHeight: CGFloat { CGFloat(lines.count) * Self.lineHeight }
+    func visibleRows(at scroll: CGFloat) -> Range<Int> {
+        let first = min(rows.count, max(0, Int(floor(scroll / Self.lineHeight))))
+        let last = Int(ceil((scroll + visibleHeight) / Self.lineHeight))
+        return first..<min(rows.count, max(first, last))
+    }
+
+    var scrolls: Bool { rows.count > Self.maximumLines }
+    var textHeight: CGFloat { CGFloat(rows.count) * Self.lineHeight }
     /// The part of the text the pill shows at once.
-    var visibleHeight: CGFloat { CGFloat(min(max(1, lines.count), Self.maximumLines)) * Self.lineHeight }
+    var visibleHeight: CGFloat { CGFloat(min(max(1, rows.count), Self.maximumLines)) * Self.lineHeight }
     var size: CGSize {
         CGSize(width: max(150, Self.leading + widestLine + Self.trailing),
                height: visibleHeight + Self.singleLineHeight - Self.lineHeight)

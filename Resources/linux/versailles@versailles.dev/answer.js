@@ -139,11 +139,15 @@ export class Answer {
     }
 
     write(now, text, isComplete) {
+        if (text && text === this._written && isComplete === this._isComplete) return false;
+        const previous = this._written ? this.size : null;
         if (text !== this._written) {
             // Words that did not come again start over. The usual case only adds.
             const kept = text.startsWith(this._written) ? this._written.length : 0;
             if (!kept) this._scroll.vadjustment.value = 0;
             this._arrivals = this._arrivals.filter(({end}) => end <= kept);
+            // Keep one boundary for the visible prefix and every word that can still fade.
+            while (this._arrivals.length > 1 && now - this._arrivals[1].at >= WORD) this._arrivals.shift();
             // The first ones wait until the word of before is gone: two texts are never one over the other.
             this._arrivals.push({end: text.length, at: !this._arrivals.length && !this._fadesIn ? Math.max(now, this._begin + TITLE * 0.8) : now});
         }
@@ -158,10 +162,14 @@ export class Answer {
             this._width.move(width, now);
             this._height.move(height, now);
         }
-        this._moves(Spring.LASTS, now);
+        if (!this._reduced) {
+            if (!previous || width !== previous.width || height !== previous.height) this._moves(Spring.LASTS, now);
+            else if (this._arrivals.length) this._moves(WORD, this._arrivals.at(-1).at);
+        }
         this.button.set({visible: isComplete, reactive: isComplete, accessible_name: text});
         this.button.set_position(0, 0);
         this.button.set_size(width, height);
+        return true;
     }
 
     /** The mark at the left: the ribbon, `copy` under the pointer and `copied` once it was. */
@@ -230,7 +238,14 @@ export class Answer {
             const space = above.row.trimEnd().lastIndexOf(' '), kept = above.row.slice(0, space + 1), moved = above.row.slice(space + 1) + last.row;
             if (space > 0 && wide(moved) <= this._room && wide(kept) >= wide(moved)) rows = [...rows.slice(0, -2), {row: kept, at: above.at}, {row: moved, at: above.at + kept.length}];
         }
-        this._rows = rows.map(({row, at: from}) => ({text: row.trim(), at: from + (row.length - row.trimStart().length)}));
+        // Pango needs offsets in the displayed UTF-8 label, not the original untrimmed text.
+        let offset = 0;
+        this._rows = rows.map(({row, at: from}) => {
+            const text = row.trim(), byteStart = offset;
+            offset += bytes(text) + 1;
+            return {text, at: from + (row.length - row.trimStart().length), byteStart};
+        });
+        this._byteCount = Math.max(0, offset - 1);
         this._widest = Math.ceil(Math.max(0, ...this._rows.map(row => wide(row.text))));
         const shown = Math.min(Math.max(1, this._rows.length), MOST_LINES) * LINE, scrolls = this._rows.length > MOST_LINES;
         this._text.text = this._rows.map(row => row.text).join('\n');
@@ -251,22 +266,21 @@ export class Answer {
             looks.insert(look);
         };
         // The shell enlarges the letters for the screen by itself, but not a height given in pixels: at 200% the lines went one over the other.
-        put(Pango.attr_line_height_new_absolute(LINE * this._text.get_resource_scale() * Pango.SCALE), 0, bytes(this._text.text));
+        put(Pango.attr_line_height_new_absolute(LINE * this._text.get_resource_scale() * Pango.SCALE), 0, this._byteCount);
         let start = 0;
         this._isInked = true;
         for (const {end, at} of this._arrivals) {
             const seen = this._reduced ? 1 : ease((now - at) / WORD);
             if (seen < 1) {
                 this._isInked = false;
-                let before = 0;
                 for (const row of this._rows) {
+                    if (row.at >= end) break;
                     const from = Math.max(start, row.at) - row.at, to = Math.min(end, row.at + row.text.length) - row.at;
                     if (from < to) {
-                        const [first, last] = [from, to].map(place => before + bytes(row.text.slice(0, place)));
+                        const [first, last] = [from, to].map(place => row.byteStart + bytes(row.text.slice(0, place)));
                         put(Pango.attr_foreground_new(r * 257, g * 257, b * 257), first, last);
                         put(Pango.attr_foreground_alpha_new(Math.max(1, Math.round(65535 * seen))), first, last);
                     }
-                    before += bytes(row.text) + 1;
                 }
             }
             start = end;

@@ -92,6 +92,26 @@ public final class NextOpening {
         }
     }
 
+    /// The request under way stops, and a held shortcut opens in its place once that session ends.
+    public func replaceRequest(replaces current: AnyObject?, stop: @escaping @MainActor () -> Void,
+                               gaveUp: @escaping @MainActor () -> Void = {},
+                               listen: @escaping @MainActor () -> Void) {
+        guard replacing == nil else { return }
+        replacements += 1
+        let number = replacements
+        replacing = (number, gaveUp)
+        stop()
+        guard let current else {
+            replacing = nil
+            return listen()
+        }
+        next = (current, { [self] in
+            guard replacing?.number == number else { return }
+            replacing = nil
+            listen()
+        })
+    }
+
     private func giveUp(_ number: Int, held: Bool) {
         guard let replacing, replacing.number == number else { return }
         self.replacing = nil

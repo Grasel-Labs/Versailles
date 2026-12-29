@@ -57,7 +57,7 @@ struct FailureLogStoreTests {
             )
         }
 
-        let urls = await store.existingLogFileURLs()
+        let urls = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         #expect(urls.count == 3)
         for url in urls {
             let size = try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int

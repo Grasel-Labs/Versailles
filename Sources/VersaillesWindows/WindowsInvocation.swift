@@ -83,11 +83,14 @@ public final class WindowsInvocation: @unchecked Sendable {
     func situation(isTaken: Bool = false) -> WindowsHoldToTalk.Situation {
         let now = now.withLock { $0 }, hears = assembly.hearsSpeech, isAsked = isAsked(now)
         let overTyping = now.field.isBlank && now.state != .listening
-        // The voice test has what is pressed at rest, and so has the test of the name. A question, or a request that goes on, keeps its
-        // shortcut.
-        return .init(canHold: hears && isFree(now) && (now.field == .gone || overTyping), tapCloses: overTyping,
+        let free = isFree(now)
+        let requestGoesOn = hears && !free && !isAsked && now.state != .awaitingConfirmation
+            && now.state != .listening && (now.field == .gone || overTyping)
+        // The voice test has what is pressed at rest, and so has the test of the name. A question keeps its shortcut.
+        return .init(canHold: hears && free && (now.field == .gone || overTyping), tapCloses: overTyping,
                      canAnswer: isAsked && assembly.hearsAnswers, answerWaits: now.answerWaits,
-                     isTaken: (isTaken || now.field == .gone && assembly.testsTheName) && now.state.isResting)
+                     isTaken: (isTaken || now.field == .gone && assembly.testsTheName) && now.state.isResting,
+                     requestGoesOn: requestGoesOn)
     }
 
     /// Nothing goes on, or only the reading of a reply, which gives way to who speaks: the session still thinks until it was read.
@@ -119,20 +122,20 @@ public final class WindowsInvocation: @unchecked Sendable {
         case .open:
             limits?.pressed()
             host.showInvocation(focusVoice: true)
+            onShortcut { [self] in await openHeld() }
+        case .openInstead:
+            limits?.pressed()
+            host.showInvocation(focusVoice: true)
             onShortcut { [self] in
                 guard let keys else { return }
-                let listens = await assembly.listenForTheBar(held: true, inTurn: { [assembly] in
-                    // One that was stopped before this began, and is still ending, says nothing of what is said now.
-                    let before = await assembly.currentSession()?.wasStopped == true
-                    if await keys.waits(for: $0) {
-                        let isStopped = await assembly.currentSession()?.wasStopped == true
-                        return keys.isStillWanted(wasStopped: isStopped && !before)
-                    }
-                    // Still said, and there is no waiting for its turn: the request asks something, or it was too long.
-                    if keys.isSpeaking { self.missedWords() }
-                    return false
-                })
-                if listens { keys.opened() } else { keys.closed() }
+                await assembly.interrupt(source: .shortcut)
+                guard !keys.isCalledOff else {
+                    keys.closed()
+                    limits?.ends()
+                    host.hideInvocation()
+                    return
+                }
+                await openHeld()
             }
         case .end(.talk):
             // Before the next press, which may come at once.
@@ -172,6 +175,22 @@ public final class WindowsInvocation: @unchecked Sendable {
         case .none:
             break
         }
+    }
+
+    private func openHeld() async {
+        guard let keys else { return }
+        let listens = await assembly.listenForTheBar(held: true, inTurn: { [assembly] in
+            // One that was stopped before this began, and is still ending, says nothing of what is said now.
+            let before = await assembly.currentSession()?.wasStopped == true
+            if await keys.waits(for: $0) {
+                let isStopped = await assembly.currentSession()?.wasStopped == true
+                return keys.isStillWanted(wasStopped: isStopped && !before)
+            }
+            // Still said, and there is no waiting for its turn: the request asks something, or it was too long.
+            if keys.isSpeaking { self.missedWords() }
+            return false
+        })
+        if listens { keys.opened() } else { keys.closed() }
     }
 
     /// What the Mac's menu does, and a tap: closes what is open, stops what is going on, or opens.

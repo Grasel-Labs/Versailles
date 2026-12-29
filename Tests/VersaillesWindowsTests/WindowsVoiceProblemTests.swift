@@ -92,10 +92,16 @@ private let format = AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: 
 
     /// The tray action has its own branch: it starts the conversation, and does not merely open the bar once.
     @Test func theTrayActionStartsTheConversation() throws {
+        #expect(WindowsTray.Choice.listen.action == .listenRequested)
+        #expect(WindowsTray.Choice.type.action == .typeRequested)
+        #expect(WindowsTray.menu(.idle, version: nil, ["pt-BR"]).contains(.choice(.listen, "Ativar escuta")))
         let root = (0..<3).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
         let main = try String(contentsOf: root.appendingPathComponent("Sources/VersaillesWinApp/main.swift"), encoding: .utf8)
-        let listen = try #require(main.range(of: "case .listenRequested:")?.lowerBound)
+        let needsVoice = try #require(main.range(of: "case .listenRequested where !assembly.hearsSpeech:")?.lowerBound)
+        let voicePage = try #require(main.range(of: "settings.open(section: .voice)", range: needsVoice..<main.endIndex)?.lowerBound)
+        let listen = try #require(main.range(of: "case .listenRequested:", range: voicePage..<main.endIndex)?.lowerBound)
         let hotkey = try #require(main.range(of: "case .hotkeyPressed", range: listen..<main.endIndex)?.lowerBound)
+        #expect(main[needsVoice..<listen].contains("settings.open(section: .voice)"))
         let branch = main[listen..<hotkey]
         #expect(branch.contains("assembly.startListening()"))
         #expect(!branch.contains("listenForTheBar"))

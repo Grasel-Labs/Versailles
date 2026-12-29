@@ -206,10 +206,24 @@ import VersaillesCore
     }
 
     @Test func everyRefusalHasItsOwnWordsInBothLanguages() {
-        let all: [UpdateRefusal] = [.cancelled, .notAllowed, .noRoom, .unfinished, .offline, .connectionLost, .busy, .notInstalled, .putBack, .unreadable]
+        let withOwnWords: [UpdateRefusal] = [
+            .brokenSignature, .wrongDigest, .wrongSize, .wrongName, .wrongVersion, .swappedFolder,
+            .installerDidNotStart, .swapFailed, .busy, .notInstalled, .cancelled, .notAllowed, .noRoom,
+            .unfinished, .offline, .connectionLost, .putBack,
+        ]
+        let sharedDefault: [UpdateRefusal] = [.unreadable, .otherApp, .otherTeam, .notApproved, .losesPermissions, .needsNewerSystem]
+        let all = withOwnWords + sharedDefault
+        let pt = UpdateText(preferredLanguages: ["pt-BR"]), en = UpdateText(preferredLanguages: ["en-US"])
+        for refusal in all {
+            #expect(!pt.refusal(refusal).isEmpty)
+            #expect(!en.refusal(refusal).isEmpty)
+            #expect(pt.refusal(refusal) != en.refusal(refusal), "missing translation for \(refusal)")
+        }
         for language in ["pt-BR", "en-US"] {
             let words = UpdateText(preferredLanguages: [language])
-            #expect(Set(all.map(words.refusal)).count == all.count)
+            // Every refusal Linux can produce has its own sentence; the Mac-only ones share the default.
+            let own = (withOwnWords + [.unreadable]).map(words.refusal)
+            #expect(Set(own).count == own.count)
         }
     }
 

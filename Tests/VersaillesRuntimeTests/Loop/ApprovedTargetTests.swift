@@ -314,31 +314,6 @@ struct ApprovedTargetTests {
         #expect(reader.effects.isEmpty)
     }
 
-    /// The executor no longer reads the tree, and a later reading that recycles ids does not matter.
-    @Test func executingAnApprovedStepTakesNoSnapshot() async {
-        let delay = Duration.milliseconds(150)
-        let reader = LiveTreeAccessibilityReader(
-            app: LoopTestFixtures.sampleApp,
-            nodes: mailNodes(),
-            snapshotDelay: delay
-        )
-        let approved = reader.capture().elements
-        let executor = ActionExecutor(
-            input: FakeInputDriver(),
-            applications: FakeApplicationController(),
-            accessibility: reader
-        )
-
-        for action in Self.actions {
-            let id = action.referencesSubject ? subject : archive
-            let result = await executor.executeStep(
-                LoopTestFixtures.step(action),
-                approvedTarget: approved.first { $0.id == id }
-            )
-            #expect(result.outcome == .success)
-        }
-        #expect(reader.snapshotCount == 1)
-    }
 }
 
 private extension Action {

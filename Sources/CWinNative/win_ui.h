@@ -19,6 +19,9 @@ HWND hiddenWindow(const wchar_t* className, WNDPROC procedure);
 // Shows a window of this process in front and with the keyboard, retrying when Windows initially keeps it behind.
 void activate(HWND window);
 
+// Stops the overlay timers until the session and its display are both available again.
+void overlayPresence(int signal);
+
 // The bar where the person speaks or types.
 void showBar();
 // As Esc does. False when it was not there.

@@ -11,13 +11,14 @@ struct ReplacingFieldTextTests {
     private static let app = AppRef(bundleID: "com.example.front", name: "Aplicativo", pid: 60)
 
     private static func run(
-        value: String?, marked: Bool = true, focused: Bool = true, text: String = "bolo", mode: TypingMode = .fastTyping
+        value: String?, marked: Bool = true, focused: Bool = true, text: String = "bolo", mode: TypingMode = .fastTyping, focusRefuses: Bool = false
     ) async -> (input: [InputPrimitive], outcome: ActionOutcome) {
         let field = ScreenElement(id: ElementID(rawValue: "q"), role: .textField, rawRole: "AXTextField", label: "Pesquisar", value: value,
                                   frame: Rect(x: 40, y: 80, width: 240, height: 24), isFocused: focused, app: app)
         let input = FakeInputDriver()
-        let reader = FakeAccessibilityReader(
+        let base = FakeAccessibilityReader(
             snapshots: [AccessibilitySnapshot(app: app, elements: [field], capturedAt: Date(), focusedElement: focused ? field.id : nil)], frontmost: app)
+        let reader: any AccessibilityReader = focusRefuses ? FocusRefusingReader(base: base) : base
         let executor = ActionExecutor(input: input, applications: FakeApplicationController(runningApplications: [app]), accessibility: reader,
                                       style: { ActionStyle(typingMode: mode, visibility: .foreground) })
         var step = ActionStep(id: UUID(), action: .typeText(text: text, into: .element(field.id)), origin: .fastPath)
@@ -43,8 +44,8 @@ struct ReplacingFieldTextTests {
     }
 
     @Test func aFieldWithoutTheFocusSelectsNothing() async {
-        let run = await Self.run(value: "receita velha", focused: false)
-        #expect(!run.input.contains(Self.selectAll) || run.outcome == .success)
+        let run = await Self.run(value: "receita velha", focused: false, focusRefuses: true)
+        #expect(!run.input.contains(Self.selectAll))
     }
 
     @Test func aTextThatWouldActAsAKeyTouchesNothing() async {
@@ -182,4 +183,19 @@ struct ReplacingFieldTextTests {
         #expect(result.outcome != .success, "\(system)")
         #expect(input.recordedPrimitives().isEmpty, "\(system)")
     }
+}
+
+
+/// A reader whose focus request fails, so a field that did not have the focus stays without it.
+private final class FocusRefusingReader: AccessibilityReader, @unchecked Sendable {
+    let base: FakeAccessibilityReader
+    init(base: FakeAccessibilityReader) { self.base = base }
+    func frontmostApplication() async throws -> AppRef? { try await base.frontmostApplication() }
+    func snapshot(_ query: AccessibilityQuery) async throws -> AccessibilitySnapshot { try await base.snapshot(query) }
+    func element(at point: Point) async throws -> ScreenElement? { try await base.element(at: point) }
+    func pin(_ approved: ScreenElement) async throws -> ScreenElement { try await base.pin(approved) }
+    func perform(_ actionName: String, on element: ElementID) async throws { try await base.perform(actionName, on: element) }
+    func setValue(_ value: String, on element: ElementID) async throws { try await base.setValue(value, on: element) }
+    func focus(_ element: ElementID) async throws { throw VersaillesError.unsupported("focus refused") }
+    func changes(for app: AppRef?) -> AsyncStream<AccessibilityChange> { base.changes(for: app) }
 }

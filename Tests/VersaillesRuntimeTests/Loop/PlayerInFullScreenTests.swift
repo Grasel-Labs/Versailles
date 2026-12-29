@@ -409,10 +409,12 @@ struct PlayerInFullScreenTests {
     /// What is not for a place of the media goes on as it was.
     @Test func otherRequestsMayClickOnThePicture() async {
         let point = Point(x: 756, y: 492)
-        let scene = Scene(Self.screen(), model: [])
+        let scene = Scene(Self.screen(), model: [[Self.click(.point(point)), .control(.done)]], leaves: true)
+        let did = await scene.say("organiza os arquivos")
+        #expect(Self.clicks(did) == [point], "\(did) \(scene.log.all)")
+        #expect(!(await scene.failed))
         #expect(!PlayerControls.isOnThePicture(.click(target: .element(ElementID(rawValue: "play")), button: .left, count: 1), in: Self.screen(controls: true)))
         #expect(!PlayerControls.isOnThePicture(.moveMouse(to: point), in: Self.screen()))
         #expect(PlayerControls.isOnThePicture(.click(target: .point(point), button: .left, count: 1), in: Self.screen()))
-        await scene.harness.coordinator.stop()
     }
 }

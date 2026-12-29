@@ -39,6 +39,7 @@ private actor LivePage: Observer {
         switch action {
         case let .performElementAction(id, _): press(PostScreens.name(id))
         case let .typeText(text, .element(id)) where PostScreens.name(id) == "dialog.field": draft += text + (signs ? " #anúncio" : "")
+        case let .press(combo): pressed.append("key:\(combo.key)")
         default: pressed.append("other")
         }
     }
@@ -827,7 +828,8 @@ extension ItemFlowTests {
         let session = Session(media: true)
         if asksFirst { await session.say("Dá RT nesse post") }
         await session.say(word)
-        #expect(await session.page.pressed == ["other"], "\(word)")
+        #expect(await session.page.pressed == ["key:media-play-pause"], "\(word)")
+        #expect(await session.executor.executedSteps.map(\.action) == [ScreenIntentResolver.mediaKey], "\(word)")
         #expect(session.recent.question(now: session.waits.source.now()) == nil)
         #expect(await !session.shown.contains(SessionCoordinator.declinedMessage))
     }

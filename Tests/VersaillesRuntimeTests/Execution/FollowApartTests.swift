@@ -202,15 +202,11 @@ struct FollowApartTests {
         #expect(found(said, page(own, suggesting: other, .grouped)) == "paid own")
     }
 
-    @Test(arguments: [("Deixa de seguir esse perfil", "Inscrever-se por R$ 9,90/mês", "Seguindo"), ("Unfollow this account", "Subscribe · $4.99/month", "Following")])
+    @Test(arguments: [
+        ("Deixa de seguir esse perfil", "Inscrever-se por R$ 9,90/mês", "Seguindo"), ("Unfollow this account", "Subscribe · $4.99/month", "Following"),
+        ("Segue esse perfil", "Inscrever-se por R$ 9,90/mês", "Seguir"), ("Follow this account", "Subscribe · $4.99/month", "Follow"),
+    ])
     func nobodyElseIsUnfollowed(said: String, own: String, other: String) {
-        for layout in Layout.allCases {
-            for title in ["Oficina da Lia", "Perfil"] { #expect(!found(said, page(own, suggesting: other, layout, title: title)).hasSuffix("other"), "\(layout) \(title)") }
-        }
-    }
-
-    @Test(arguments: [("Segue esse perfil", "Inscrever-se por R$ 9,90/mês", "Seguir"), ("Follow this account", "Subscribe · $4.99/month", "Follow")])
-    func nobodyElseIsFollowedForBeingFree(said: String, own: String, other: String) {
         for layout in Layout.allCases {
             for title in ["Oficina da Lia", "Perfil"] { #expect(!found(said, page(own, suggesting: other, layout, title: title)).hasSuffix("other"), "\(layout) \(title)") }
         }

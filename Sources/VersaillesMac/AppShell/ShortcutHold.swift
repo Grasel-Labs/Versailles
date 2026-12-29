@@ -34,6 +34,8 @@ public struct ShortcutHold: Sendable {
         case none
         /// Open the pill in hold mode, microphone first.
         case open
+        /// Stop the request under way (and its queue), then open the pill listening from the press.
+        case openInstead
         /// End the hold that is open: as a tap (typing) or as talk (send the speech).
         case end(Release)
         /// Close the hold quietly, audio discarded.
@@ -90,8 +92,9 @@ public struct ShortcutHold: Sendable {
     /// `canAnswer`: a question waits on the screen and can be answered by voice.
     /// `requestWaits`, `answerWaits`: the request, or the answer, said before still becomes text. Asked at the press: the
     /// text may come with the keys down.
+    /// `requestGoesOn`: a request runs with no question on screen; the press stops it and opens listening from the press.
     public mutating func press(at now: ContinuousClock.Instant, canHold: Bool, tapCloses: Bool = false, canAnswer: Bool = false,
-                               requestWaits: Bool = false, answerWaits: Bool = false) -> Action {
+                               requestWaits: Bool = false, answerWaits: Bool = false, requestGoesOn: Bool = false) -> Action {
         if case let .opening(pressedAt, .end(.talk), _) = phase {
             phase = .opening(pressedAt: pressedAt, pending: .end(.talk), again: true)
         }
@@ -106,13 +109,14 @@ public struct ShortcutHold: Sendable {
             phase = .answering(pressedAt: now, waits: answerWaits)
             return .answer
         }
-        guard canHold else {
+        guard canHold || requestGoesOn else {
             phase = .idle
             return .none
         }
         phase = .opening(pressedAt: now, pending: .none)
-        (self.tapCloses, followsSpeech) = (tapCloses, false)
-        return .open
+        // A short tap over a running request only stops it, instead of opening the typing field.
+        (self.tapCloses, followsSpeech) = (tapCloses || !canHold, false)
+        return canHold ? .open : .openInstead
     }
 
     /// Pressed while what was said before still waits for a request to end. False: nothing waits, and it is a press like any other.

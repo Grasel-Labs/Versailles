@@ -20,20 +20,16 @@ struct WindowsVoiceTooLowMarkTests {
         assembly.stateLock.withLock { assembly.voiceState.wasTooLow = true }
     }
 
-    @Test func closingTheBarByHandDropsTheMark() async {
+    @Test(arguments: [false, true])
+    func closingTheBarByHandDropsTheMark(interrupt: Bool) async {
         let assembly = makeAssembly()
         markTooLow(assembly)
         #expect(assembly.takeWasTooLow(), "the mark is there before the close")
         markTooLow(assembly)
-        await assembly.closeTheRequest()
-        #expect(!assembly.takeWasTooLow(), "a close by hand leaves no mark for the next request")
-    }
-
-    @Test func interruptingDropsTheMark() async {
-        let assembly = makeAssembly()
-        markTooLow(assembly)
-        await assembly.interrupt()
-        #expect(!assembly.takeWasTooLow(), "an interruption leaves no mark for the next request")
+        if interrupt { await assembly.interrupt() } else { await assembly.closeTheRequest() }
+        #expect(!assembly.takeWasTooLow(), interrupt
+                ? "an interruption leaves no mark for the next request"
+                : "a close by hand leaves no mark for the next request")
     }
 
     @Test func theMarkSurvivesUntilItIsAsked() {

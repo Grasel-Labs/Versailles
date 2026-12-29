@@ -64,7 +64,12 @@ struct NothingGoesMissingTests {
         await room.replay([(500, "Abre o Finder. Escreve bom dia")])
         let said = await room.said()
         #expect(room.mac.done.contains { $0.contains("Finder") }, "\(room.mac.done) \(said)")
-        #expect(room.mac.allTyped == "bom dia" || Self.asked(room).contains("bom dia") || !said.isEmpty, "\(room.mac.done) \(said)")
+        if textModel {
+            #expect(room.mac.allTyped == "bom dia" || Self.asked(room).contains("bom dia"), "\(room.mac.done) \(said)")
+        } else {
+            let expected = SpokenMessages.restNeedsTextModel(firstStep: .openApplication(name: "Finder"), remainder: "Escreve bom dia.")
+            #expect(said.contains(expected), "\(room.mac.done) \(said)")
+        }
     }
 
     @Test("With no text model, the past tense is answered in the pill")

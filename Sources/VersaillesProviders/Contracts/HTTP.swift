@@ -147,9 +147,7 @@ private enum HTTPSafeDescription {
 /// A redirect to another origin (scheme, host, or effective port differs) is
 /// refused, as is any https-to-http downgrade: the second origin never
 /// receives the request, so no credential header can leak to it. Same-origin
-/// redirects are followed with headers intact. As defense in depth, if a
-/// future code path ever follows a redirect to another origin, it must go
-/// through ``requestByStrippingSensitiveHeaders(_:)`` first.
+/// redirects are followed with headers intact.
 package enum HTTPRedirectPolicy {
     private static let downgrade = "The server tried to redirect from https to http; refused"
     private static let otherOrigin = "The server tried to redirect to another origin; refused"
@@ -189,23 +187,6 @@ package enum HTTPRedirectPolicy {
             return downgrade
         }
         return otherOrigin
-    }
-
-    /// A copy of the request without any credential-carrying header. Defense
-    /// in depth for any path that might follow a cross-origin redirect: the
-    /// current delegate refuses those instead of following them stripped.
-    static func requestByStrippingSensitiveHeaders(_ request: URLRequest) -> URLRequest {
-        guard let url = request.url else { return request }
-        var stripped = URLRequest(url: url, cachePolicy: request.cachePolicy, timeoutInterval: request.timeoutInterval)
-        stripped.httpMethod = request.httpMethod
-        stripped.httpBody = request.httpBody
-        if let bodyStream = request.httpBodyStream {
-            stripped.httpBodyStream = bodyStream
-        }
-        for (name, value) in request.allHTTPHeaderFields ?? [:] where !HTTPSafeDescription.isSensitiveHeader(name) {
-            stripped.setValue(value, forHTTPHeaderField: name)
-        }
-        return stripped
     }
 }
 

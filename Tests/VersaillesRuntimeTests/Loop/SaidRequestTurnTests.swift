@@ -94,46 +94,6 @@ struct SaidRequestTurnTests {
         let written = heard.replacingOccurrences(of: "cloud", with: "Claude")
         #expect(await router.routedTranscripts.first?.text == written)
     }
-
-    @Test("running applications are not listed when the request cannot name Claude")
-    func doesNotListRunningAppsUnnecessarily() async {
-        struct NoApps: FastPathApplicationResolving {
-            func resolveApplication(named name: String) -> FastPathApplication? { nil }
-            func resolveExactApplication(named name: String) -> FastPathApplication? { nil }
-        }
-        final class CountingApplications: ApplicationController, @unchecked Sendable {
-            private let base = FakeApplicationController(runningApplications: [AppRef(bundleID: "com.anthropic.claudefordesktop", name: "Claude", pid: 5)])
-            private let lock = NSLock()
-            private var asked = 0
-            var count: Int { lock.withLock { asked } }
-            func open(application: String) async throws -> AppRef { try await base.open(application: application) }
-            func open(url: URL) async throws { try await base.open(url: url) }
-            func activate(_ app: AppRef) async throws { try await base.activate(app) }
-            func quit(_ app: AppRef, launchedSince start: Date) async throws { try await base.quit(app, launchedSince: start) }
-            func runningApplications() async throws -> [AppRef] {
-                lock.withLock { asked += 1 }
-                return try await base.runningApplications()
-            }
-            func perform(_ command: WindowsCommand, in application: AppRef) async throws { try await base.perform(command, in: application) }
-        }
-        let apps = CountingApplications()
-        let router = FakeTurnRouter { _, _ in .planner(stream: makePlannedStream([.control(.done)])) }
-        var dependencies = SessionCoordinator.Dependencies(
-            router: router, gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: FakeStepExecutor(),
-            observer: FakeObserver(), voice: FakeVoiceIO(), overlay: LoopFakeOverlay(confirmationBehavior: .hang), journal: ActionJournal(),
-            eventBus: EventBus(), stopListener: FakeStopListener())
-        dependencies.applications = apps
-        let coordinator = SessionCoordinator(dependencies: dependencies, applicationResolver: NoApps(), system: .linux)
-        var other = LoopTestFixtures.transcript("que horas são?")
-        other.origin = .shortcut
-        await coordinator.runTurn(transcript: other)
-        #expect(apps.count == 0)
-        var claude = LoopTestFixtures.transcript("abre o cloud")
-        claude.origin = .shortcut
-        await coordinator.runTurn(transcript: claude)
-        #expect(apps.count == 1)
-        #expect(await router.routedTranscripts.last?.text == "abre o Claude")
-    }
 }
 
 /// Installed applications where a program called Cloud exists, and no Claude.

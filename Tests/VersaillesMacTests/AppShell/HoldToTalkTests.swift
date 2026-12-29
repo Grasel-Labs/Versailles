@@ -86,6 +86,44 @@ struct HoldToTalkTests {
         #expect(hold.release(at: t0 + .seconds(2)) == .passThrough)
     }
 
+    @Test func holdingWhileARequestRunsStopsAndOpensInstead() {
+        var hold = ShortcutHold()
+        // Short tap while a request runs only stops it, never turning into typing.
+        #expect(hold.press(at: t0, canHold: false, requestGoesOn: true) == .openInstead)
+        #expect(hold.isHolding && hold.isSpeech)
+        #expect(hold.release(at: t0 + .milliseconds(120)) == .none)
+        #expect(hold.isCalledOff && !hold.isSpeech)
+        #expect(hold.opened() == .cancel)
+        #expect(!hold.isHolding)
+
+        // Short tap after opening also cancels instead of typing.
+        #expect(hold.press(at: t0, canHold: false, requestGoesOn: true) == .openInstead)
+        #expect(hold.opened() == .none)
+        #expect(hold.release(at: t0 + .milliseconds(300)) == .cancel)
+
+        // Long hold released before or after opening sends the speech.
+        #expect(hold.press(at: t0, canHold: false, requestGoesOn: true) == .openInstead)
+        #expect(hold.release(at: t0 + .milliseconds(301)) == .none)
+        #expect(hold.isSpeech)
+        #expect(hold.opened() == .end(.talk))
+
+        #expect(hold.press(at: t0, canHold: false, requestGoesOn: true) == .openInstead)
+        #expect(hold.opened() == .none)
+        #expect(hold.release(at: t0 + .seconds(1)) == .end(.talk))
+
+        // Another key cancels before or after opening.
+        #expect(hold.press(at: t0, canHold: false, requestGoesOn: true) == .openInstead)
+        #expect(hold.cancel() == .none)
+        #expect(hold.isCalledOff)
+        #expect(hold.opened() == .cancel)
+
+        // A question on screen still answers, and a transcribing request still blocks.
+        #expect(hold.press(at: t0, canHold: false, canAnswer: true, requestGoesOn: true) == .answer)
+        _ = hold.release(at: t0 + .seconds(1))
+        #expect(hold.press(at: t0, canHold: false, requestWaits: true, requestGoesOn: true) == .none)
+        #expect(hold.release(at: t0 + .seconds(1)) == .none)
+    }
+
     #if canImport(VersaillesMac)
     // MARK: - Lost chord
 

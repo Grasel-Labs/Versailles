@@ -31,21 +31,6 @@ struct WindowsScreenLockTests {
         await #expect(throws: ScreenOutOfReach.locked) { try await reader.focus(field) }
     }
 
-    /// Report the cost on the Windows runner without making machine speed a pass condition.
-    @Test func costOfCheckingBeforeInput() {
-        let samples = 100
-        let elapsed = ContinuousClock().measure {
-            for _ in 0..<samples { try? WindowsInputDriver.refuseIfOutOfReach() }
-        }
-        print("Windows input check (ms, mean of \(samples)): \(elapsed / .milliseconds(1) / Double(samples))")
-        let screen = ContinuousClock().measure {
-            for _ in 0..<samples { _ = ScreenOutOfReach.now() }
-        }
-        print("Windows screen check before a model request (ms, mean of \(samples)): \(screen / .milliseconds(1) / Double(samples))")
-        let silent = ContinuousClock().measure { _ = ScreenOutOfReach.now(front: (nil, nil)) }
-        print("Windows screen check with a source that does not answer, asked twice (ms): \(silent / .milliseconds(1))")
-    }
-
     /// Other tests count in the same process, so only the growth is asked about.
     @Test func eachSourceThatCannotAnswerIsCounted() {
         let before = WindowsScreenLock.decide(session: { 0 }, desktop: { 0 })

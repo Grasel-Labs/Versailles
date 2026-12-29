@@ -54,16 +54,22 @@ struct WindowsVirtualKeyTests {
     }
 
     @Test("punctuation is the key of this keyboard, with the shift it needs")
-    func punctuationOfThisKeyboard() {
+    func punctuationOfThisKeyboard() throws {
         let plain = WindowsInputDriver.decodePunctuation(0xBF, fallback: 0xBA)
         #expect(plain.key == 0xBF && !plain.shift)
         let shifted = WindowsInputDriver.decodePunctuation(0x100 | 0xBF, fallback: 0xBA)
         #expect(shifted.key == 0xBF && shifted.shift, "a sign that sits shifted on its key must be pressed with Shift")
         let unknown = WindowsInputDriver.decodePunctuation(-1, fallback: 0xBA)
         #expect(unknown.key == 0xBA && !unknown.shift)
-        let stroke = try? WindowsInputDriver.keyStroke(for: "slash")
-        #expect(stroke != nil)
-        if let stroke { #expect(stroke.key == WindowsInputDriver.punctuation("/", fallback: 0xBF).0) }
+        let stroke = try #require(try? WindowsInputDriver.keyStroke(for: "slash"))
+        // What Windows says for '/' on the keyboard in front, looked up here independently of keyStroke.
+        let thread = GetWindowThreadProcessId(GetForegroundWindow(), nil)
+        let raw = Int32(VkKeyScanExW(WCHAR(47), GetKeyboardLayout(thread)))
+        let expectedKey = WORD(raw == -1 ? 0xBF : raw & 0xFF)
+        let expectedShift = raw != -1 && (raw & 0x100) != 0
+        #expect(stroke.key == expectedKey)
+        #expect(stroke.shift == expectedShift)
+        #expect(!stroke.extended)
     }
 
     /// A program of the system may come to the front between the screen's reading and this one.

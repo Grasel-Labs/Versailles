@@ -40,11 +40,13 @@ struct PauseDraftStartTests {
                 if count < parts.count { await session.coordinator.speculate(partial: again) }
             }
             let whole = parts.joined(separator: " ")
+            #expect(await session.executor.executedSteps.isEmpty, "no partial draft acted before the final: \(speech)")
             await session.coordinator.runTurn(transcript: first.spoken(whole.prefix(1).uppercased() + whole.dropFirst() + ".", final: true))
             let acted = session.generator.prompts.indices.last.map { session.generator.prompts[$0].contains(whole) || session.generator.prompts[$0].lowercased().contains(whole.lowercased()) } ?? false
             let reused = session.log.events.contains { if case .reused = $0 { true } else { false } }
             print("PAUSES \(parts.count) calls=\(session.generator.starts) reused=\(reused) wholeInLastPrompt=\(acted) verbs=\(await session.verbs) | \(speech)")
             #expect(acted, "the plan that ran was made for the whole request: \(speech)")
+            #expect(await session.executor.executedSteps.count == 1, "one action ran for the whole request: \(speech)")
             paid[parts.count, default: []].append(session.generator.starts)
         }
         print("PAUSES calls by number of parts \(paid.sorted { $0.key < $1.key })")

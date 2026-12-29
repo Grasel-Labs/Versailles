@@ -4,6 +4,20 @@ import VersaillesCore
 import VersaillesProviders
 import VersaillesTestSupport
 
+private actor FailingSessionStore: ChatGPTCredentialStore {
+    private var values: [ChatGPTCredentialSlot: Secret] = [:]
+    private var failsSessionWrites = false
+
+    func setFailSessionWrites(_ value: Bool) { failsSessionWrites = value }
+
+    func value(for slot: ChatGPTCredentialSlot) async throws -> Secret? { values[slot] }
+    func setValue(_ value: Secret, for slot: ChatGPTCredentialSlot) async throws {
+        if failsSessionWrites, slot == .session { throw VersaillesError.system(operation: "keychain.write", code: -25308) }
+        values[slot] = value
+    }
+    func removeValue(for slot: ChatGPTCredentialSlot) async throws { values[slot] = nil }
+}
+
 @Suite("ChatGPT sign-in protocol", .timeLimit(.minutes(5)))
 struct ChatGPTSignInTests {
     private static let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -15,7 +29,8 @@ struct ChatGPTSignInTests {
 
     /// Plays the OpenAI endpoints. The signature check is a stand-in: the real RSA check is tested on the Mac side.
     private func makeSignIn(
-        claims: [String: Any] = [:], scope: String? = nil, tokenStatus: Int = 200, signatureIsValid: Bool = true
+        claims: [String: Any] = [:], scope: String? = nil, tokenStatus: Int = 200, signatureIsValid: Bool = true,
+        credentialStore: (any ChatGPTCredentialStore)? = nil, beforeTokenResponse: (@Sendable () async -> Void)? = nil
     ) throws -> (ChatGPTSignIn, ScriptedSSEHTTPTransport) {
         var payload: [String: Any] = [
             "iss": "https://auth.openai.com", "aud": "oaiapp_new", "sub": "user-1", "email": "ana@example.com",
@@ -32,6 +47,7 @@ struct ChatGPTSignInTests {
                 ]])
             case "/api/accounts/oauth/token":
                 guard tokenStatus == 200 else { return try jsonResponse(tokenStatus, ["error": "invalid_grant"]) }
+                if let beforeTokenResponse { await beforeTokenResponse() }
                 return try jsonResponse(200, [
                     "access_token": "access-1", "refresh_token": "refresh-1", "id_token": identity,
                     "expires_in": 3600, "scope": scope, "token_type": "Bearer",
@@ -40,8 +56,9 @@ struct ChatGPTSignInTests {
                 return HTTPResponse(statusCode: 200)
             }
         })
+        let credentialStore: any ChatGPTCredentialStore = credentialStore ?? store
         let session = ChatGPTSession(
-            store: store, transport: transport, gate: ChatGPTSessionGate(), now: { Self.now }
+            store: credentialStore, transport: transport, gate: ChatGPTSessionGate(), now: { Self.now }
         )
         return (ChatGPTSignIn(
             session: session, transport: transport, checkSignature: { _, _, _ in signatureIsValid }, now: { Self.now }
@@ -255,6 +272,117 @@ struct ChatGPTSignInTests {
         let next = query(try await signIn.prepare(redirectURI: Self.redirect, secrets: Self.secrets).authorizationURL)
         #expect(next["client_id"] == "oaiapp_new")
         #expect(next["prompt"] == "consent")
+    }
+
+    private func seedOldAccount(_ session: ChatGPTSession) async throws {
+        try await session.save(ChatGPTRegistration(
+            hostID: "urn:uuid:h", clientID: "oaiapp_old", subject: "old-user", email: "old@example.com"
+        ))
+        var tokens = makeTokens(access: "old-access", refresh: "old-refresh", expiresAt: Self.now + 3600)
+        tokens.clientID = "oaiapp_old"
+        try await session.save(tokens)
+    }
+
+    private func expectOldAccount(_ session: ChatGPTSession) async throws {
+        #expect(try await session.account() == .connected(email: "old@example.com"))
+        let tokens = try #require(try await session.tokens())
+        #expect(tokens.access == Secret("old-access"))
+        #expect(tokens.refresh == Secret("old-refresh"))
+        let registration = try #require(try await session.registration())
+        #expect(registration.email == "old@example.com")
+        #expect(registration.subject == "old-user")
+        #expect(registration.clientID == "oaiapp_old")
+    }
+
+    private func expectNoAccount(_ session: ChatGPTSession) async throws {
+        #expect(try await session.account() == .signedOut(lastEmail: nil))
+        #expect(try await session.tokens() == nil)
+        let registration = try await session.registration()
+        #expect(registration?.email == nil)
+        #expect(registration?.subject == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func switchingWithoutPlanPermissionKeepsTheAccountItHad(withOld: Bool) async throws {
+        let (signIn, _) = try makeSignIn(
+            claims: ["sub": "new-user", "email": "new@example.com"],
+            scope: "openid profile email offline_access resource.invoke"
+        )
+        if withOld { try await seedOldAccount(signIn.session) }
+        let attempt = try await signIn.prepare(redirectURI: Self.redirect, secrets: Self.secrets, newAccount: true)
+        await #expect(throws: ChatGPTSignInError.planUseNotGranted) {
+            try await signIn.finish(attempt, callback: callback(["code": "c", "state": "state-1", "client_id": "oaiapp_new"]))
+        }
+        if withOld { try await expectOldAccount(signIn.session) } else { try await expectNoAccount(signIn.session) }
+        // The missing permission still makes the next attempt ask for consent.
+        #expect(try await signIn.session.registration()?.needsConsent == true)
+        let next = try await signIn.prepare(redirectURI: Self.redirect, secrets: Self.secrets, newAccount: withOld)
+        #expect(query(next.authorizationURL)["prompt"] == "consent")
+    }
+
+    @Test(arguments: [true, false])
+    func cancellingAfterPermissionKeepsTheAccountItHad(withOld: Bool) async throws {
+        let (entered, enteredContinuation) = AsyncStream<Void>.makeStream()
+        let (release, releaseContinuation) = AsyncStream<Void>.makeStream()
+        let (signIn, _) = try makeSignIn(
+            claims: ["sub": "new-user", "email": "new@example.com"],
+            beforeTokenResponse: {
+                enteredContinuation.yield()
+                for await _ in release { break }
+            }
+        )
+        if withOld { try await seedOldAccount(signIn.session) }
+        let attempt = try await signIn.prepare(redirectURI: Self.redirect, secrets: Self.secrets, newAccount: true)
+        let task = Task {
+            try await signIn.finish(attempt, callback: callback(["code": "c", "state": "state-1", "client_id": "oaiapp_new"]))
+        }
+        for await _ in entered { break }
+        task.cancel()
+        releaseContinuation.finish()
+        let result = await task.result
+        if case .success = result { Issue.record("cancelled sign-in finished successfully") }
+        if withOld { try await expectOldAccount(signIn.session) } else { try await expectNoAccount(signIn.session) }
+    }
+
+    @Test(arguments: [true, false])
+    func keyWriteFailureKeepsTheAccountItHad(withOld: Bool) async throws {
+        let store = FailingSessionStore()
+        let (signIn, _) = try makeSignIn(
+            claims: ["sub": "new-user", "email": "new@example.com"],
+            credentialStore: store
+        )
+        if withOld { try await seedOldAccount(signIn.session) }
+        let attempt = try await signIn.prepare(redirectURI: Self.redirect, secrets: Self.secrets, newAccount: true)
+        await store.setFailSessionWrites(true)
+        await #expect(throws: ChatGPTSubscriptionError.storageFailed) {
+            try await signIn.finish(attempt, callback: callback(["code": "c", "state": "state-1", "client_id": "oaiapp_new"]))
+        }
+        if withOld { try await expectOldAccount(signIn.session) } else { try await expectNoAccount(signIn.session) }
+    }
+
+    @Test func refusedSwitchKeepsThePreviousAccountAndAsksConsentAgain() async throws {
+        let (signIn, _) = try makeSignIn(
+            claims: ["sub": "new-user", "email": "new@example.com"], tokenStatus: 400
+        )
+        try await seedOldAccount(signIn.session)
+        // A first switch fails after saving the pending client ID.
+        let first = try await signIn.prepare(redirectURI: Self.redirect, secrets: Self.secrets, newAccount: true)
+        await #expect(throws: ChatGPTSignInError.exchangeFailed) {
+            try await signIn.finish(first, callback: callback(["code": "c", "state": "state-1", "client_id": "oaiapp_new"]))
+        }
+        #expect(try await signIn.session.registration()?.pendingClientID == "oaiapp_new")
+
+        // The next switch is refused in the browser.
+        let second = try await signIn.prepare(redirectURI: Self.redirect, secrets: Self.secrets, newAccount: true)
+        await #expect(throws: ChatGPTSignInError.declined) {
+            try await signIn.finish(second, callback: callback(["error": "access_denied", "state": "state-1"]))
+        }
+        try await expectOldAccount(signIn.session)
+        let stored = try #require(try await signIn.session.registration())
+        #expect(stored.pendingClientID == "oaiapp_new")
+        #expect(stored.needsConsent)
+        let next = try await signIn.prepare(redirectURI: Self.redirect, secrets: Self.secrets, newAccount: true)
+        #expect(query(next.authorizationURL)["prompt"] == "consent")
     }
 
     @Test func identityClaimsAreAllChecked() async throws {

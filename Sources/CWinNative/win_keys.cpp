@@ -38,6 +38,7 @@ void* presenceContext = nullptr;
 std::atomic<int> lidState{-1}; // -1 unknown, 0 open, 1 closed
 
 void notifyPresence(int signal) {
+    ui::overlayPresence(signal);
     std::lock_guard<std::mutex> lock(presenceMutex);
     if (presenceCallback) presenceCallback(signal, presenceContext);
 }

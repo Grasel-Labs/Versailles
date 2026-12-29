@@ -287,9 +287,10 @@ struct WindowsReportSettingsTests {
         #expect(WindowsSettings.configuredReportEndpoint(beside: program)?.absoluteString == "https://reports.example.com/failures")
     }
 
-    @Test func thePackageCarriesAValidatedReportAddressBesideTheProgram() throws {
+    @Test func thePackageCarriesAValidatedReportAddressBesideTheProgram() async throws {
         let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let package = try String(contentsOf: project.appendingPathComponent("scripts/package-windows.ps1"), encoding: .utf8)
+        let packageURL = project.appendingPathComponent("scripts/package-windows.ps1")
+        let package = try String(contentsOf: packageURL, encoding: .utf8)
         #expect(package.contains("[string]$ReportUrl"))
         #expect(package.contains("[switch]$ForRelease"))
         #expect(package.contains("a release package needs a report address"))
@@ -301,6 +302,38 @@ struct WindowsReportSettingsTests {
         #expect(rejected.lowerBound < builds.lowerBound)
         let installer = try String(contentsOf: project.appendingPathComponent("scripts/installer.iss"), encoding: .utf8)
         #expect(installer.contains("DeleteFile(ExpandConstant('{app}\\report_url.txt'))"))
+
+        let folder = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let scratch = folder.appendingPathComponent("missing")
+        let stage = folder.appendingPathComponent("stage")
+        let out = folder.appendingPathComponent("out")
+        let common = ["-SkipBuild", "-Version", "0.0.1",
+                      "-ScratchPath", scratch.path, "-StageDir", stage.path, "-OutDir", out.path]
+        // The real script refuses each bad address before it builds anything.
+        for bad in [
+            "https://user:pass@reports.example.com/failures",
+            "https://reports.example.com/failures?x=1",
+            "https://reports.example.com/failures#frag",
+            "http://reports.example.com/failures",
+        ] {
+            let result = try await runPackagingScript(packageURL, arguments: common + ["-ReportUrl", bad, "-ForRelease"], in: folder)
+            #expect(result.status != 0, "accepted invalid report address \(bad)")
+            #expect(result.output.contains("clean https:// URL without credentials, query or fragment"),
+                    "wrong refusal for \(bad): \(result.output)")
+        }
+        let missing = try await runPackagingScript(packageURL, arguments: common + ["-ForRelease"], in: folder)
+        #expect(missing.status != 0, "a release package went without a report address")
+        #expect(missing.output.contains("a release package needs a report address"), "\(missing.output)")
+        // A clean address passes validation and gets written beside the program later.
+        let valid = try await runPackagingScript(packageURL, arguments: common + ["-ReportUrl", "https://reports.example.com/failures"], in: folder)
+        #expect(!valid.output.contains("the report address must be a clean https:// URL"), "\(valid.output)")
+        #expect(!valid.output.contains("a release package needs a report address"), "\(valid.output)")
+        #expect(valid.output.contains("[package-windows] Report address: https://reports.example.com/failures"), "\(valid.output)")
+        // Validation runs before any folder is created or removed.
+        for untouched in [scratch, stage, out] {
+            #expect(!FileManager.default.fileExists(atPath: untouched.path), "the script touched \(untouched.lastPathComponent)")
+        }
     }
 
     @Test func reportPreviewIncludesVoiceDataWithoutAppleModel() async throws {
@@ -636,4 +669,70 @@ private final class LocalReportServer: @unchecked Sendable {
         }
         return Data()
     }
+}
+
+private final class ProcessCompletion: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var finished = false
+
+    func finish() {
+        let waiting: CheckedContinuation<Void, Never>? = lock.withLock {
+            finished = true
+            defer { continuation = nil }
+            return continuation
+        }
+        waiting?.resume()
+    }
+
+    func wait() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let alreadyFinished = lock.withLock { () -> Bool in
+                if finished { return true }
+                self.continuation = continuation
+                return false
+            }
+            if alreadyFinished { continuation.resume() }
+        }
+    }
+}
+
+private final class ProcessBox: @unchecked Sendable {
+    let process: Process
+    init(_ process: Process) { self.process = process }
+}
+
+private func runPackagingScript(_ script: URL, arguments: [String], in folder: URL) async throws -> (status: Int32, output: String) {
+    let outputURL = folder.appendingPathComponent("package-output-\(UUID().uuidString).log")
+    guard FileManager.default.createFile(atPath: outputURL.path, contents: nil) else {
+        throw VersaillesError.invalidInput("Could not create \(outputURL.path)")
+    }
+    defer { try? FileManager.default.removeItem(at: outputURL) }
+    let output = try FileHandle(forWritingTo: outputURL)
+    let powershell = URL(fileURLWithPath: #"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"#)
+    let process = Process(), completion = ProcessCompletion()
+    process.executableURL = powershell
+    process.arguments = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script.path] + arguments
+    var environment = ProcessInfo.processInfo.environment
+    environment.removeValue(forKey: "VERSAILLES_REPORT_URL")
+    process.environment = environment
+    process.standardOutput = output
+    process.standardError = output
+    process.terminationHandler = { _ in completion.finish() }
+    do {
+        try process.run()
+    } catch {
+        try? output.close()
+        throw error
+    }
+    let box = ProcessBox(process)
+    let timeout = Task {
+        try? await Task.sleep(for: .seconds(60))
+        if !Task.isCancelled, box.process.isRunning { box.process.terminate() }
+    }
+    await completion.wait()
+    timeout.cancel()
+    try? output.close()
+    let data = (try? Data(contentsOf: outputURL)) ?? Data()
+    return (process.terminationStatus, String(decoding: data, as: UTF8.self))
 }

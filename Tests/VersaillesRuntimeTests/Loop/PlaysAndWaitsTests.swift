@@ -86,6 +86,7 @@ struct PlaysAndEndsTests {
     func aFailureOverTheSoundIsNoFailure(request: String) async {
         let (harness, rounds) = await run(request, first: [Self.click("video"), Self.click("other")], late: true)
         #expect(rounds == 0)
+        #expect(await harness.executor.executedSteps.count == 2)
         #expect(await harness.overlay.states.filter { $0.0 == .error }.isEmpty)
         #expect(await harness.coordinator.state == .idle)
     }
@@ -107,6 +108,8 @@ struct PlaysAndEndsTests {
     func aClickTooManyOverAVideoThatPlays(request: String) async {
         let (harness, rounds) = await run(request, first: [Self.click("video"), Self.click("other")], starts: false, opens: true)
         #expect(rounds == 0)
+        #expect(await harness.executor.executedSteps.count >= 1)
+        #expect(await harness.coordinator.state == .idle)
         #expect(await harness.overlay.states.filter { $0.0 == .error }.isEmpty)
     }
 

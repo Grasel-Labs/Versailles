@@ -111,6 +111,7 @@ public final class ShellWindow: NSObject, NSWindowDelegate {
             let host = NSHostingView(rootView: ShellView(model: model, onboarding: onboarding, scene: scene,
                 close: { [weak self] in self?.dismiss() }))
             host.sizingOptions = []
+            host.frame = window.contentLayoutRect
             window.contentView = host
         }
         if onboarding && animate && !window.isVisible { present(closing: false) }

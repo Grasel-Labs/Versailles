@@ -79,6 +79,7 @@ final class AppComposition {
     /// The conversation ends with the person gone, however the requests were made.
     private lazy var conversationEnd = ConversationEnd(of: assembly.recentRequest.conversation, personLeft: { [weak self] in
         guard let self else { return }
+        assembly.listening.dropTheHold()
         invocation?.personLeft()
         if running { stop() }
     })
@@ -262,11 +263,15 @@ final class AppComposition {
             let voice = model.state.selectedSpeechEngine != nil && !model.state.skippedSteps.contains(.voice)
             let practises = model.spokenTest.takesTheShortcut
             let configured = voiceTest != nil || practises || (model.ready && model.state.currentStep == .completed)
-            let overTyping = invocation?.isActive == true && invocationModel.listensInstead && !opening.replacesTyping
+            let requestGoesOn = configured && voice && !conversationEnd.personIsAway && !overlay.isAsking
+                && (running && !stopping || invocation?.hasRunningRequest == true)
+            let overTyping = invocation?.isActive == true && invocationModel.listensInstead && !opening.replacesTyping && !requestGoesOn
             let canHold = configured && voice && !running && (!invoking || overTyping)
             let canAnswer = configured && voice && overlay.isAsking && session != nil
-            switch hold.press(at: now, canHold: canHold, tapCloses: overTyping, canAnswer: canAnswer, requestWaits: invocation?.isWaitingForWords == true,
-                              answerWaits: answering?.isBecomingWords == true) {
+            switch hold.press(at: now, canHold: canHold, tapCloses: overTyping, canAnswer: canAnswer,
+                              requestWaits: invocation?.isWaitingForWords == true,
+                              answerWaits: answering?.isBecomingWords == true,
+                              requestGoesOn: requestGoesOn) {
             case .open:
                 ShortcutTrace.log("hold pressed: opening the pill listening overTyping=\(overTyping)")
                 if overTyping {
@@ -274,6 +279,9 @@ final class AppComposition {
                 } else {
                     toggleInvocation(holdToTalk: true, practice: practises)
                 }
+            case .openInstead:
+                ShortcutTrace.log("hold pressed: stopping the request and opening the pill listening")
+                listenInsteadOfTheRequest()
             case .answer:
                 ShortcutTrace.log("hold pressed: answering the question")
                 beginAnswer()
@@ -288,7 +296,10 @@ final class AppComposition {
                 ShortcutTrace.log("hold released after \(milliseconds) ms (tap limit \(ShortcutHold.tapLimit))")
                 // Now, even with the pill still getting ready: what is said from here on is not for it.
                 // An answer that never got to listen leaves the one before it as it was.
-                if answering?.isWaiting != true { assembly.tail.endAtTheRelease() }
+                if answering?.isWaiting != true {
+                    assembly.tail.endAtTheRelease()
+                    if hold.isCalledOff { assembly.listening.dropTheHold() } else { assembly.listening.holdEnds() }
+                }
                 if practice { model.spokenTest.released(after: heldFor) }
             }
             switch action {
@@ -299,20 +310,29 @@ final class AppComposition {
             case let .end(release): invocation.map { endHold(of: $0, release) }
             case .endAnswer: answering?.release()
             case .dropAnswer: answering?.drop()
-            // A tap over the typing field: it closes.
-            case .cancel: invocation?.cancel()
-            case .none, .open, .answer: break
+            // A tap over the typing field or a running request: it closes without opening anything.
+            case .cancel:
+                assembly.listening.dropTheHold()
+                voiceNotNeeded("cancelled")
+                invocation?.cancel()
+            case .none, .open, .openInstead, .answer: break
             }
         case .cancelled:
             listeningVolume.listeningEnded()
             switch hold.cancel() {
             case .cancel:
                 ShortcutTrace.log("hold cancelled: another key joined the shortcut")
+                assembly.listening.dropTheHold()
+                voiceNotNeeded("cancelled")
                 invocation?.cancel()
             case .dropAnswer:
                 ShortcutTrace.log("answer dropped: another key joined the shortcut")
                 answering?.drop()
-            default: break
+            default:
+                if hold.isCalledOff {
+                    assembly.listening.dropTheHold()
+                    voiceNotNeeded("cancelled")
+                }
             }
         }
     }
@@ -636,6 +656,7 @@ final class AppComposition {
                 if !opened, invocationGate.isCurrent(ticket) {
                     wake?.requestEnded(madeRequest: false)
                     listeningVolume.listeningEnded()
+                    assembly.listening.dropTheHold()
                     closeMicrophoneAhead()
                     if practice { model.spokenTest.closed() }
                 }
@@ -815,7 +836,7 @@ final class AppComposition {
                     switch hold.opened() {
                     case let .end(release): endHold(of: controller, release)
                     case .cancel: controller.cancel()
-                    case .none, .open, .passThrough, .answer, .endAnswer, .dropAnswer: break
+                    case .none, .open, .openInstead, .passThrough, .answer, .endAnswer, .dropAnswer: break
                     }
                 }
             } catch {
@@ -920,6 +941,43 @@ final class AppComposition {
 
     private func mayTake(_ ticket: WordsInDoubt.Ticket) async -> Bool {
         await inDoubt.take(ticket) { [weak self] in await self?.wake?.nobodyCalls() == true }
+    }
+
+    /// The shortcut went down while a request runs: stop it (and anything waiting behind it) and listen from key down.
+    private func listenInsteadOfTheRequest() {
+        let replaces = session
+        assembly.tail.beginAtThePress()
+        assembly.listening.holdBegins()
+        lowerTheSound(after: ShortcutHold.tapLimit)
+        if !recordedMicrophone || voiceTest?.room != nil {
+            microphoneAhead = Task { [assembly] in await assembly.openMicrophoneAhead() }
+        }
+        voicePrewarm = Task { [model] in await model.prewarmVoice() }
+        let openNext: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
+            guard !conversationEnd.personIsAway, !hold.isCalledOff else {
+                let reason = conversationEnd.personIsAway ? "locked" : "cancelled"
+                hold.closed()
+                assembly.listening.dropTheHold()
+                voiceNotNeeded(reason)
+                return
+            }
+            assembly.listening.theHoldIsNext()
+            toggleInvocation(holdToTalk: true)
+        }
+        if let invocation, invocation.isActive {
+            opening.replaceRequest(
+                replaces: replaces,
+                stop: { invocation.stopForTheShortcut() },
+                gaveUp: { [weak self] in
+                    self?.assembly.listening.dropTheHold()
+                    self?.voiceNotNeeded("abandoned")
+                },
+                listen: openNext)
+        } else {
+            stop()
+            opening.onceIdle(openNext)
+        }
     }
 
     /// The microphone of the typing field, the shortcut held over it, or a call by name: what each does with no field open, once
@@ -1325,9 +1383,11 @@ final class AppComposition {
             wake?.requestEnded(madeRequest: OpenWindowAfter.follows(madeRequest: started, isTest: isTest))
             running = false
             stopping = false
+            let ended = session
             session = nil
             interruption = nil
             stateChanged(.idle)
+            if let ended { opening.ended(ended) }
         }
         if let missing = await model.missingPermission(voice: listening) {
             model.notice = VoiceProblem.permissionMissing(missing).message()

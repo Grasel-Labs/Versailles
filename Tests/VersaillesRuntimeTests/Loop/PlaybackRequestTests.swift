@@ -139,6 +139,8 @@ struct PlaybackRequestTests {
     func aSearchNeedsNoSound() async {
         let (harness, notes) = await run([false], request: "pesquisa Easy On Me da Adele")
         #expect(notes.isEmpty)
+        #expect(await harness.executor.executedSteps.map(\.action) == [.openURL(Self.search)])
+        #expect(await harness.coordinator.state == .idle)
         #expect(await harness.overlay.states.filter { $0.0 == .error }.isEmpty)
         await harness.coordinator.stop()
     }

@@ -256,12 +256,14 @@ struct BurstRound3Tests {
         }
         let text = String(repeating: "x", count: 450) + "\n" + String(repeating: "y", count: 450)
 
-        _ = await makeExecutor(reader, input: input).executeStep(
+        let result = await makeExecutor(reader, input: input).executeStep(
             LoopTestFixtures.step(.typeText(text: text, into: .element(subject))),
             approvedTarget: approved
         )
 
-        #expect(!typed(input.base).contains("y"))
+        #expect(input.base.recordedPrimitives() == [.typeText(String(repeating: "x", count: 450)), .press(returnKey)])
+        #expect(result.failureReason != nil)
+        #expect(result.effectApplied)
     }
 }
 

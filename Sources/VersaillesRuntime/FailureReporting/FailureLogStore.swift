@@ -162,11 +162,6 @@ public actor FailureLogStore {
         try recentEntries(limit: Int.max)
     }
 
-    /// URLs currently present, ordered from active file to oldest generation.
-    public func existingLogFileURLs() -> [URL] {
-        existingOwnedFileURLsNewestFirst()
-    }
-
     private func append(_ entry: FailureLogEntry) throws {
         #if os(Windows)
         try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)

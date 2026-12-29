@@ -57,6 +57,11 @@ public enum SharedKeyService: String, CaseIterable, Hashable, Sendable {
         }
     }
 
+    // Settings checks this list for each row while changing tabs. Only the entry's address can change.
+    fileprivate static let knownAddresses = allCases.map { service in
+        (service: service, addresses: service.addresses.compactMap(ConfigurationValidator.normalizeBaseURL))
+    }
+
     /// Whether `entry` is at the server of this service, whatever the path.
     func isOrigin(of entry: ConfiguredProvider) -> Bool { entry.sharesOrigin(with: preset(.text)) }
 
@@ -117,9 +122,7 @@ public extension ConfiguredProvider {
     /// The service at this entry's address, or nil for any other address.
     var sharedKeyService: SharedKeyService? {
         guard let address = baseURL.flatMap(ConfigurationValidator.normalizeBaseURL) else { return nil }
-        return SharedKeyService.allCases.first { service in
-            service.addresses.contains { ConfigurationValidator.normalizeBaseURL($0) == address }
-        }
+        return SharedKeyService.knownAddresses.first { $0.addresses.contains(address) }?.service
     }
 
     /// The service whose saved key this entry would take to another server. Windows does not tell the capitals of a reference apart.

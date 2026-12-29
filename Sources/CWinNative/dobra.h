@@ -254,6 +254,16 @@ struct Glass {
     bool light = false, opaque = false, contrast = false;
     int theme = 0;
 
+    bool usesBackdrop() const { return theme == 0 && !opaque; }
+
+    // An idle check already read the screen. Drop the old rendering so draw uses the new pixels
+    // even when the next read is still inside the 100 ms throttle.
+    bool refreshBackdrop() {
+        if (!usesBackdrop() || !behind.refresh(behind.left, behind.top, behind.width, behind.height, 0)) return false;
+        pixels.clear();
+        return true;
+    }
+
     // `x`, `y`, `w`, `h`: the window's surface, on the screen. `at`: the card in it.
     void draw(Graphics& g, int x, int y, int w, int h, const RectF& at, REAL radius, REAL s) {
         const bool contrastNow = liquid::highContrast();

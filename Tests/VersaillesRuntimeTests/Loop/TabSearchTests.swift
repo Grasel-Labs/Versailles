@@ -43,6 +43,8 @@ private final class SearchBrowser: TabSearchSurface, MenuCommandPressing, @unche
         /// The app lists nothing it can be read from.
         var listsNothing = false
         var onSleep: (@Sendable (inout State) -> Void)?
+        /// The search of tabs opens this late, instead of right after the menu item is pressed.
+        var opensSearchAt: Duration?
         /// Whether the search was open at each time what it changed was put back.
         var putBack: [Bool] = []
         /// And at each time the search was waited for to leave.
@@ -71,6 +73,14 @@ private final class SearchBrowser: TabSearchSurface, MenuCommandPressing, @unche
             sleep: { duration in
                 self.with {
                     $0.now += duration
+                    if let opens = $0.opensSearchAt, !$0.isOpen, $0.now >= opens {
+                        $0.opensSearchAt = nil
+                        $0.isOpen = true
+                        $0.query = ""
+                        $0.selected = 0
+                        $0.listed = $0.tabs
+                        $0.filtered = $0.listed
+                    }
                     if $0.isOpen, $0.now >= $0.narrowsAt { $0.listed = $0.filtered }
                     $0.onSleep?(&$0)
                 }
@@ -494,6 +504,7 @@ struct TabSearchTests {
         let decision = try await route("vai para a aba do youtube", on: app)
 
         #expect(app.sent.isEmpty)
+        #expect(app.with { $0.now } == .zero)
         #expect(lines(decision)?.contains { $0.hasPrefix("open-url") } != true)
     }
 
@@ -506,7 +517,41 @@ struct TabSearchTests {
 
         #expect(report.end == .noField)
         #expect(app.sent.isEmpty)
-        #expect(app.with { $0.now } == .milliseconds(600))
+        #expect(app.with { $0.now } == .milliseconds(1_500))
+    }
+
+    @Test func aFieldThatAppearsLateIsStillUsed() async throws {
+        let app = SearchBrowser(wikipedia) { state in
+            state.current = 5
+            state.menu = .silent
+            state.opensSearchAt = .milliseconds(1_200)
+        }
+        let reports = Reports()
+
+        let decision = try await route("vai para a aba da Wikipédia", on: app, reports: reports)
+
+        #expect(app.sent == ["type wikipedia", "press return"])
+        #expect(app.title == "Brasil – Wikipédia")
+        #expect(lines(decision) == ["wait 0"])
+        #expect(reports.last?.end == .switched && reports.last?.opened == true)
+        #expect(app.with { $0.now } > .milliseconds(1_200))
+    }
+
+    @Test func aFieldThatAppearsAfterTheLimitIsClosed() async throws {
+        let app = SearchBrowser(wikipedia) { state in
+            state.menu = .silent
+            state.opensSearchAt = .milliseconds(1_500)
+        }
+        let reports = Reports()
+
+        let report = try await search(app, reports: reports).run(name: ["brasil"], query: "brasil", closing: false,
+                                                                 in: browser)
+
+        #expect(report.end == .noField)
+        #expect(!report.opened)
+        #expect(app.sent == ["press escape"])
+        #expect(!app.isOpen)
+        #expect(app.with { $0.now } == .milliseconds(1_500))
     }
 
     @Test func aNameIsNeverTypedIntoAnotherField() async throws {

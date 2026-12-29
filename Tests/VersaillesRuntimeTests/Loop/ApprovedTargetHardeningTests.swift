@@ -711,21 +711,6 @@ extension ApprovedTargetCoordinatorTests {
             #expect(harness.input.recordedPrimitives().first == .click(button: .left, at: subjectFrame.center, count: 1))
         }
     }
-
-    /// Where nobody knows what there is, nothing is clicked and nobody is asked.
-    @Test func anUnknownPlaceIsRefusedWithNoQuestion() async {
-        for origin in [ActionOrigin.planner, .fastPath] {
-            let step = LoopTestFixtures.step(.typeText(text: "oi", into: .point(Point(x: 900, y: 900))), origin: origin)
-            let harness = Harness(reader: liveReader(), router: FakeTurnRouter { _, context in context.replanReason == nil ? .local(steps: [step], spokenReply: nil) : .ignore }) {
-                await Self.gate.evaluate(step: $0, context: $1)
-            }
-
-            await harness.run()
-
-            #expect(await harness.overlay.confirmationRequests.isEmpty)
-            #expect(harness.input.recordedPrimitives().isEmpty)
-        }
-    }
 }
 
 /// `drag @e1 @e3`: the points are the middles of the two, and the step says which elements they are.

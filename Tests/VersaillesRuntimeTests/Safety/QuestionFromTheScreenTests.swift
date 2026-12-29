@@ -328,7 +328,7 @@ struct QuestionFromTheScreenTests {
         #expect(said == drawn && said.hasPrefix(localizedText("Trocar o texto selecionado por “Fim” em ", "Replace the selected text with “Fim” in ")), "\(said)")
         for keys in ["return", "cmd+v"] {
             guard case let .asks(said, drawn) = await document(.something("Primeira")).answer(.pressing(keys)) else { Issue.record("no question"); continue }
-            #expect(said == drawn && said.contains(localizedText("texto selecionado", "text selected")) || said.contains(localizedText("texto selecionado", "selected text")), "\(said)")
+            #expect(said == drawn && (said.contains(localizedText("texto selecionado", "text selected")) || said.contains(localizedText("texto selecionado", "selected text"))), "\(said)")
         }
         // Into another field than the one with the selection, it takes the place of nothing.
         let elsewhere = document(.something("Primeira")).with { $0.nodes[1].kids.append(StepScreen.line("name", "Nome", "", at: 600, 90)) }
@@ -343,6 +343,9 @@ struct QuestionFromTheScreenTests {
         #expect(!said.contains("4111") && !drawn.contains("4111") && drawn.contains("Paga com"), "\(drawn)")
         var secret = Self.note(.something("trecho inventado"))
         secret.nodes[0].subrole = "AXSecureTextField"
-        if case let .asks(said, drawn) = await secret.answer(.pressing("delete")) { #expect(!said.contains("trecho") && !drawn.contains("trecho")) }
+        guard case .blocks = await secret.answer(.pressing("delete")) else {
+            Issue.record("expected delete in a secure field to be blocked")
+            return
+        }
     }
 }

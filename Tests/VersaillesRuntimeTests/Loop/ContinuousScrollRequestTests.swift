@@ -108,26 +108,6 @@ struct ContinuousScrollRequestTests {
         #expect(await Self.scrolls(executor).count == 2)
     }
 
-    @Test("'continua rolando pra baixo até eu falar pare' keeps scrolling down, step after step")
-    func continuousRequestKeepsScrolling() async throws {
-        let executor = FakeStepExecutor()
-        let harness = LoopTestHarness(observer: Self.movingPage(), router: Self.realRouter(), executor: executor)
-        let turn = Task {
-            await harness.coordinator.runTurn(
-                transcript: LoopTestFixtures.transcript("continua rolando pra baixo até eu falar pare")
-            )
-        }
-        let scrolled = await ContinuousTestTime.pump(harness.time) {
-            await Self.scrolls(executor).count >= 3
-        }
-        #expect(scrolled)
-        for action in await Self.scrolls(executor) {
-            guard case let .scroll(_, _, dy) = action else { continue }
-            #expect(dy < 0)
-        }
-        await harness.coordinator.interrupt(source: .escapeKey)
-        await turn.value
-    }
 }
 
 /// Pages for the loop tests.

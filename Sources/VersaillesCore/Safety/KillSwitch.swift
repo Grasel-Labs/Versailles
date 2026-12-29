@@ -16,21 +16,6 @@ public enum KillSwitchEffect: Sendable, Hashable, Codable {
     case stop
 }
 
-/// Local recognition of explicit spoken stop commands.
-public enum StopPhraseRecognizer {
-    private static let stopPhrases: Set<String> = [
-        "para", "para tudo", "pare", "pare tudo", "parar", "interrompe", "interrompa",
-        "cancela", "cancelar", "stop", "stop everything", "cancel", "cancel everything",
-    ]
-
-    /// Returns true only for an explicit stop command, not for ordinary uses of “para”.
-    public static func isStopPhrase(_ normalized: String) -> Bool {
-        let text = SafetyTextAnalysis.normalized(normalized)
-        if stopPhrases.contains(text) { return true }
-        return text.hasPrefix("para agora") || text.hasPrefix("pare agora") || text.hasPrefix("stop now")
-    }
-}
-
 /// Stateful interpretation of trusted input signals. The platform adapter owns event filtering.
 public struct KillSwitchStateMachine: Sendable {
     public var doubleEscapeWindow: Duration

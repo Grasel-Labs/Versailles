@@ -35,6 +35,17 @@ struct AnswerLayoutTests {
         #expect(AnswerLayout("Oi, Ana!\n\nTudo bem?", isComplete: true).lines == ["Oi, Ana!", "", "Tudo bem?"])
     }
 
+    @Test func visibleLinesKeepTheirOriginalPositionsAfterCorrections() {
+        let text = "  👋🏽 oi\n\n 👋🏽 oi\n4\n5\n6\n7"
+        let layout = AnswerLayout(text, isComplete: false)
+        #expect(layout.rows[0].characters == 2..<6)
+        #expect(layout.rows[2].characters == 9..<13)
+        #expect(layout.visibleRows(at: AnswerLayout.lineHeight / 2) == 0..<6)
+        #expect(layout.visibleRows(at: 2 * AnswerLayout.lineHeight) == 2..<7)
+        let edited = text.replacingOccurrences(of: "4", with: "café")
+        #expect(AnswerLayout(edited, isComplete: true, previous: layout) == AnswerLayout(edited, isComplete: true))
+    }
+
     @Test func itGrowsToFiveLinesAndThenScrolls() {
         let short = AnswerLayout("Camberra.", isComplete: true)
         #expect(short.size.height == 56 && !short.scrolls)
@@ -76,6 +87,47 @@ struct AnswerMotionTests {
         #expect(previous.height == answer.targetSize.height)
     }
 
+    @MainActor @Test func aLongAnswerKeepsOnlyOneFullyVisiblePrefix() {
+        let answer = AnswerPresentation(from: .thinking, size: CGSize(width: 190, height: 56), fadesIn: false, reduced: false, at: 0)
+        for n in 1...150 {
+            answer.write(String(repeating: "fala", count: n), isComplete: n == 150, at: Double(n) / 30)
+        }
+        let pieces = answer.pieces(at: 5)
+        #expect(pieces.count <= 8)
+        #expect(pieces.first?.range.lowerBound == 0)
+        #expect(pieces.first?.opacity == 1)
+        #expect(pieces.last?.range == 596..<600)
+        #expect(pieces.last?.opacity == 0)
+        #expect(pieces.flatMap(\.range) == Array(0..<600))
+        answer.write("Outro", isComplete: true, at: 6)
+        #expect(answer.pieces(at: 6).map(\.range) == [0..<5])
+    }
+
+    @MainActor @Test func moreTextBelowTheFoldDoesNotRestartTheSpring() {
+        let answer = AnswerPresentation(from: .thinking, size: CGSize(width: 190, height: 56), fadesIn: false, reduced: false, at: 0)
+        let text = "A very wide first line\n2\n3\n4\n5\n6"
+        answer.write(text, isComplete: false, at: 0)
+        let deadline = answer.movingUntil
+        answer.settled = true
+        answer.write(text + "7", isComplete: false, at: 1)
+        #expect(answer.settled)
+        #expect(answer.movingUntil == deadline)
+        answer.scroll = answer.scrollLimit
+        answer.write(text + "78", isComplete: false, at: 2)
+        #expect(!answer.settled)
+        #expect(answer.movingUntil == 2 + AnswerPresentation.wordFade)
+    }
+
+    @MainActor @Test func writingTheSameTextAgainLeavesTheAnswerStill() {
+        let answer = AnswerPresentation(from: .thinking, size: CGSize(width: 190, height: 56), fadesIn: false, reduced: false, at: 0)
+        answer.write("Pronto", isComplete: false, at: 0)
+        answer.settled = true
+        answer.write("Pronto", isComplete: false, at: 1)
+        #expect(answer.settled)
+        answer.write("Pronto", isComplete: true, at: 2)
+        #expect(answer.isComplete && answer.settled)
+    }
+
     @MainActor @Test func reducedMotionOnlyFades() {
         let answer = AnswerPresentation(from: .thinking, size: CGSize(width: 190, height: 56), fadesIn: false, reduced: true, at: 0)
         answer.write(AnswerLayoutTests.long, isComplete: true, at: 0)
@@ -110,6 +162,26 @@ struct AnswerReadingTimeTests {
 
 @Suite("Live words")
 struct LiveWordsTests {
+    @MainActor @Test func onlyTheLiveBarsAnimateWhileVisible() throws {
+        let view = InvocationMeter.Bars(frame: CGRect(x: 0, y: 0, width: 39, height: 24))
+        view.update(level: 0, color: .white, reduced: false)
+        let bars = try #require(view.layer?.sublayers)
+        #expect(bars.count == 7 && bars.allSatisfy { $0.bounds.height == 4 && $0.animationKeys() == nil })
+        // Inspect before Core Animation releases the animations on this detached test layer.
+        CATransaction.begin()
+        defer { CATransaction.commit() }
+        view.animate?(true)
+        view.update(level: 1, color: .white, reduced: false)
+        #expect(bars.map(\.bounds.height) == [9, 14, 19, 24, 19, 14, 9])
+        #expect(bars.allSatisfy { $0.animationKeys()?.count == 1 })
+        view.stop()
+        #expect(bars.allSatisfy { $0.animationKeys() == nil })
+        view.animate?(true)
+        view.update(level: 0.55, color: .white, reduced: true)
+        #expect(bars.allSatisfy { $0.animationKeys() == nil })
+        #expect(bars[3].bounds.height == 15)
+    }
+
     @Test func wordsKeepTheirPlaceAndTheLineOnlyMovesLeft() {
         var line = LiveWordsLayout()
         let words = "Me explica em poucas palavras por que o céu fica laranja no fim da tarde".split(separator: " ")
@@ -164,6 +236,22 @@ struct AnswerOverlayTests {
     private func overlay(copy: @escaping @MainActor (String) -> Void = { _ in }) -> NotchOverlay {
         _ = NSApplication.shared
         return NotchOverlay(copy: copy, reduceMotion: { false })
+    }
+
+    @Test(aScreen) func moreWordsDoNotRepositionThePanel() async {
+        _ = NSApplication.shared
+        var reads = 0
+        let overlay = NotchOverlay(reduceMotion: { false }, screenLayout: {
+            reads += 1
+            return DobraLayout.current
+        })
+        await overlay.showAnswer("A", isComplete: false)
+        let first = reads
+        await overlay.showAnswer("A capital", isComplete: false)
+        #expect(reads == first)
+        await overlay.showAnswer("A capital é Camberra.", isComplete: true)
+        #expect(reads == first + 1)
+        overlay.escapeAnswer()
     }
 
     @Test(aScreen) func itOutlivesItsSessionAndLeavesWithEscape() async {

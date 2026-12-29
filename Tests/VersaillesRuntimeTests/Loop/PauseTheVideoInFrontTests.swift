@@ -141,7 +141,7 @@ struct PauseTheVideoInFrontTests {
         #expect(!did.plays && !did.done.contains("moving"), "\(said) \(did)")
         // Alone in silence, it is what there is to stop.
         let silent = await say(said, plays: false, sound: false, others: [moving])
-        #expect(!silent.done.contains("key"), "\(said) \(silent)")
+        #expect(silent.done == ["moving"], "\(said) \(silent)")
     }
 
     /// Nothing is heard, or something else is: the key would do nothing, or stop that.

@@ -63,21 +63,23 @@ struct WindowsPermissionsTests {
         }
     }
 
-    @Test("settingsURI returns an ms-settings URI for every permission")
-    func settingsURIs() {
-        for permission in Permission.allCases {
-            #expect(WindowsPermissionsProvider.settingsURI(for: permission).hasPrefix("ms-settings:"))
-        }
-    }
-
-    @Test("openSystemSettings invokes the opener with the matching URI")
-    func openSystemSettings() async {
+    @Test("settingsURI returns the exact page of every permission and openSystemSettings opens it")
+    func settingsURIs() async {
+        let expected: [(permission: Permission, uri: String)] = [
+            (.microphone, "ms-settings:privacy-microphone"),
+            (.speechRecognition, "ms-settings:privacy-speech"),
+            (.accessibility, "ms-settings:easeofaccess"),
+            (.screenRecording, "ms-settings:display"),
+            (.inputMonitoring, "ms-settings:privacy-general"),
+        ]
+        #expect(Set(expected.map { $0.permission }) == Set(Permission.allCases))
         let box = URIOpenerBox()
         let provider = WindowsPermissionsProvider(urlOpener: { uri in box.record(uri) })
-        for permission in Permission.allCases {
+        for (permission, uri) in expected {
+            #expect(WindowsPermissionsProvider.settingsURI(for: permission) == uri)
             await provider.openSystemSettings(for: permission)
         }
-        #expect(box.opened == Permission.allCases.map { WindowsPermissionsProvider.settingsURI(for: $0) })
+        #expect(box.opened == expected.map { $0.uri })
     }
 
     @Test("desktop permissions report granted")

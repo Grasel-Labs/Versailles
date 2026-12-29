@@ -623,9 +623,16 @@ export function wave(label) {
         clock = 0;
     };
     art.hear = percent => {
-        level = Math.min(1, percent / 100);
+        const next = percent > 0 ? Math.min(1, percent / 100) : 0;
+        const moving = next && art.get_mapped() && art.get_settings().gtk_enable_animations;
+        if (!moving) {
+            if (!clock && level === next) return;
+            stop();
+            time = 0;
+        }
+        level = next;
         heard = GLib.get_monotonic_time();
-        if (!clock && art.get_mapped() && art.get_settings().gtk_enable_animations) clock = art.add_tick_callback((_art, frame) => {
+        if (!clock && moving) clock = art.add_tick_callback((_art, frame) => {
             time = frame.get_frame_time() / 1e6 % 1000;
             // The test ended: still again, and nothing runs.
             if (GLib.get_monotonic_time() - heard > 6e5) {

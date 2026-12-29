@@ -198,6 +198,7 @@ struct SameAnswersTests {
             for role in [ElementRole.button, .link] { cases.append((chat, Self.element(role, name), .on("e"), { $0.itemActedOn = .init(count: 2, firstName: text) })) }
         }
         let askers: [(Set<SensitiveFlow>, RequestSpeaker)] = [([], .anyone), ([SensitiveFlow.messaging], .anyone), ([], .loudspeaker)]
+        var confirmed = 0, withTerms = 0
         for (app, element, action, change) in cases {
             for (flows, speaker) in askers {
                 var plain = SafetyContext(target: TargetContext(app: app, element: element, sensitiveFlows: flows, isWebPage: true), now: Date(timeIntervalSince1970: 1))
@@ -210,12 +211,17 @@ struct SameAnswersTests {
                 let before = judge()
                 change(&plain.target.surroundings)
                 let after = judge()
+                if before.evaluation.verdict == .confirm {
+                    confirmed += 1
+                    if !before.terms.isEmpty { withTerms += 1 }
+                }
                 #expect(before.terms == after.terms, "\(before.evaluation.summary) \(after.evaluation.summary)")
                 #expect(before.evaluation.verdict == after.evaluation.verdict && before.evaluation.risk == after.evaluation.risk)
                 #expect(before.evaluation.reasons == after.evaluation.reasons && before.evaluation.voiceConfirmationAllowed == after.evaluation.voiceConfirmationAllowed)
-                #expect(before.evaluation.voiceConfirmationAllowed == after.evaluation.voiceConfirmationAllowed)
                 #expect(before.evaluation.requiresPhysicalConfirmation == after.evaluation.requiresPhysicalConfirmation)
             }
         }
+        #expect(confirmed > 0, "the protected cases still ask for confirmation")
+        #expect(withTerms > 0, "the protected cases still carry terms to answer with")
     }
 }

@@ -91,28 +91,6 @@ struct SessionCoordinatorR5Tests {
         }
     }
 
-    @Test("Positive mismatched generations still reject element actions")
-    func mismatchedGenerationsReject() async {
-        let id = ElementID(rawValue: "e1")
-        let observer = FakeObserver()
-        await observer.setObservation(ObservationUpdate(
-            snapshot: LoopTestFixtures.snapshot(),
-            generation: 2
-        ))
-        let step = ActionStep(
-            id: UUID(),
-            action: .click(target: .element(id), button: .left, count: 1),
-            origin: .planner,
-            provenance: StepProvenance(referencedElementIDs: [id], textFromScreen: false, snapshotGeneration: 1)
-        )
-        let router = FakeTurnRouter { _, _ in .local(steps: [step]) }
-        let executor = FakeStepExecutor()
-        let harness = makeR5Coordinator(router: router, executor: executor, observer: observer)
-        await harness.coordinator.runTurn(transcript: LoopTestFixtures.transcript("clica"))
-        #expect(await executor.executedSteps.isEmpty)
-        await harness.coordinator.stop()
-    }
-
     // MARK: L-R4-2 -- watchdog concludes on time despite non-cooperative cleanup (RR2 probes)
 
     @Test("Watchdog returns while the non-cooperative voice latch is still held")

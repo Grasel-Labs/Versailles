@@ -769,6 +769,6 @@ struct VideoInAPostTests {
     @Test func nothingIsKeptAfterWhatOthersSee() async {
         let session = Session()
         await session.say("Reposta o post do Davi")
-        #expect(session.recent.question(now: session.waits.source.now())?.done == nil)
+        #expect(session.recent.question(now: session.waits.source.now()) == nil)
     }
 }

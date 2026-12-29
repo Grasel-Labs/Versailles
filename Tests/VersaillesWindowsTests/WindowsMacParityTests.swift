@@ -457,19 +457,27 @@ import VersaillesPlatform
     }
 
     /// Texts written for the Mac and shown here too.
-    @Test func whatItSaysNamesThisComputer() {
+    @Test func whatItSaysNamesThisComputer() throws {
         let refused = SafetyEvaluation(
             verdict: .block, risk: .high, reasons: [.permissionDialog], summary: "",
             requiresPhysicalConfirmation: false, voiceConfirmationAllowed: false, sessionRememberAllowed: false)
         let step = ActionStep(id: UUID(), action: .typeText(text: "oi", into: nil), origin: .planner)
         for language in ["pt-BR", "en-US"] {
-            var said = [SmallTalk.Kind.whoItIs, .itsModel, .whatItDoes].map { SmallTalk(kind: $0, portuguese: language == "pt-BR").reply(0) }
-            said.append(SafetyBlockMessage.message(for: refused, step: step, preferredLanguages: [language]))
-            for name in ["", "Exemplo"] {
-                said.append(ApplicationOpenFailure.userMessage(
-                    appName: name, reason: ApplicationOpenFailure.launchFailedPrefix, preferredLanguages: [language]) ?? "Mac")
+            let smallTalk = [SmallTalk.Kind.whoItIs, .itsModel, .whatItDoes].map {
+                SmallTalk(kind: $0, portuguese: language == "pt-BR").reply(0)
             }
-            for text in said { #expect(!text.contains("Mac") && !text.contains("macOS") && !text.contains("Safari"), "\(text)") }
+            let blocked = SafetyBlockMessage.message(for: refused, step: step, preferredLanguages: [language])
+            let failures = try ["", "Exemplo"].map { name in
+                try #require(ApplicationOpenFailure.userMessage(
+                    appName: name, reason: ApplicationOpenFailure.launchFailedPrefix, preferredLanguages: [language]),
+                    "no open-failure message for \(name)")
+            }
+            for text in smallTalk + [blocked] + failures {
+                #expect(!text.isEmpty)
+                #expect(!text.contains("Mac") && !text.contains("macOS") && !text.contains("Safari"), "\(text)")
+            }
+            #expect(blocked.contains("Windows"))
+            for text in failures { #expect(text.contains("Windows")) }
         }
     }
 

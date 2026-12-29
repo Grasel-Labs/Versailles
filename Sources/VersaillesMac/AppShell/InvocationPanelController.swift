@@ -496,10 +496,24 @@ public final class InvocationPanelController {
         handle(.escapePressed)
     }
 
+    /// A request runs under this panel, with no question waiting for an answer.
+    public var hasRunningRequest: Bool {
+        guard isOpen, failureTask == nil, pendingQuestion == nil else { return false }
+        if case .submitting = session?.state { return true }
+        return !holding && live.hasRequestRunning
+    }
+
+    /// The shortcut went down while a request runs: stop it and drop anything waiting behind it.
+    public func stopForTheShortcut() {
+        guard isOpen, failureTask == nil else { return }
+        logListeningEnd("shortcut")
+        handle(.shortcutPressed)
+    }
+
     /// Nobody is at this Mac any more: what runs stops, what waits for it never starts, and nothing more is heard. What is only being
-    /// typed was asked of nobody yet, and stays.
+    /// typed with no open question was asked of nobody yet, and stays.
     public func personLeft() {
-        guard isOpen, failureTask == nil, session?.state != .text || live.hasRequestRunning else { return }
+        guard isOpen, failureTask == nil, session?.state != .text || pendingQuestion != nil || live.hasRequestRunning else { return }
         cancel()
     }
 

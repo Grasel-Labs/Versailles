@@ -1390,40 +1390,13 @@ extension SettingsLine {
         }
     }
 
-    @Test(arguments: ["pt-BR", "en-US"])
-    func anUnconfirmedKeyKeepsLocalOnlyAndDoesNotAnnounceSuccess(_ language: String) async throws {
+    @Test(arguments: [("pt-BR", false), ("pt-BR", true), ("en-US", false), ("en-US", true)] as [(String, Bool)])
+    func anUnconfirmedKeyKeepsLocalOnlyAndDoesNotAnnounceSuccess(_ language: String, readBackOldValue: Bool) async throws {
         let before = [ConfiguredProvider.jev(), .anthropic()]
-        let bench = try Bench(languages: [language], saved: before, secrets: UnconfirmedSecretStore())
-        defer { bench.end() }
-        let onboarding = await bench.settings.onboardingStore
-        try onboarding.save(OnboardingState(
-            currentStep: .completed,
-            completedSteps: [.welcome, .permissions, .shortcutAndDemo, .completed],
-            skippedSteps: [.voice, .providers],
-            welcomeAcknowledged: true,
-            fastPathOnlyMode: true,
-            fastPathOnlyUserChoice: true,
-            demoCompleted: true
-        ))
-        await bench.settings.show(welcome: false)
-        await bench.take("provider.edit:jev\t", "provider.edit.key\tchave-nova-1234", "provider.edit.save\t")
-
-        let warning = language == "pt-BR"
-            ? Here.says("O Windows não confirmou que guardou a chave. Salve de novo.")
-            : Here.says("Windows could not confirm that it stored the key. Save again.")
-        let success = language == "pt-BR" ? "Configurações do provedor salvas." : "Provider settings saved."
-        #expect(try LocalOnlyChoice.isOn(in: onboarding) == true)
-        #expect(try bench.store.load().providers == before)
-        #expect(await Self.providerLines(bench).contains(.status(.bad, warning)))
-        #expect(await !Self.providerLines(bench).contains(.status(.ok, success)))
-        #expect(!bench.asked.take().contains("session"))
-    }
-
-    @Test(arguments: ["pt-BR", "en-US"])
-    func aKeyReadBackWithTheOldValueIsNotConfirmed(_ language: String) async throws {
-        let before = [ConfiguredProvider.jev(), .anthropic()]
-        let bench = try Bench(languages: [language], saved: before,
-                              secrets: UnconfirmedSecretStore(readBack: Secret("chave-antiga-1234"), failsRead: false))
+        let secrets = readBackOldValue
+            ? UnconfirmedSecretStore(readBack: Secret("chave-antiga-1234"), failsRead: false)
+            : UnconfirmedSecretStore()
+        let bench = try Bench(languages: [language], saved: before, secrets: secrets)
         defer { bench.end() }
         let onboarding = await bench.settings.onboardingStore
         try onboarding.save(OnboardingState(

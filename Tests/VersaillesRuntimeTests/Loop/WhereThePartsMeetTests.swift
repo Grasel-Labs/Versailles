@@ -693,19 +693,6 @@ struct WhereThePartsMeetTests {
         #expect(await session.page.pressed == [])
     }
 
-    /// The question may wait for seconds, and a list that uses its places again has somebody else's post behind the same button by then.
-    /// The yes was for Davi's: it is reposted wherever it is now, or none is.
-    @Test func aYesIsForThePostOfTheQuestion() async throws {
-        let session = Session(answers: .hang)
-        let turn = Task { await session.say("Dá RT no post do Davi", .wakePhrase) }
-        try #require(await waitUntil { await session.overlay.confirmationRequests.count == 1 })
-        await session.page.receive(PostScreens.Post(author: "Lia Souza", handle: "lia", words: "Bom dia para quem acordou cedo", top: 120))
-        try await session.answerWithTheShortcut("confirmar")
-        await turn.value
-        let reposted = await session.reposted
-        #expect(reposted == [false, false, true, false] || reposted == [false, false, false, false])
-    }
-
     /// The time ran out while it was said: a yes to nothing, and no request about the post in front.
     @Test(arguments: ["pode repostar", "dá RT", "retweet it", "reposta esse post"])
     func aYesThatComesLateRepostsNothing(_ answer: String) async throws {

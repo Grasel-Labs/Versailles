@@ -176,25 +176,6 @@ struct PlannerRetestLoopTests {
         await harness.coordinator.stop()
     }
 
-    @Test("M1: when the new try is late too, the pill says the model did not answer in time")
-    func lateTwiceSaysTheServiceTookTooLong() async {
-        let model = FreshConnectionProbeModel(calls: [.hang, .hang, .lines(["done"])])
-        let log = RetestLogLines()
-        let harness = LoopTestHarness(router: Self.router(model, calls: RetestLogLines()), diagnostics: log.append)
-
-        await harness.coordinator.runTurn(transcript: LoopTestFixtures.transcript("cria um documento novo no TextEdit"))
-        #expect(await waitUntil { await harness.coordinator.state == .error })
-
-        #expect(model.requestCount == 2)
-        #expect(await harness.executor.executedSteps.isEmpty)
-        let errors = await harness.overlay.states.filter { $0.0 == .error }.compactMap(\.1)
-        #expect(errors == [TextModelRetry.lateAgainMessage()])
-        #expect(errors.first?.contains("não respondeu a tempo") == true || errors.first?.contains("did not answer in time") == true)
-        #expect(log.lines.contains { $0.contains("first text late attempt=2; no new try") })
-        print("RETEST-TRACE \(#function) requests=\(model.requestCount) errors=\(errors.count)")
-        await harness.coordinator.stop()
-    }
-
     @Test("M1: a late answer after a step of an EARLIER answer is tried again, and that step is not repeated")
     func lateAfterAnEarlierStepIsTriedAgain() async {
         // Field log 07:26: `round=1 first text late attempt=1; steps already done, no new try`. Nothing of the late

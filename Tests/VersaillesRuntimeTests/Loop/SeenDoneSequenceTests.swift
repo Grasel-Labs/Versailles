@@ -150,6 +150,8 @@ struct SeenDoneSequenceTests {
             return app == Self.safari ? Self.browserScreen(app, done) : MacInFront.editor(app, done)
         }
         #expect(!run.log.contains { $0.contains("every part of the request was seen done") }, "\(what): \(run.log)")
+        #expect(run.calls == 2, "\(what): \(run.verbs) \(run.log)")
+        #expect(run.errors.isEmpty, "\(what): \(run.errors)")
     }
 
     // MARK: Opening -> new note -> text (direct SeenDone check)

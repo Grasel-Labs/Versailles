@@ -996,15 +996,6 @@ public struct InjectionAssessment: Sendable, Hashable, Codable {
 public protocol InjectionDetecting: Sendable {
     func assessInjection(text: String) async throws -> InjectionAssessment
 }
-
-public enum InjectionThresholdPolicy {
-    public static func zone(for probability: Double,
-                            policy: SafetyPolicy) -> InjectionZone
-}
-
-public enum InjectionZone: String, Sendable, Hashable, Codable {
-    case benign, observed, suspicious, probableInjection
-}
 ```
 
 A implementação concreta de `InjectionDetecting` ficará fora de `VersaillesCore/Safety`, adaptada ao `DecisionProvider` sem criar dependência circular do núcleo para os provedores. `InjectionUsage` espelha os campos de `DecisionUsage` porque `DecisionUsage` pertence a `VersaillesProviders` e `VersaillesCore` não pode depender desse módulo; o adaptador faz a conversão campo a campo. Pela mesma razão, `providerID` permanece `String` no núcleo, como em `Transcript`.
@@ -1110,10 +1101,6 @@ public enum KillSwitchSignal: Sendable, Hashable, Codable {
 
 public enum KillSwitchEffect: Sendable, Hashable, Codable {
     case none, pause, stop
-}
-
-public enum StopPhraseRecognizer {
-    public static func isStopPhrase(_ normalized: String) -> Bool
 }
 
 public struct KillSwitchStateMachine: Sendable {

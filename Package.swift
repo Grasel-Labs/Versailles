@@ -311,6 +311,7 @@ let sharedTests: [String] = [
     "VersaillesWindowsTests/OpenWindowPillTests.swift",
     "VersaillesWindowsTests/RequestUnderWayTests.swift",
     "VersaillesWindowsTests/UnusedInvocationTests.swift",
+    "VersaillesWindowsTests/WindowsAudioTests.swift",
     "VersaillesWindowsTests/WindowsChatGPTSettingsTests.swift",
     "VersaillesWindowsTests/WindowsConfirmationsPageTests.swift",
     "VersaillesWindowsTests/WindowsParakeetTests.swift",

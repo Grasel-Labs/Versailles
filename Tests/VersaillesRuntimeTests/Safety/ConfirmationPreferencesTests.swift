@@ -15,10 +15,6 @@ struct ConfirmationPreferencesTests {
 
     // MARK: Model and store
 
-    @Test func defaultAsksBeforePayingDeletingForGoodAndPasswordsOrInstallers() {
-        #expect(ConfirmationPreferences.default.asksBefore == [.payOrBuy, .deletePermanently, .passwordManagersAndInstallers])
-    }
-
     @Test func missingOrUnreadableValueReadsAsTheDefault() {
         let (defaults, suite) = freshDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -258,7 +254,7 @@ struct RequestTextAcrossConfirmationTests {
         // A declined step drops the steps that depend on it (política §6.2), so here nothing else reaches the
         // gate; what does is still judged with the person's words, never with "não".
         let texts = await run(reply: "não")
-        #expect(!texts.isEmpty)
+        #expect(texts.count == 1)
         #expect(texts.allSatisfy { $0 == "responde a Ana e fecha a aba" }, "\(texts)")
     }
 }

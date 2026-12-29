@@ -105,11 +105,9 @@ struct BareResumeTests {
         context.openPlayer = .open
         let decision = try await TurnRouterEngine().route(
             transcript: LoopTestFixtures.transcript(text), snapshot: screen, screenImage: nil, context: context, speculated: nil)
-        if case .steps = decision { Issue.record("\(text) was decided with \(button) there") }
-        if case let .planned(stream, _) = decision {
-            for try await step in stream {
-                if case let .control(.answer(answer)) = step { #expect(answer.text != SpokenMessages.nothingToResume(), "\(text)") }
-            }
+        guard case .unableToDecide = decision else {
+            Issue.record("\(text) was decided with \(button) there: \(decision)")
+            return
         }
     }
 

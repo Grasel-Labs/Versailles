@@ -33,9 +33,51 @@ struct PressedAgainTests {
 
     private actor Turns: InvocationTurnCoordinating {
         private(set) var said: [String] = []
-        private(set) var interrupts = 0
+        private(set) var interrupts: [InterruptSource] = []
+        private var submitEnding: InvocationTurnEnding = .finished
+        private var holdSubmit = false
+        private var askedWaiters: [CheckedContinuation<Void, Never>] = []
+        private var gate: CheckedContinuation<Void, Never>?
+        private var interruptWaiters: [CheckedContinuation<Void, Never>] = []
+        private var onSubmit: (@MainActor () -> Void)?
+
+        func configure(ending: InvocationTurnEnding = .finished, hold: Bool = false, onSubmit: (@MainActor () -> Void)? = nil) {
+            submitEnding = ending
+            holdSubmit = hold
+            self.onSubmit = onSubmit
+        }
+        func waitUntilAsked() async {
+            guard said.isEmpty else { return }
+            await withCheckedContinuation { askedWaiters.append($0) }
+        }
+        func waitUntilInterrupted() async {
+            guard interrupts.isEmpty else { return }
+            await withCheckedContinuation { interruptWaiters.append($0) }
+        }
         func runTurn(transcript: Transcript) async { said.append(transcript.text) }
-        func interrupt() async { interrupts += 1 }
+        func runSubmittedTurn(transcript: Transcript) async -> InvocationTurnEnding {
+            said.append(transcript.text)
+            let pending = askedWaiters; askedWaiters = []
+            for waiter in pending { waiter.resume() }
+            if let onSubmit { await onSubmit() }
+            if holdSubmit {
+                holdSubmit = false
+                await withTaskCancellationHandler {
+                    await withCheckedContinuation { gate = $0 }
+                } onCancel: {
+                    Task { await self.letGo() }
+                }
+            }
+            return submitEnding
+        }
+        private func letGo() { gate?.resume(); gate = nil }
+        func interrupt() async { await interrupt(source: .ui) }
+        func interrupt(source: InterruptSource) async {
+            interrupts.append(source)
+            letGo()
+            let pending = interruptWaiters; interruptWaiters = []
+            for waiter in pending { waiter.resume() }
+        }
     }
 
     /// The keys and the pill, joined as the app joins them.
@@ -99,7 +141,7 @@ struct PressedAgainTests {
         bench.voice.write("abre o Safari")
         await waitWhile { bench.closed == 0 }
         #expect(await bench.turns.said == ["abre o Safari"])
-        #expect(await bench.turns.interrupts == 0)
+        #expect(await bench.turns.interrupts.isEmpty)
         // And the next press is a request of its own.
         #expect(bench.press() == .open)
     }
@@ -172,7 +214,7 @@ struct PressedAgainTests {
         bench.release(after: 1_000)
         await waitWhile { bench.closed == 0 }
         #expect(await bench.turns.said == ["abre o Safari"])
-        #expect(await bench.turns.interrupts == 0)
+        #expect(await bench.turns.interrupts.isEmpty)
         #expect(bench.press() == .open)
     }
 
@@ -321,5 +363,71 @@ struct PressedAgainTests {
         #expect(hold.opened() == .end(.talk))
         #expect(hold.press(at: start + .seconds(2), canHold: false, requestWaits: true) == .none)
         #expect(hold.cancel() == .none)
+    }
+
+    @Test("locking closes a pill that shows an open question with nothing running")
+    func personLeftClosesAnOpenQuestionWithNothingRunning() async {
+        let bench = Bench()
+        await bench.turns.configure(ending: .asked, onSubmit: { [weak bench] in
+            _ = bench?.panel.absorbSessionState(.interrupted, detail: "Qual pasta?")
+        })
+        bench.panel.open(mode: .textOnly, voiceSkippedInOnboarding: true)
+        bench.model.draft = "abre a pasta"
+        bench.model.submit()
+        await waitWhile { bench.panel.pendingQuestionForTesting == nil }
+        #expect(bench.panel.isActive)
+        #expect(!bench.panel.hasRunningRequest)
+
+        bench.panel.personLeft()
+        #expect(!bench.panel.isActive)
+        #expect(bench.panel.pendingQuestionForTesting == nil)
+    }
+
+    @Test("locking keeps an empty typing field with no open question")
+    func personLeftKeepsAnEmptyTypingFieldWithNoQuestion() {
+        let bench = Bench()
+        bench.panel.open(mode: .textOnly, voiceSkippedInOnboarding: true)
+        bench.panel.personLeft()
+        #expect(bench.panel.isActive)
+    }
+
+    @Test("stopForTheShortcut interrupts the running request with .shortcut and closes the panel")
+    func stopForTheShortcutInterruptsRunningRequest() async {
+        let bench = Bench()
+        await bench.turns.configure(hold: true)
+        bench.panel.open(mode: .textOnly, voiceSkippedInOnboarding: true)
+        bench.model.draft = "abre a calculadora"
+        bench.model.submit()
+        await bench.turns.waitUntilAsked()
+        #expect(bench.panel.hasRunningRequest)
+
+        bench.panel.stopForTheShortcut()
+        await bench.turns.waitUntilInterrupted()
+        #expect(await bench.turns.interrupts == [.shortcut])
+        #expect(!bench.panel.isActive)
+    }
+
+    @Test("replaceRequest keeps the hold alive across the old pill closing and opens on session end")
+    func nextOpeningReplacesRunningRequestWithoutClosingHold() {
+        let bench = Bench(), oldSession = NSObject()
+        let opening = NextOpening(invocation: { bench.panel }, session: { oldSession })
+        var stopped = 0, opened = 0, gaveUp = 0
+        #expect(opening.hold.press(at: ContinuousClock.now, canHold: false, requestGoesOn: true) == .openInstead)
+        opening.replaceRequest(replaces: oldSession, stop: {
+            stopped += 1
+            opening.pillClosed()
+        }, gaveUp: { gaveUp += 1 }, listen: { opened += 1 })
+        #expect(stopped == 1)
+        #expect(opening.hold.isHolding && opening.hold.isSpeech)
+        #expect(opened == 0)
+        opening.ended(oldSession)
+        #expect(opened == 1 && gaveUp == 0)
+        #expect(opening.hold.isHolding)
+
+        let failingSession = NSObject()
+        opening.replaceRequest(replaces: failingSession, stop: { opening.pillClosed() }, gaveUp: { gaveUp += 1 }, listen: { opened += 1 })
+        opening.endedShowingFailure()
+        #expect(gaveUp == 1 && opened == 1)
+        #expect(!opening.hold.isHolding)
     }
 }

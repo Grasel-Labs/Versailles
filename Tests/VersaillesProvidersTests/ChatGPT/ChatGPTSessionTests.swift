@@ -193,6 +193,26 @@ struct ChatGPTSessionTests {
         #expect(await store.values[.session] == nil)
     }
 
+    @Test func signOutWithoutASessionSaysConfirmed() async throws {
+        let transport = ScriptedSSEHTTPTransport()
+        let session = session(transport)
+        #expect(try await session.signOut())
+        #expect(transport.recordedRequests().isEmpty)
+    }
+
+    @Test func signOutDeletesAnUnreadableSessionAndSaysUnconfirmed() async throws {
+        let transport = ScriptedSSEHTTPTransport()
+        let session = session(transport)
+        try await store.setValue(Secret("not-a-valid-session-record"), for: .session)
+        // Reading a broken record still counts as no account for the screens and renewal.
+        #expect(try await session.account() == .signedOut(lastEmail: nil))
+        await #expect(throws: ChatGPTSubscriptionError.signInRequired) { try await session.accessToken() }
+
+        #expect(try await session.signOut() == false)
+        #expect(await store.values[.session] == nil)
+        #expect(transport.recordedRequests().isEmpty)
+    }
+
     @Test func signOutDuringARenewalDoesNotBringTheSessionBack() async throws {
         let transport = renewing(["access_token": "access-2", "refresh_token": "refresh-2"])
         let session = session(transport)

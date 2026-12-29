@@ -157,7 +157,7 @@ actor CountingHands: StepExecutor {
 
         /// `ago`: how long before now the shortcut goes down. `allows`: what the person says to any question.
         init(hears said: String, shell: GnomeShell = GnomeShell(), reading: SilentReading? = nil, ago: UInt64 = 5,
-             allows: Bool = true) async throws {
+             allows: Bool = true, router: (any TurnRouter)? = nil) async throws {
             overlay = FakeOverlay(defaultConfirmationResponse: allows)
             pressedAt = OSAllocatedUnfairLock(initialState: WindowsAudioInput.hostTimeNanos() - ago * 1_000_000_000)
             host = LinuxUIHost(shell: shell)
@@ -173,7 +173,10 @@ actor CountingHands: StepExecutor {
             assembly = WindowsSessionAssembly(uiHost: host, overlay: overlay, secrets: bench.secrets, transport: transport,
                                               configurationStore: bench.store, microphone: WindowsAudioInput(device: microphone.device))
             assembly.voiceModels = bench.voice
-            assembly.test = .init(reading: reading, observer: EditorInFront(), executor: hands)
+            if let router { assembly.test.router = { _ in router } }
+            assembly.test.reading = reading
+            assembly.test.observer = EditorInFront()
+            assembly.test.executor = hands
             await assembly.setSilentMode(reading == nil)
             await assembly.start()
             await assembly.hasOnly([InstalledApp(displayName: "Calculadora", bundleID: "org.example.Calculator", path: "/usr/bin/true")])
@@ -612,5 +615,125 @@ actor CountingHands: StepExecutor {
         session.hold.keys(.cancelled, at: 1, for: host)
         #expect(session.nameGoesFirst(since: session.presses))
         host.stop()
+    }
+
+    private actor HoldRouter: TurnRouter {
+        private(set) var asked: [String] = []
+        private(set) var stopped: [String] = []
+        private var held: Set<String> = []
+        private var gates: [String: [CheckedContinuation<Void, Never>]] = [:]
+        private var askedWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+        private var stoppedWaiters: [CheckedContinuation<Void, Never>] = []
+
+        func hold(_ text: String) { held.insert(text) }
+
+        func letGo(_ text: String) {
+            held.remove(text)
+            let waiting = gates.removeValue(forKey: text) ?? []
+            for continuation in waiting { continuation.resume() }
+        }
+
+        func waitUntilAsked(count: Int) async {
+            guard asked.count < count else { return }
+            await withCheckedContinuation { askedWaiters.append((count, $0)) }
+        }
+
+        func waitUntilStopped() async {
+            guard stopped.isEmpty else { return }
+            await withCheckedContinuation { stoppedWaiters.append($0) }
+        }
+
+        func route(transcript: Transcript, context: RoutingContext) async throws -> TurnRoute {
+            let text = transcript.text
+            asked.append(text)
+            let ready = askedWaiters.filter { asked.count >= $0.count }
+            askedWaiters.removeAll { asked.count >= $0.count }
+            for waiter in ready { waiter.continuation.resume() }
+
+            if held.contains(text) {
+                do {
+                    try await withTaskCancellationHandler {
+                        await withCheckedContinuation { continuation in
+                            guard held.contains(text) else {
+                                continuation.resume()
+                                return
+                            }
+                            gates[text, default: []].append(continuation)
+                        }
+                        try Task.checkCancellation()
+                    } onCancel: {
+                        Task { await self.letGo(text) }
+                    }
+                } catch {
+                    stopped.append(text)
+                    let waiters = stoppedWaiters
+                    stoppedWaiters = []
+                    for waiter in waiters { waiter.resume() }
+                    throw error
+                }
+            }
+            return .local(steps: [ActionStep(id: UUID(), action: .openApplication(name: "Calculadora"), origin: .fastPath)])
+        }
+    }
+
+    @Test("holding the shortcut while a request runs stops it, drops the queue, and sends what was said from key down")
+    func holdingWhileARequestRunsStopsItAndSendsTheNewSpeech() async throws {
+        let router = HoldRouter()
+        await router.hold("abre a pintura")
+        let app = try await App(hears: "abra a calculadora", router: router)
+        let live = try #require(app.assembly.voiceOfTheSession?.live)
+        let now = Date()
+        let requests = ["abre a pintura", "abre as fotos"].map {
+            LiveSpeechRequest(kind: .finalTurn(Transcript(id: UUID(), text: $0, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now,
+                                                          providerID: "teste")), detail: $0, clause: .other)
+        }
+        await MainActor.run { live.live.enqueue(requests) }
+        await router.waitUntilAsked(count: 1)
+        try await comes("the bar sees the request running") {
+            app.assembly.voiceSession.invocation.state.withLock { $0.hands }?.isResting == false
+        }
+
+        app.pressesNow()
+        app.keys(.pressed, at: 0)
+        try await eventually("the microphone opens on key down") { app.microphone.isOpen }
+        app.say()
+        await router.waitUntilStopped()
+        app.keys(.released, at: 1_500)
+        try await comes("the held speech runs as the next request") { await router.asked.count >= 2 }
+        try await app.rests()
+        #expect(await router.stopped == ["abre a pintura"])
+        #expect(await router.asked == ["abre a pintura", "abra a calculadora"])
+        #expect(!app.transport.recordedRequests().isEmpty)
+        await app.end()
+    }
+
+    @Test("tapping the shortcut while a request runs only stops it and drops the queue")
+    func tappingWhileARequestRunsOnlyStopsAndDropsTheQueue() async throws {
+        let router = HoldRouter()
+        await router.hold("abre a pintura")
+        let app = try await App(hears: "abra a calculadora", router: router)
+        let live = try #require(app.assembly.voiceOfTheSession?.live)
+        let now = Date()
+        let requests = ["abre a pintura", "abre as fotos"].map {
+            LiveSpeechRequest(kind: .finalTurn(Transcript(id: UUID(), text: $0, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now,
+                                                          providerID: "teste")), detail: $0, clause: .other)
+        }
+        await MainActor.run { live.live.enqueue(requests) }
+        await router.waitUntilAsked(count: 1)
+        try await comes("the bar sees the request running") {
+            app.assembly.voiceSession.invocation.state.withLock { $0.hands }?.isResting == false
+        }
+
+        app.pressesNow()
+        app.keys(.pressed, at: 0)
+        app.keys(.released, at: 100)
+        await router.waitUntilStopped()
+        await live.live.queueTask?.value
+        try await app.rests()
+        try await app.isClosed()
+        #expect(await router.stopped == ["abre a pintura"])
+        #expect(await router.asked == ["abre a pintura"])
+        #expect(app.transport.recordedRequests().isEmpty)
+        await app.end()
     }
 }

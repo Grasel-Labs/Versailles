@@ -126,36 +126,6 @@ struct FasterActionsTests {
 
     // MARK: 1. The accessibility press does not wait for the cursor
 
-    /// The measurement: time from the start of the step to the
-    /// press, with a cursor that takes as long as the real one, for a short and a long trip. It was the whole
-    /// trip (106 to 216 ms); now the press goes out at once and only the end of the step waits for the cursor.
-    ///
-    /// Wall-clock, so it runs only when asked: `VERSAILLES_MEASURE=1 swift test --filter FasterActionsTests`. The
-    /// deterministic proof is `thePressDoesNotWaitForTheDrawnCursor` (round 3), with a cursor held mid-way.
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["VERSAILLES_MEASURE"] == "1"), arguments: [0.0, 1_000.0])
-    func thePressGoesOutWithoutWaitingForTheCursor(distance: Double) async throws {
-        let snapshot = makeSnapshot()
-        let reader = TimingReader(base: FakeAccessibilityReader(snapshots: [snapshot], frontmost: notes))
-        let guide = TimedGuide(distance: distance)
-        let arrivedAtPress = LockedValue<Int>(-1)
-        reader.onPerform = { arrivedAtPress.mutate { $0 = guide.arrivals.value } }
-        let executor = executor(reader: reader, guide: guide)
-
-        let result = await executor.executeStep(
-            step(.click(target: .element(button), button: .left, count: 1)), approvedTarget: target(button)
-        )
-
-        let press = try #require(reader.performs.first)
-        let trip = PointerTravel.duration(distance: distance) + .milliseconds(16)
-        print("versailles-measure ax-press distance=\(Int(distance)) press=\(press) step=\(result.duration) trip=\(trip)")
-        #expect(result.outcome == .success)
-        #expect(arrivedAtPress.value == 0, "pressed before the cursor arrived")
-        #expect(press < .milliseconds(40), "the press waited \(press)")
-        // The cursor still arrives before it is removed: the step lasts about the trip, not trip + press.
-        #expect(guide.arrivals.value == 1)
-        #expect(result.duration >= trip)
-    }
-
     @Test func theNextCheckCancelsTheLastPulseBeforeRemovingTheGuide() async {
         final class Guide: PointerGuide {
             let events = LockedValue<[String]>([])

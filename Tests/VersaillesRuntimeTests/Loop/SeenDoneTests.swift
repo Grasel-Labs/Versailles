@@ -38,21 +38,16 @@ struct SeenDoneTests {
         ("open the app Calculator and do 1550 times 2", "type \"1550*2\"\nclick @e5", "3,100"),
         ("abre o app Calculadora e faz 29 dividido por 4", "type \"29/4=\"", "7,25"),
         ("abre o app Calculadora e faz 5 menos 8", "type \"5-8=\"", "−3"), ("faz 12 vezes 8", "type \"12*8=\"", "96"),
-    ])
-    func summed(_ request: String, _ answer: String, _ display: String) async {
-        let run = await MacInFront(answers: [answer, "done"], show: { MacInFront.calculator($0, $1, result: display) }).run(request)
-        #expect(run.calls == 1)
-        #expect(run.errors.isEmpty)
-    }
-
-    @Test("Key by key, with the signs as the model writes them", arguments: [
+        // Key by key, with the signs as the model writes them.
         ("abre o app Calculadora e faz 12 vezes 8", "press 1\npress 2\npress *\npress 8\npress equal", "96"),
         ("open the app Calculator and do 12 times 8", "press 1\npress 2\npress times\npress 8\npress =", "96"),
         ("abre o app Calculadora e faz 12 vezes 8", "type \"12*8\"\npress enter", "96"),
         ("abre o app Calculadora e faz 3 vezes 3 vezes 3", "press 3\npress ×\npress 3\npress ×\npress 3\npress =", "27"),
     ])
-    func summedKeyByKey(_ request: String, _ answer: String, _ display: String) async {
-        await summed(request, answer, display)
+    func summed(_ request: String, _ answer: String, _ display: String) async {
+        let run = await MacInFront(answers: [answer, "done"], show: { MacInFront.calculator($0, $1, result: display) }).run(request)
+        #expect(run.calls == 1)
+        #expect(run.errors.isEmpty)
     }
 
     @Test("What was named was pressed, or the page scrolled to its end", arguments: [

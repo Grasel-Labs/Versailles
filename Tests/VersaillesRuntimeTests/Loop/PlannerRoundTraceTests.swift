@@ -56,6 +56,7 @@ struct PlannerRoundTraceTests {
         let run = await model.run("abre o TextEdit e cria um documento novo com um parágrafo sobre o Palácio de Versalhes")
 
         #expect(run.executedVerbs == ["element-action", "type"])
+        #expect(run.typedTexts == [paragraph])
         #expect(model.account.calls == 1)
         #expect(model.account.cutCalls == 0)
     }
@@ -63,11 +64,14 @@ struct PlannerRoundTraceTests {
     @Test("5.1: a long text broken over raw lines is typed whole, in one answer")
     func brokenLinesAreOneText() async {
         let broken = TimedPlannerModel.brokenText(1_800, paragraphs: 4)
+        let expected = (0..<4).map {
+            TimedPlannerModel.text(1_800 / 4, seed: "Parágrafo \($0 + 1) sobre os jardins de Versalhes. ")
+        }.joined(separator: "\n\n")
         let model = TimedPlannerModel(rounds: [broken + ["done"]])
         let run = await model.run("no TextEdit, escreve um texto de uns 2000 caracteres sobre os jardins de Versalhes")
 
         #expect(run.executedVerbs == ["type"])
-        #expect(run.typedTexts.first?.contains("\n\n") == true)
+        #expect(run.typedTexts == [expected])
         #expect(model.account.calls == 1)
     }
 

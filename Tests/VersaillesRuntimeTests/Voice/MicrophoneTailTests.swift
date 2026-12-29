@@ -564,6 +564,21 @@ struct SharedMicrophoneTests {
         #expect(device.opens == ["open", "close"], "an orphan closes, whoever listens; one in use is not unused")
     }
 
+    /// Pressed twice in a row, the first microphone still open for the next: the second call only renews its wait, and the one who listens gets it from the first sound.
+    @Test func openedAheadTwiceKeepsOneCaptureAndTheFirstSound() async throws {
+        let shared = shared()
+        await shared.openAhead(configuration)
+        device.hear(0, 80)
+        await shared.openAhead(configuration)
+        device.hear(80, 160)
+        let request = Ear(try await shared.requests.start(configuration))
+        device.hear(160, 240)
+        #expect(await eventually { request.heard == all(0, 240) })
+        #expect(device.opens == ["open"], "the second call goes on with the same capture")
+        await shared.requests.stop()
+        #expect(await eventually { request.isOver })
+    }
+
     /// The shortcut pressed again at once: the bar and the keys both open it, with the one before still closing.
     @Test func openedByTwoWhileTheOneBeforeClosesItOpensOnce() async throws {
         let shared = shared(), (closed, close) = AsyncStream<Void>.makeStream(), isClosing = Box(false)

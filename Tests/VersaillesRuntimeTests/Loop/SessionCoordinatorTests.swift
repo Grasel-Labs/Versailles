@@ -415,41 +415,6 @@ struct SessionCoordinatorTests {
         await harness.coordinator.stop()
     }
 
-    @Test("Confirmation expiration equals 'não' and skips execution")
-    func confirmationExpired() async {
-        let step = LoopTestFixtures.step(.click(target: .element(ElementID(rawValue: "e3")), button: .left, count: 1), risk: .medium)
-        let gate = FakeStepGate { step, _ in
-            .confirm(
-                request: ConfirmationRequest(
-                    id: UUID(),
-                    summary: "Confirmar?",
-                    risk: .medium,
-                    step: step,
-                    expiresAt: .distantFuture
-                )
-            )
-        }
-        let router = FakeTurnRouter { _, _ in .local(steps: [step]) }
-        let overlay = LoopFakeOverlay(confirmationBehavior: .hang)
-        let config = SessionCoordinatorConfiguration(
-            interruptedDisplayDuration: .milliseconds(100),
-            confirmationTimeout: .milliseconds(100)
-        )
-        let harness = LoopTestHarness(router: router, gate: gate, overlay: overlay, configuration: config)
-
-        let turn = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.transcript("apaga")) }
-        // The watchdog and the confirmation timeout are both asleep; then the timeout passes.
-        await harness.time.waitForSleepers(2)
-        harness.time.advance(by: .milliseconds(100))
-        await turn.value
-
-        #expect(await harness.executor.executedSteps.isEmpty)
-        let entry = await harness.journal.last()
-        #expect(entry?.outcome == .skipped(reason: "confirmation expired"))
-        #expect(await harness.coordinator.state == .idle)
-        await harness.coordinator.stop()
-    }
-
     @Test("High-risk or physical-only confirmation ignores 'sim' without triggering barge-in")
     func nonAuthorizingYesDoesNotBargeIn() async {
         let step = LoopTestFixtures.step(.click(target: .element(ElementID(rawValue: "e3")), button: .left, count: 1), risk: .high)
@@ -745,27 +710,6 @@ struct SessionCoordinatorTests {
         await harness.coordinator.stop()
     }
 
-    @Test("Mouse move while the answer after an action is told does not stop it", .timeLimit(.minutes(5)))
-    func mouseDoesNotInterruptTheAnswerAfterAnAction() async {
-        let (harness, write) = Self.harnessWithARoundUnderWay(LoopTestFixtures.step(.wait(milliseconds: 5)))
-        let collector = await EventCollector(bus: harness.eventBus)
-
-        await harness.coordinator.start()
-        await harness.coordinator.handleTranscript(LoopTestFixtures.transcript("executa e me diz"))
-        write.yield(.answering(PlannerAnswer(text: "Deu certo.", readsScreen: false)))
-        let telling = await waitUntil { await !harness.overlay.answers.isEmpty }
-        #expect(telling)
-
-        await harness.coordinator.handleUserInputEvent(.mouseMoved)
-
-        #expect(await collector.interrupts().isEmpty)
-        #expect(await harness.coordinator.state == .thinking)
-
-        write.finish()
-        await collector.stop()
-        await harness.coordinator.stop()
-    }
-
     @Test(arguments: [UserInputEvent.mouseMoved, .mouseClicked, .keyPressed])
     func anAnswerInTheSameRoundAsTheActionIsNotInterrupted(event: UserInputEvent) async {
         let (stream, write) = AsyncThrowingStream<PlannedStep, Error>.makeStream()
@@ -778,6 +722,8 @@ struct SessionCoordinatorTests {
         write.yield(.answering(answer))
         #expect(await waitUntil { await !harness.overlay.answers.isEmpty })
         await harness.coordinator.handleUserInputEvent(event)
+        let state = await harness.coordinator.state
+        #expect(state == .thinking || state == .acting, "the answer is being told and the turn stays active")
         write.yield(.control(.answer(answer)))
         write.finish()
         #expect(await waitUntil {

@@ -32,22 +32,3 @@ public struct InjectionAssessment: Sendable, Hashable, Codable {
 public protocol InjectionDetecting: Sendable {
     func assessInjection(text: String) async throws -> InjectionAssessment
 }
-
-/// The operational zone of an injection probability.
-public enum InjectionZone: String, Sendable, Hashable, Codable {
-    case benign
-    case observed
-    case suspicious
-    case probableInjection
-}
-
-/// Maps detector scores to the versioned safety thresholds.
-public enum InjectionThresholdPolicy {
-    public static func zone(for probability: Double, policy: SafetyPolicy) -> InjectionZone {
-        if probability.isNaN { return .probableInjection }
-        if probability >= policy.injectionHardThreshold { return .probableInjection }
-        if probability >= policy.injectionTaintThreshold { return .suspicious }
-        if probability >= policy.injectionLogThreshold { return .observed }
-        return .benign
-    }
-}

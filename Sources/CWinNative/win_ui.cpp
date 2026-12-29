@@ -52,6 +52,7 @@ constexpr UINT_PTR IDT_INPUT_BACK = 6;
 constexpr UINT_PTR IDT_INVOCATION_VOICE = 8;
 constexpr UINT_PTR IDT_ACTION_READ = 9;
 constexpr UINT_PTR IDT_MICROPHONE = 10;
+constexpr UINT_PTR IDT_GLASS = 11;
 
 // ---------------------------------------------------------------------------
 // Engine state
@@ -153,6 +154,7 @@ struct UiEngine {
     int pillHoverButton = 0; // 0=none, 1=stop or close, 2=approve, 3=deny, 4=try again
     int pillPressed = 0;     // the button of the question that the person's hand holds down
     std::atomic<bool> pillVisible{false};
+    unsigned overlayPauses = 0;
     bool pillOnScreen = false;  // also while it leaves
     int pillDrawnState = 0;
     dobra::Motion pillMotion;
@@ -759,13 +761,14 @@ Color drawGlassButton(Graphics& g, const RectF& r, bool primary, bool hovered) {
 void updateLiveWords(LiveWordsState& live, const std::wstring& incoming, double availablePt, REAL s, double now);
 void drawLiveWords(Graphics& g, LiveWordsState& live, const RectF& area, REAL s, double now);
 
-void drawPillFace(UiEngine* e, Graphics& g, const RectF& card, const PillLayout& L, PillFonts& fonts, REAL s, double now) {
+void drawPillFace(UiEngine* e, Graphics& g, const RectF& card, const PillLayout& L, PillFonts& fonts, REAL s, double now, bool reduced) {
     const int state = e->pillState;
+    const double phase = reduced ? 0 : now;
     const dobra::Inks inks = dobra::inks();
     const PointF icon(card.X + L.markX + 16 * s, card.Y + card.Height / 2);
     const REAL markX = card.X + L.markX, markY = icon.Y - 16 * s;
     switch (state) {
-    case 2: dobra::thinkingRing(g, markX, markY, s, now); break;
+    case 2: dobra::thinkingRing(g, markX, markY, s, phase); break;
     case 4:
         dobra::shieldIcon(g, icon, s, dobra::rgb(inks.confirmation));
         break;
@@ -773,10 +776,10 @@ void drawPillFace(UiEngine* e, Graphics& g, const RectF& card, const PillLayout&
     case 7: dobra::errorIcon(g, icon, s, dobra::rgb(inks.error)); break;
     case 1:
         dobra::ribbon(g, markX, markY, 32 * s);
-        dobra::voiceBars(g, markX + 38 * s, icon.Y, s, e->audioLevel.load(), now);
+        dobra::voiceBars(g, markX + 38 * s, icon.Y, s, e->audioLevel.load(), phase);
         break;
     default: {
-        const bool moving = state == 3 || state == 5;
+        const bool moving = !reduced && (state == 3 || state == 5);
         const double sway = moving ? 1.5 * std::sin(5 * std::fmod(now, 2 * 3.14159265358979)) : 0;
         dobra::ribbon(g, markX, markY + static_cast<REAL>(sway) * s, 32 * s);
     }
@@ -1205,6 +1208,12 @@ bool drawPill(UiEngine* e, REAL s, const dobra::Motion::Frame& frame, double roo
     return true;
 }
 
+// Keep background checks separate from the question deadline and the microphone countdown.
+void watchGlass(HWND window, const dobra::Glass& glass, bool moving) {
+    if (!moving && glass.usesBackdrop()) SetTimer(window, IDT_GLASS, 100, nullptr);
+    else KillTimer(window, IDT_GLASS);
+}
+
 void renderAnswer(UiEngine* e) {
     const REAL s = dpiForWindow(e->pillHwnd) / 96.0f;
     const double now = dobra::seconds();
@@ -1226,13 +1235,19 @@ void renderAnswer(UiEngine* e) {
     }
     const bool moves = e->answerWidth.moving(now) || e->answerHeight.moving(now) || now - e->answerMarkChanged < 0.18
         || now - e->answerBegan < 0.16 || (!e->answerArrivals.empty() && now - e->answerArrivals.back().second < 0.2);
-    // At rest, what is behind the glass still moves.
-    SetTimer(e->pillHwnd, IDT_PILL_ANIM, moves ? 15 : 100, nullptr);
+    watchGlass(e->pillHwnd, e->pillGlass, moves);
+    if (moves) SetTimer(e->pillHwnd, IDT_PILL_ANIM, 15, nullptr);
+    else KillTimer(e->pillHwnd, IDT_PILL_ANIM);
+}
+
+// Only the slow rotation and sway can sleep longer between paints. Never vary the rate with draw time.
+constexpr UINT markInterval(bool transitioning, int state) {
+    return !transitioning && (state == 2 || state == 3 || state == 5) ? 33 : 15;
 }
 
 // Draws the pill as it is now, and again for as long as something in it moves.
 void renderPill(UiEngine* e) {
-    if (!e->pillHwnd || (!e->pillVisible.load() && !e->pillOnScreen)) return;
+    if (e->overlayPauses || !e->pillHwnd || (!e->pillVisible.load() && !e->pillOnScreen)) return;
     if (e->answerVisible) { renderAnswer(e); return; }
     const REAL s = dpiForWindow(e->pillHwnd) / 96.0f;
     const double now = dobra::seconds();
@@ -1260,9 +1275,11 @@ void renderPill(UiEngine* e) {
         }
         e->pillDrawnState = e->pillState;
     }
-    if (dobra::reducedMotion()) motion.start = motion.asked = now - 10;
+    const bool reduced = dobra::reducedMotion();
+    if (reduced) motion.start = motion.asked = now - 10;
     const dobra::Motion::Frame frame = motion.frame(now);
     if (motion.closing && frame.done) {
+        KillTimer(e->pillHwnd, IDT_GLASS);
         KillTimer(e->pillHwnd, IDT_PILL_ANIM);
         ShowWindow(e->pillHwnd, SW_HIDE);
         e->pillOnScreen = e->answerLeaving = false;
@@ -1273,7 +1290,7 @@ void renderPill(UiEngine* e) {
     if (!drawPill(e, s, frame, max(180.0, max(motion.fromWidth, motion.toWidth)), max(motion.fromHeight, motion.toHeight), place,
                   [&](Graphics& g, const RectF& card) {
                       if (e->answerLeaving) drawAnswerFace(e, g, card, s, now);
-                      else drawPillFace(e, g, card, layout, fonts, s, now);
+                      else drawPillFace(e, g, card, layout, fonts, s, now, reduced);
                   })) return;
     if (e->pillState == 4 && !motion.closing && frame.content >= 0.99 && !e->confirmPainted) e->confirmPainted = GetTickCount();
     {
@@ -1293,9 +1310,20 @@ void renderPill(UiEngine* e) {
     }
 
     const int state = e->pillState;
-    const bool fast = !frame.done || (state == 1 && e->liveWords.newest && e->liveWords.animating(now, dobra::reducedMotion()));
-    // At rest, what is behind the glass still moves.
-    SetTimer(e->pillHwnd, IDT_PILL_ANIM, fast ? 15 : state >= 1 && state <= 5 && state != 4 ? 33 : 100, nullptr);
+    const bool markMoves = !reduced && (state == 2 || state == 3 || state == 5 || (state == 1 && e->audioLevel.load() > 0));
+    const bool transitioning = !frame.done || (state == 1 && e->liveWords.newest && e->liveWords.animating(now, reduced));
+    watchGlass(e->pillHwnd, e->pillGlass, transitioning || markMoves);
+    if (transitioning || markMoves) {
+        SetTimer(e->pillHwnd, IDT_PILL_ANIM, markInterval(transitioning, state), nullptr);
+    } else if (state == 4) {
+        // Wake once to enable the buttons, then only when the question expires.
+        const double next = now < e->confirmReady ? min(e->confirmReady, e->confirmDeadline) : e->confirmDeadline;
+        const double ms = std::ceil((next - dobra::seconds()) * 1000);
+        const double delay = min(double(USER_TIMER_MAXIMUM), max(double(USER_TIMER_MINIMUM), ms));
+        SetTimer(e->pillHwnd, IDT_PILL_ANIM, static_cast<UINT>(delay), nullptr);
+    } else {
+        KillTimer(e->pillHwnd, IDT_PILL_ANIM);
+    }
 }
 
 // The words on the pill, as the name of its window: a drawing says nothing to whoever does not see it.
@@ -1390,6 +1418,7 @@ void dropPill(UiEngine* e) {
     stopWaiting(e);
     closeAnswer(e);
     if (!e->invocationListening) e->liveWords.clear();
+    KillTimer(e->pillHwnd, IDT_GLASS);
     KillTimer(e->pillHwnd, IDT_PILL_ANIM);
     ShowWindow(e->pillHwnd, SW_HIDE);
     e->pillVisible.store(false);
@@ -1520,7 +1549,7 @@ LRESULT CALLBACK transcribingKeysProc(int code, WPARAM message, LPARAM lParam) {
 // ---------------------------------------------------------------------------
 
 void renderMicrophone(UiEngine* e) {
-    if (!e->microphoneHwnd || !e->microphoneShown) return;
+    if (e->overlayPauses || !e->microphoneHwnd || !e->microphoneShown) return;
     const REAL s = dpiForWindow(e->microphoneHwnd) / 96.0f;
     const double now = dobra::seconds();
     const bool reduced = dobra::reducedMotion();
@@ -1612,8 +1641,13 @@ void renderMicrophone(UiEngine* e) {
         std::lock_guard<std::mutex> lock(e->pillRectMutex);
         e->microphoneScreenRect = {x, y, x + width, y + height};
     }
-    const bool busy = shown < 0.99 || e->audioLevel.load() > 0.02 || (wide && e->micFace == 1 && e->micWords.animating(now, reduced));
-    SetTimer(e->microphoneHwnd, IDT_MICROPHONE, busy ? 33 : (e->micTotal > 0 ? 500 : 100), nullptr);
+    const bool transitioning = shown < 0.99 || (wide && e->micFace == 1 && e->micWords.animating(now, reduced));
+    const bool moving = !reduced && (transitioning || e->audioLevel.load() > 0.02f);
+    watchGlass(e->microphoneHwnd, e->microphoneGlass, moving);
+    if (moving)
+        SetTimer(e->microphoneHwnd, IDT_MICROPHONE, 15, nullptr);
+    else if (e->micTotal > 0) SetTimer(e->microphoneHwnd, IDT_MICROPHONE, 500, nullptr);
+    else KillTimer(e->microphoneHwnd, IDT_MICROPHONE);
 }
 
 void showMicrophone(UiEngine* e) {
@@ -1630,6 +1664,7 @@ void hideMicrophone(UiEngine* e) {
     e->micFace = 0;
     e->micText.clear();
     e->micWords.clear();
+    KillTimer(e->microphoneHwnd, IDT_GLASS);
     KillTimer(e->microphoneHwnd, IDT_MICROPHONE);
     ShowWindow(e->microphoneHwnd, SW_HIDE);
     std::lock_guard<std::mutex> lock(e->pillRectMutex);
@@ -2026,7 +2061,8 @@ void setInvocationListening(UiEngine* e, bool listening) {
     e->invocationListening = listening;
     if (!listening) e->liveWords.clear();
     if (!e->invocationHwnd) return;
-    if (listening) SetTimer(e->invocationHwnd, IDT_INVOCATION_VOICE, 33, nullptr);
+    if (listening && e->audioLevel.load() > 0 && !dobra::reducedMotion())
+        SetTimer(e->invocationHwnd, IDT_INVOCATION_VOICE, 15, nullptr);
     else KillTimer(e->invocationHwnd, IDT_INVOCATION_VOICE);
     nameInvocationBar(e);
     nameTheMicrophone(e);
@@ -2673,14 +2709,15 @@ void drawInvocation(UiEngine* e, HWND hwnd, Graphics& g) {
 void drawInvocationButton(Graphics& g, const RectF& r, int variant, const UiEngine::ControlState& state, REAL s) {
     const PointF middle(r.X + r.Width / 2, r.Y + r.Height / 2);
     const bool listening = variant == kBtnGlassMic && g_engine && g_engine->invocationListening;
+    const double phase = listening && !dobra::reducedMotion() ? dobra::seconds() : 0;
     if (listening && !state.hovered && !liquid::highContrast()) { // only the voice: what a click does is seen under the pointer
-        dobra::voiceBars(g, middle.X - 19.5f * s, middle.Y, s, g_engine->audioLevel.load(), dobra::seconds());
+        dobra::voiceBars(g, middle.X - 19.5f * s, middle.Y, s, g_engine->audioLevel.load(), phase);
         return;
     }
     const Color ink = drawGlassButton(g, r, variant == kBtnGlassSend, state.hovered);
     if (variant == kBtnGlassSend) dobra::sendIcon(g, middle, s, ink);
     else if (variant == kBtnGlassClose) dobra::closeIcon(g, middle, s, ink);
-    else if (listening) dobra::voiceBars(g, middle.X - 19.5f * s, middle.Y, s, g_engine->audioLevel.load(), dobra::seconds(), liquid::highContrast() ? &ink : nullptr);
+    else if (listening) dobra::voiceBars(g, middle.X - 19.5f * s, middle.Y, s, g_engine->audioLevel.load(), phase, liquid::highContrast() ? &ink : nullptr);
     else if (liquid::highContrast()) dobra::microphoneIcon(g, middle, s, ink);
     else dobra::microphoneMark(g, middle.X - 10 * s, middle.Y - 10 * s, 20 * s);
 }
@@ -2770,8 +2807,14 @@ LRESULT CALLBACK invocationBarProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         return 0;
     }
     if (msg == WM_TIMER && wParam == IDT_INVOCATION_VOICE) {
+        if (!eng || !eng->invocationListening) return 0;
+        const bool reduced = dobra::reducedMotion();
+        const bool wordsMove = eng->liveWords.newest && eng->liveWords.animating(dobra::seconds(), reduced);
+        const bool fast = !reduced && (eng->audioLevel.load() > 0 || wordsMove);
+        if (fast) SetTimer(hwnd, IDT_INVOCATION_VOICE, 15, nullptr);
+        else KillTimer(hwnd, IDT_INVOCATION_VOICE);
         InvalidateRect(GetDlgItem(hwnd, ID_INV_VOICE), nullptr, FALSE);
-        if (eng && eng->liveWords.newest && eng->liveWords.animating(dobra::seconds(), dobra::reducedMotion())) {
+        if (wordsMove) {
             const InvocationLayout L = computeInvocationLayout(eng, hwnd);
             RECT header{S(hwnd, 56), S(hwnd, 12), L.btnVoice.left, L.headerH};
             InvalidateRect(hwnd, &header, FALSE);
@@ -3019,6 +3062,10 @@ LRESULT CALLBACK pillProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             if (next) next();
             return 0;
         }
+        if (wParam == IDT_GLASS && e) {
+            if (!e->overlayPauses && e->pillOnScreen && e->pillGlass.refreshBackdrop()) renderPill(e);
+            return 0;
+        }
         if (wParam == IDT_PILL_ANIM && e) {
             if (e->pillState == 4 && e->pillVisible.load() && dobra::seconds() >= e->confirmDeadline) {
                 fireAction(e, 3, e->confirmId.c_str());
@@ -3072,7 +3119,9 @@ LRESULT CALLBACK microphoneProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         }
         return 0;
     case WM_TIMER:
-        if (e) renderMicrophone(e);
+        if (wParam == IDT_GLASS && e) {
+            if (!e->overlayPauses && e->microphoneShown && e->microphoneGlass.refreshBackdrop()) renderMicrophone(e);
+        } else if (e) renderMicrophone(e);
         return 0;
     }
     return DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -3324,6 +3373,33 @@ void activate(HWND window) {
     }
 }
 
+void overlayPresence(int signal) {
+    auto* e = g_engine;
+    if (!e) return;
+    // A display can wake while the session is still locked. Keep each reason independent.
+    const bool paused = e->overlayPauses != 0;
+    switch (signal) {
+    case VERSAILLES_WIN_PRESENCE_LOCKED: e->overlayPauses |= 1u; break;
+    case VERSAILLES_WIN_PRESENCE_UNLOCKED: e->overlayPauses &= ~1u; break;
+    case VERSAILLES_WIN_PRESENCE_WILL_SLEEP: e->overlayPauses |= 2u; break;
+    case VERSAILLES_WIN_PRESENCE_DID_WAKE: e->overlayPauses &= ~2u; break;
+    case VERSAILLES_WIN_PRESENCE_DISPLAY_OFF: e->overlayPauses |= 4u; break;
+    case VERSAILLES_WIN_PRESENCE_DISPLAY_ON: e->overlayPauses &= ~4u; break;
+    case VERSAILLES_WIN_PRESENCE_SESSION_RESIGNED: e->overlayPauses |= 8u; break;
+    case VERSAILLES_WIN_PRESENCE_SESSION_ACTIVATED: e->overlayPauses &= ~8u; break;
+    }
+    if (paused == (e->overlayPauses != 0)) return;
+    if (e->overlayPauses) {
+        KillTimer(e->pillHwnd, IDT_GLASS);
+        KillTimer(e->pillHwnd, IDT_PILL_ANIM);
+        KillTimer(e->microphoneHwnd, IDT_GLASS);
+        KillTimer(e->microphoneHwnd, IDT_MICROPHONE);
+    } else {
+        renderPill(e);
+        renderMicrophone(e);
+    }
+}
+
 void showBar() {
     if (g_engine) showInvocationBar(g_engine, 0);
 }
@@ -3520,6 +3596,7 @@ void versailles_win_ui_overlay_live_words(void* handle, const char* words_utf8) 
         }
         if (inBar) {
             nameInvocationBar(e);
+            if (!dobra::reducedMotion()) SetTimer(e->invocationHwnd, IDT_INVOCATION_VOICE, 15, nullptr);
             const InvocationLayout L = computeInvocationLayout(e, e->invocationHwnd);
             RECT header{S(e->invocationHwnd, 56), S(e->invocationHwnd, 12), L.btnVoice.left, L.headerH};
             InvalidateRect(e->invocationHwnd, &header, FALSE);
@@ -3581,7 +3658,21 @@ void versailles_win_ui_overlay_transcribing(void* handle) {
 void versailles_win_ui_overlay_set_audio_level(void* handle, float level) {
     UiEngine* e = static_cast<UiEngine*>(handle);
     if (!e) return;
-    e->audioLevel.store(level < 0 ? 0 : (level > 1 ? 1 : level));
+    const float next = level > 0 ? min(level, 1.0f) : 0;
+    const float previous = e->audioLevel.exchange(next);
+    if (previous == next) return;
+    // A silent meter has no timer to wake it. Reduced motion shows level changes without a clock.
+    const bool voice = (previous > 0) != (next > 0);
+    const bool mic = (previous > 0.02f) != (next > 0.02f);
+    const bool reduced = dobra::reducedMotion();
+    if (voice || mic || reduced) postCommand(e, [e, voice, mic, reduced] {
+        if ((voice || reduced) && e->pillVisible.load() && e->pillState == 1 && !e->answerVisible) renderPill(e);
+        if ((mic || reduced) && e->microphoneShown) renderMicrophone(e);
+        if ((voice || reduced) && e->invocationShown && e->invocationListening) {
+            if (!reduced && e->audioLevel.load() > 0) SetTimer(e->invocationHwnd, IDT_INVOCATION_VOICE, 15, nullptr);
+            InvalidateRect(GetDlgItem(e->invocationHwnd, ID_INV_VOICE), nullptr, FALSE);
+        }
+    });
 }
 
 void versailles_win_ui_overlay_highlight(void* handle, double x, double y, double width, double height, int style) {
@@ -3801,7 +3892,7 @@ void versailles_win_ui_set_theme(void* handle, int theme) {
         liquid::barTheme = theme;
         if (e->pillVisible.load() || e->pillOnScreen) renderPill(e);
         if (e->microphoneShown) renderMicrophone(e);
-        // The pill and the answer draw themselves again all the time; the bar's glass, only when it comes.
+        // The bar takes its glass from the screen when it opens.
         if (!e->invocationShown) return;
         ShowWindow(e->invocationHwnd, SW_HIDE);
         positionInvocationBar(e->invocationHwnd);

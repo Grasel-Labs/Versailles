@@ -32,17 +32,8 @@ import VersaillesRuntime
         #expect(heard.first?.providerID == "windows-parakeet")
     }
 
-    @Test func theOtherRecognizerTakesTheSameAudioWhenItFails() async throws {
-        let heard = try await Self.heard { _ in throw VersaillesError.providerUnavailable("loading") }
-        #expect(heard.map(\.text) == ["reserva 6"])
-    }
-
     @Test func aLanguageItDoesNotKnowGoesToTheOther() async throws {
         #expect(try await Self.heard(locale: "ja-JP") { _ in "?" }.map(\.text) == ["reserva 6"])
-    }
-
-    @Test func noWordsIsNotAFailure() async throws {
-        #expect(try await Self.heard { _ in "" }.isEmpty)
     }
 
     @Test func channelsBecomeOne() {

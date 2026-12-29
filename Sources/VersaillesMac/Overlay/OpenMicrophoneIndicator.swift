@@ -122,8 +122,10 @@ struct OpenMicrophonePill: View {
         .frame(width: size.width, height: size.height)
         .clipShape(Capsule())
         .overlay(Capsule().strokeBorder(palette.borderGradient, lineWidth: palette.borderWidth))
-        .shadow(color: palette.primaryShadowColor, radius: 14, y: 9)
-        .shadow(color: palette.secondaryShadowColor, radius: 4, y: 3)
+        .background {
+            PillShadow(shape: Capsule(), palette: palette, radius: 14, offset: 9, nearOffset: 3)
+                .allowsHitTesting(false)
+        }
         .animation(reduced ? nil : .spring(duration: 0.32, bounce: 0.1), value: size)
     }
 

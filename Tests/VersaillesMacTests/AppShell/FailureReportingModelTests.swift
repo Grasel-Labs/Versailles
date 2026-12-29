@@ -37,11 +37,11 @@ struct FailureReportingModelTests {
         #expect(Data(attached.preview().utf8) == attached.body)
         await model.update()
         #expect(model.enabled)
-        #expect(await model.store.existingLogFileURLs().isEmpty)
+        #expect(((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []).isEmpty)
         await model.recordSettingsFailure(code: "settings.load")
         await model.update(enabled: false)
         #expect(!makeModel().enabled)
-        #expect(await model.store.existingLogFileURLs().isEmpty)
+        #expect(((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []).isEmpty)
     }
 
     @Test func packagedAddressDecidesWhetherSendingExists() {

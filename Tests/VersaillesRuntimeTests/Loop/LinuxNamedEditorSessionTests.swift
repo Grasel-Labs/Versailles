@@ -144,13 +144,10 @@ struct LinuxNamedEditorSessionTests {
                 eventBus: EventBus(), diagnostics: { _ in }, frontWaiter: mac, newItemMenuProbe: mac, openApplications: mac),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(1), speakReplies: false),
             applicationResolver: catalog, system: .linux, timeSource: mac.clock)
-        let place = FastPathEngine(appResolver: catalog, system: .linux).textPlace(in: "escreve bom dia no Pluma")
-        print("probe textPlace -> app=\(place?.application?.bundleID ?? "nil") onlyIn=\(place?.isOnlyInApplication ?? false) name=\(place?.name ?? "nil")")
         await coordinator.runTurn(transcript: Transcript(id: UUID(), text: "escreve bom dia no Pluma", isFinal: true, locale: "pt-BR", startedAt: Date(), updatedAt: Date(), providerID: "test", origin: .shortcut))
         await coordinator.stop()
-        print("probe done=\(mac.done) outro=\(mac.pages("OutroEditor")) pluma=\(mac.pages("Pluma")) typed=\(mac.allTyped)")
         #expect(mac.pages("OutroEditor") == ["DOC DO OUTRO EDITOR"], "done=\(mac.done)")
         let plumaPages = mac.pages("Pluma")
-        #expect(plumaPages.first == "DOC DO PLUMA" && plumaPages.count <= 2 && !plumaPages.contains { $0.contains("bom dia") && $0 != "DOC DO PLUMA" } || plumaPages.last == "bom dia", "done=\(mac.done) pluma=\(plumaPages)")
+        #expect(plumaPages.first == "DOC DO PLUMA" && plumaPages.count <= 2 && plumaPages.dropFirst().allSatisfy { $0 == "bom dia" }, "done=\(mac.done) pluma=\(plumaPages)")
     }
 }

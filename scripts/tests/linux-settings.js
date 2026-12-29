@@ -6,7 +6,7 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 import System from 'system';
 import {Settings, drawnKey, installStyle} from '../../Resources/linux/settings-view.js';
-import {gleam, guideGlass, keysIn} from '../../Resources/linux/settings-art.js';
+import {gleam, guideGlass, keysIn, wave} from '../../Resources/linux/settings-art.js';
 import {Rows, placesMoved} from '../../Resources/linux/settings-rows.js';
 
 Adw.init();
@@ -47,6 +47,24 @@ function* all(widget, type) {
 const place = widget => widget.compute_bounds(window.content)[1];
 const middle = box => box.get_y() + box.get_height() / 2;
 function check(isRight, what) { if (!isRight) throw new Error(what); }
+
+// Fake the frame source, so a silent microphone can be checked without a window or a real clock.
+const previewWave = wave('Voz');
+let waveTicks = 0, wavePaints = 0;
+previewWave.get_mapped = () => true;
+previewWave.get_settings = () => ({gtk_enable_animations: true});
+previewWave.add_tick_callback = () => ++waveTicks;
+previewWave.remove_tick_callback = () => { waveTicks--; };
+previewWave.queue_draw = () => { wavePaints++; };
+previewWave.hear(0);
+check(!waveTicks && !wavePaints, 'Silence asks for no frames');
+previewWave.hear(22);
+previewWave.hear(33);
+check(waveTicks === 1, 'A single clock runs during speech');
+previewWave.hear(0);
+const stoppedAt = wavePaints;
+previewWave.hear(0);
+check(!waveTicks && stoppedAt === wavePaints, 'The last sound stops the clock immediately');
 
 const close = 'footer_button\twindow.close\tClose\tmain\t\tright';
 draw(`window\tExample\npage\tasking\tAsking\ngroup\tAsk before\nrow\tSend\tA message\nswitch\tsend\t1\t\tAsk before that\nrow\tHistory\tOf the browser\nswitch\thistory\t1\n${close}`, 'asking');

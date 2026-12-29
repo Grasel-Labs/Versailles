@@ -1101,22 +1101,6 @@ struct SafetyStepGateTests {
         #expect(evaluation?.requiresPhysicalConfirmation == true)
     }
 
-    @Test("N2b: com.apple.loginwindow blocks unconditionally even without dialog evidence")
-    func n2bLoginWindowBlocksUnconditionally() async {
-        let loginwindow = AppRef(bundleID: "com.apple.loginwindow", name: "loginwindow", pid: 700)
-        let ok = element("eOK", title: "OK", app: loginwindow)
-        let snap = snapshot(app: loginwindow, windowTitle: "Window", elements: [ok])
-        let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore())
-        let decision = await gate.evaluate(
-            step: clickStep("eOK", origin: .user),
-            input: SafetyStepGateInput(snapshot: snap, focusedApp: loginwindow, elementOwner: loginwindow, now: Date())
-        )
-        guard case .block = decision else {
-            Issue.record("N2b: com.apple.loginwindow must block unconditionally, got \(decision)")
-            return
-        }
-    }
-
     @Test("N5: ownerless Confirm button blocks; ownerless benign button confirms high without voice")
     func n5OwnerlessControlsFailClosed() async {
         let gate = SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore())

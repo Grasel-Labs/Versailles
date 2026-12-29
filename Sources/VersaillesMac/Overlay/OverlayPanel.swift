@@ -22,12 +22,21 @@ final class OverlayPanel: NSPanel {
         animationBehavior = .none
     }
 
-    func display<Content: View>(_ view: Content, in rect: CGRect) {
+    func prepare<Content: View>(_ view: Content, in rect: CGRect) {
         let host = OverlayHost(rootView: view)
         host.sizingOptions = []
         host.frame = CGRect(origin: .zero, size: rect.size)
         setFrame(rect, display: false)
         contentView = host
+    }
+
+    func display<Content: View>(_ view: Content, in rect: CGRect) {
+        if !isVisible, let host = contentView as? OverlayHost<Content> {
+            setFrame(rect, display: false)
+            host.rootView = view
+        } else {
+            prepare(view, in: rect)
+        }
         orderFrontRegardless()
     }
 

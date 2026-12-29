@@ -139,9 +139,8 @@ import VersaillesProviders
     #if os(Windows)
     @Test func liveWinRTSynthesizesToMemoryWithTimeToFirstChunkAndRefusesMissingLocale() async throws {
         let voices = WindowsSpeechVoice.installedVoices()
-        guard let english = WindowsSpeechVoice.select(from: voices, named: nil, locale: "en-US") else {
-            return
-        }
+        let english = try #require(WindowsSpeechVoice.select(from: voices, named: nil, locale: "en-US"),
+                                   "no en-US voice installed")
         let provider = WindowsTextToSpeechProvider { sentence, voice, locale, cancel in
             // Other tests speak too, and one holds the engine meanwhile.
             versailles_win_tts_test_give_up_after(cancel.rawPointer, 60_000)
@@ -162,9 +161,9 @@ import VersaillesProviders
             totalBytes += chunk.data.count
         }
         let totalTime = start.duration(to: clock.now)
-        #expect(firstChunkTime != nil)
+        let first = try #require(firstChunkTime)
         #expect(totalBytes > 0 && sampleRate > 0)
-        #expect(totalTime >= (firstChunkTime ?? .zero))
+        #expect(first < totalTime, "the first chunk comes before the whole reply is done")
 
         // Cancel right after first chunk on a multi-sentence reply.
         var cancelledChunks = 0
@@ -174,14 +173,12 @@ import VersaillesProviders
         }
         #expect(cancelledChunks == 1)
 
-        // When no Portuguese voice is installed, never fall back to English: emit 0 chunks cleanly.
-        if WindowsSpeechVoice.select(from: voices, named: nil, locale: "pt-BR") == nil {
-            var ptChunks = 0
-            for try await _ in provider.synthesize("Olá, tudo bem?", voice: nil, locale: "pt-BR") {
-                ptChunks += 1
-            }
-            #expect(ptChunks == 0)
+        // A locale no system has: never fall back to English, emit 0 chunks cleanly.
+        var missingChunks = 0
+        for try await _ in provider.synthesize("Olá, tudo bem?", voice: nil, locale: "zz-ZZ") {
+            missingChunks += 1
         }
+        #expect(missingChunks == 0)
     }
     #endif
 }

@@ -1,49 +1,6 @@
 import Foundation
 import VersaillesCore
 
-/// Destination allowed to consume the installed-application speech vocabulary.
-public enum SpeechVocabularyDestination: Sendable, Equatable {
-    /// Local speech recognition running strictly on this Mac.
-    case onDeviceRecognizer
-    /// Remote speech recognition; never receives the installed-application list.
-    case cloudRecognizer
-}
-
-/// On-device-only vocabulary of installed application display names.
-///
-/// This type intentionally does not conform to `Codable`, and its descriptions
-/// redact all names so the full application list cannot leak into logs, prompts,
-/// or cloud payloads.
-public struct OnDeviceSpeechVocabulary: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible {
-    private let terms: [String]
-
-    public init(names: [String]) {
-        terms = names
-    }
-
-    public var count: Int { terms.count }
-    public var isEmpty: Bool { terms.isEmpty }
-
-    /// Returns the names only when targeting an on-device recognizer.
-    /// Cloud destinations always receive `nil`.
-    public func names(for destination: SpeechVocabularyDestination) -> [String]? {
-        switch destination {
-        case .onDeviceRecognizer:
-            return terms
-        case .cloudRecognizer:
-            return nil
-        }
-    }
-
-    public var description: String {
-        "OnDeviceSpeechVocabulary(<redacted count=\(terms.count)>)"
-    }
-
-    public var debugDescription: String {
-        description
-    }
-}
-
 /// Thread-safe local catalog. Other modules consume snapshots or live updates
 /// solely on this Mac; only the single app selected by the resolver leaves this
 /// boundary toward actions, prompts, or external services.
@@ -137,12 +94,6 @@ public final class InstalledAppsCatalog: InstalledAppResolving, @unchecked Senda
 
     public func sameNameApplications(for name: String) -> [FastPathApplication] {
         resolver().sameNameApplications(for: name)
-    }
-
-    /// Vocabulary restricted to on-device speech recognition engines.
-    /// Never send the full application list to cloud STT providers or prompts.
-    public func onDeviceSpeechVocabulary() -> OnDeviceSpeechVocabulary {
-        lock.withLock { OnDeviceSpeechVocabulary(names: apps.map(\.displayName)) }
     }
 
     /// Emits the current snapshot immediately and each distinct replacement thereafter.

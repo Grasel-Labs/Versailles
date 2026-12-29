@@ -811,6 +811,9 @@ struct MultiStepLocalWritingTests {
         await h.coordinator.runTurn(transcript: typed(Self.request))
         let executed = await h.executor.executedSteps.map(\.action)
         #expect(executed == [.openApplication(name: "Notas"), .press(try KeyCombo(key: "n", modifiers: [.command]))])
+        let expected = SpokenMessages.restNeedsTextModel(firstStep: .openApplication(name: "Notas"), remainder: "escreve uma lista de compras", missingDecision: .notConfigured)
+        let states = await h.overlay.states
+        #expect(states.contains { $0.1 == expected }, "\(states)")
     }
 }
 
@@ -961,6 +964,8 @@ struct YouTubeInOpenedBrowserTests {
         )
         let steps = await executor.steps
         let fromModel = steps.dropFirst(2)
+        let opened = try #require(fromModel.first { if case .openURL = $0.action { true } else { false } })
+        #expect(opened.action == .openURL(try #require(URL(string: "https://www.youtube.com/watch?v=abc"))), "\(steps.map(\.action))")
         // The model saw the screen, so its step may wait for a confirmation (unchanged rule); whatever of it
         // runs never carries the browser.
         #expect(fromModel.allSatisfy { $0.openURLWith == nil })

@@ -139,32 +139,6 @@ struct CaptureOnASoundServerTests {
         } catch { return LinuxSpeech.whyItFailed(error, preferredLanguages: ["pt-BR"]) }
     }
 
-    /// Not a rule: the number to compare. From the press until the first sound reaches the app, with a session ready as between two requests.
-    @Test func fromThePressToTheFirstSound() async throws {
-        let one = try Microphone("one", hears: 1_000)
-        try one.choose()
-        let bench = try Bench()
-        defer { bench.end() }
-        try bench.voice.pretendToHave(.parakeet)
-        let assembly = WindowsSessionAssembly(overlay: FakeOverlay(), secrets: bench.secrets, transport: MockHTTPTransport(), configurationStore: bench.store)
-        assembly.voiceModels = bench.voice
-        await assembly.start()
-        var times: [Double] = []
-        for _ in 0..<20 {
-            var sound = assembly.microphone.level.makeAsyncIterator()
-            let press = ContinuousClock.now
-            assembly.heard(.hotkeyPressed)
-            _ = await sound.next()
-            times.append((ContinuousClock.now - press) / .milliseconds(1))
-            await assembly.endListening()
-            await assembly.stopListening()
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        times.sort()
-        print("press to first sound, \(times.count) runs: middle \(times[times.count / 2]) ms, least \(times[0]) ms, most \(times[times.count - 1]) ms")
-        await assembly.stop()
-        try one.unplug()
-    }
 }
 
 private func pactl(_ arguments: [String]) throws -> String {

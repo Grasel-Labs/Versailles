@@ -53,6 +53,7 @@ public final class ShellModel {
     private(set) var askedPermissions: Set<Permission> = []
     @ObservationIgnored var systemAudio = SystemAudioTapPermission.shared
     private var isAskingSystemAudio = false
+    private var systemAudioFailureNotice: String?
     /// Takes a picture of the screen and throws it away. With Screen Recording allowed, macOS still asks once more at the
     /// first picture: asked for on the page of the permissions, the question comes beside what explains it.
     @ObservationIgnored public var firstPicture: (@Sendable () async -> Void)?
@@ -264,8 +265,14 @@ public final class ShellModel {
             isAskingSystemAudio = false
             checkSeparation()
         }
-        guard await !systemAudio.ask() else { return }
-        notice = appText("Não foi possível pedir agora. Tente de novo.", "Couldn't ask right now. Try again.")
+        guard await !systemAudio.ask() else {
+            if notice == systemAudioFailureNotice { notice = nil }
+            systemAudioFailureNotice = nil
+            return
+        }
+        let message = appText("Não foi possível pedir agora. Tente de novo.", "Couldn't ask right now. Try again.")
+        systemAudioFailureNotice = message
+        notice = message
     }
 
     func request(_ permission: Permission) async {

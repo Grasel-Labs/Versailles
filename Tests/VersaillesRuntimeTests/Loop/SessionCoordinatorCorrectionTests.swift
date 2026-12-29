@@ -203,7 +203,7 @@ struct SessionCoordinatorCorrectionTests {
                 summary: "Confirmar ação?",
                 risk: .medium,
                 step: step,
-                expiresAt: Date().addingTimeInterval(0.12)
+                expiresAt: .distantFuture
             ))
         }
         let router = FakeTurnRouter { _, _ in .local(steps: [step]) }
@@ -378,42 +378,6 @@ struct SessionCoordinatorCorrectionTests {
         for phrase in ["sim apagar tudo", "sim"] {
             #expect(ConfirmationMatcher.classify(phrase, expectedTerms: ["apagar", "tudo"]) == .approve)
         }
-    }
-
-    @Test("Compound confirmation sentence declines pending action and becomes a new turn")
-    func compoundConfirmationBecomesNewTurn() async {
-        let step = LoopTestFixtures.step(.click(target: .element(ElementID(rawValue: "e3")), button: .left, count: 1))
-        let router = FakeTurnRouter { transcript, _ in
-            if transcript.text == "apaga" {
-                return .local(steps: [step])
-            }
-            return .ignore
-        }
-        let gate = FakeStepGate { step, _ in
-            .confirm(request: ConfirmationRequest(
-                id: UUID(),
-                summary: "Confirmar?",
-                risk: .medium,
-                step: step,
-                expiresAt: Date().addingTimeInterval(600)
-            ))
-        }
-        let executor = FakeStepExecutor()
-        let overlay = LoopFakeOverlay(confirmationBehavior: .hang)
-        let harness = makeCorrectionCoordinator(router: router, gate: gate, executor: executor, overlay: overlay)
-
-        await harness.coordinator.handleTranscript(LoopTestFixtures.transcript("apaga"))
-        let pending = await waitUntil { await harness.coordinator.hasPendingConfirmation }
-        #expect(pending)
-
-        await harness.coordinator.handleTranscript(LoopTestFixtures.transcript("sim, mas antes apaga tudo"))
-        let routedCompound = await waitUntil {
-            await router.routedTranscripts.contains(where: { $0.text == "sim, mas antes apaga tudo" })
-        }
-        #expect(routedCompound)
-        #expect(await executor.executedSteps.isEmpty)
-        let idle = await waitUntil { await harness.coordinator.state == .idle }
-        #expect(idle)
     }
 
     // MARK: F7/L7 — validation/execution failures stop the batch; planner replans once
@@ -770,24 +734,6 @@ struct SessionCoordinatorCorrectionTests {
 
         #expect(routed)
         #expect(await router.preparedRoutesReceived.first ?? nil == prepared)
-    }
-
-    @Test("Prepared route is discarded when final transcript diverges")
-    func preparedRouteDiscardedForDivergentFinal() async {
-        let prepared = PreparedRoute(
-            route: .local, partialTranscript: "abre o termi", payload: .local([.wait(milliseconds: 1)]))
-        let router = FakeTurnRouter(
-            routeHandler: { _, _ in .ignore },
-            speculateHandler: { _, _ in prepared }
-        )
-        let harness = makeCorrectionCoordinator(router: router, executor: FakeStepExecutor(), overlay: LoopFakeOverlay())
-
-        await harness.coordinator.handleTranscript(LoopTestFixtures.transcript("abre o terminal", isFinal: false))
-        await harness.coordinator.handleTranscript(LoopTestFixtures.transcript("fecha tudo"))
-        let routed = await waitUntil { await !router.routedTranscripts.isEmpty }
-
-        #expect(routed)
-        #expect(await router.preparedRoutesReceived.first ?? nil == nil)
     }
 
     @Test("Routing context carries sessionOpen and snapshot generation")

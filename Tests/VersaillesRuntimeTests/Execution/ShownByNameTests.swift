@@ -558,14 +558,11 @@ extension WhichToPlayTests {
         #expect(RecentConversation.isAnotherOrder(said(text), than: Column.offer, with: FastPathEngine()), "\(FastPathEngine().evaluate(transcript: said(text), sessionOpen: true, snapshot: nil, lastActionLine: nil))")
     }
 
-    @Test("where one of them is", arguments: [("o de cima", 0), ("lá em cima", 0), ("em cima", 0), ("embaixo", 2), ("lá embaixo", 2), ("o mais pra baixo", 2), ("the one at the bottom", 2)])
+    @Test("where one of them is", arguments: [
+        ("o de cima", 0), ("lá em cima", 0), ("em cima", 0), ("embaixo", 2), ("lá embaixo", 2), ("o mais pra baixo", 2), ("the one at the bottom", 2),
+        ("a 3", 2), ("o 2", 1), ("número 3", 2), ("toca a 1", 0), ("2", 1), ("the number 2", 1), ("number 3", 2),
+    ])
     func whereItIs(_ text: String, _ card: Int) {
-        #expect(Column.offer.picked(by: text, on: Column.page)?.element.id.rawValue == "t\(card)")
-        #expect(!RecentConversation.isAnotherOrder(said(text), than: Column.offer, with: FastPathEngine()))
-    }
-
-    @Test("by its number", arguments: [("a 3", 2), ("o 2", 1), ("número 3", 2), ("toca a 1", 0), ("2", 1), ("the number 2", 1), ("number 3", 2)])
-    func byItsNumber(_ text: String, _ card: Int) {
         #expect(Column.offer.picked(by: text, on: Column.page)?.element.id.rawValue == "t\(card)")
         #expect(!RecentConversation.isAnotherOrder(said(text), than: Column.offer, with: FastPathEngine()))
     }

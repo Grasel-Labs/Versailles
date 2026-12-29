@@ -74,9 +74,20 @@ struct ScreenOutOfReachSettingsTests {
     func aSettingOnAReachableScreenIsAsBefore(_ words: String) async {
         let bench = Bench(reason: nil)
         await bench.coordinator.runTurn(transcript: LoopTestFixtures.asked(words))
-        let changed = await bench.calls.nothing() == false
+        let expected: (volume: [Int], brightness: Int, dark: [Bool], wifi: [Bool]) = switch words {
+        case "coloca o volume em 20 por cento", "set the volume to 20 percent": ([20], 0, [], [])
+        case "aumenta o brilho", "increase the brightness": ([], 1, [], [])
+        case "ativa o modo escuro", "turn on dark mode": ([], 0, [true], [])
+        case "desliga o Wi-Fi", "turn off Wi-Fi": ([], 0, [], [false])
+        case "liga o Wi-Fi", "turn on Wi-Fi": ([], 0, [], [true])
+        default: ([], 0, [], [])
+        }
+        #expect(await bench.calls.volume == expected.volume, "\(words)")
+        #expect(await bench.calls.brightness == expected.brightness, "\(words)")
+        #expect(await bench.calls.darkMode == expected.dark, "\(words)")
+        #expect(await bench.calls.wifi == expected.wifi, "\(words)")
+        #expect(await bench.calls.nothing() == false)
         let shown = await bench.shown()
-        #expect(changed)
         #expect(shown.contains(reasonNeverShown) == false)
         await bench.coordinator.stop()
     }

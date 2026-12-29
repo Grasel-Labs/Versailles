@@ -93,6 +93,118 @@ struct DobraTests {
                 == VoiceMeter.height(bar: 2, level: 1, time: 1, reduced: true))
     }
 
+    @MainActor @Test func listeningKeepsMovingBetweenSamplesOnlyWhileAudible() {
+        let signals = PillSignals()
+        signals.settled = true
+        func pill(_ state: AgentState, reduced: Bool = false) -> DobraPill {
+            let motion = DobraMotion(start: 0, fromWidth: 230, toWidth: 230, opening: false, closing: false, reduced: reduced)
+            return DobraPill(state: state, detail: nil, controls: .none, motion: motion, signals: signals)
+        }
+        let listening = pill(.listening)
+        #expect(!listening.needsTimeline)
+        signals.level = 0.6
+        #expect(listening.needsTimeline)
+        #expect(!pill(.listening, reduced: true).needsTimeline)
+        #expect(!pill(.thinking).needsTimeline)
+        signals.level = 0
+        #expect(!listening.needsTimeline)
+        signals.settled = false
+        #expect(listening.needsTimeline)
+    }
+
+    @MainActor @Test func addingThePreviewsDoesNotResizeTheThemePicker() {
+        func size(reduced: Bool) -> CGSize {
+            let picker = PillThemePicker(ready: .constant(false), reduced: reduced).frame(width: 720)
+            return NSHostingView(rootView: picker).fittingSize
+        }
+        // Reduced motion draws every preview immediately, the turn starts with empty slots.
+        #expect(size(reduced: false) == size(reduced: true))
+    }
+
+    @MainActor @Test func theTwoShadowsFollowOnlyThePillOutline() throws {
+        let view = PillShadow<RoundedRectangle>.ShadowView()
+        view.shape = RoundedRectangle(cornerRadius: 28, style: .circular)
+        for width: CGFloat in [230, 350] {
+            view.setFrameSize(CGSize(width: width, height: 56))
+            view.layout()
+            for layer in [view.far, view.near] {
+                let path = try #require(layer.shadowPath)
+                #expect(path.boundingBoxOfPath == view.bounds)
+                #expect(!path.contains(CGPoint(x: 2, y: 2)))
+                #expect(path.contains(CGPoint(x: width - 2, y: 28)))
+            }
+        }
+    }
+
+    @MainActor @Test func aDetachedMarkDoesNotRunAnAnimation() {
+        let view = MovingMark(content: DobraThinkingRing(), spinning: true).makeMark()
+        let ring = view.layer?.sublayers?.first
+        #expect(ring?.contents != nil)
+        #expect(ring?.animationKeys()?.isEmpty != false)
+        view.animate?(true)
+        #expect(ring?.animationKeys()?.count == 1)
+        view.stop()
+        #expect(ring?.animationKeys()?.isEmpty != false)
+    }
+
+    @MainActor @Test func aVoiceSampleDoesNotScheduleIndependentBarAnimations() {
+        let signals = PillSignals()
+        signals.level = 0.7
+        let palette = DobraPalette(theme: .dark, colorScheme: .dark, opaque: false, increasedContrast: false)
+        let mark = ListeningMark(signals: signals, start: 0, palette: palette)
+        let meter = mark.makeMeter()
+        mark.update(meter)
+        // The light travels with the ribbon. It needs space outside the original 32-point artwork.
+        #expect(meter.ribbon.bounds.width > 32)
+        #expect(meter.ribbon.position.x == 16)
+        #expect(abs(meter.ribbon.position.y) < 0.001, "Ribbon anchor: \(meter.ribbon.position)")
+        let frame = meter.frame
+        meter.draw(level: signals.level, at: 0)
+        let heights = meter.bars.map { $0.bounds.height }
+        meter.draw(level: signals.level, at: 0.17)
+        #expect(meter.frame == frame)
+        #expect(frame.size == CGSize(width: 77, height: 32))
+        #expect(meter.bars.count == 7)
+        #expect(heights != meter.bars.map { $0.bounds.height })
+        #expect(meter.bars.allSatisfy { meter.bounds.contains($0.frame) })
+        meter.draw(level: 0, at: 0.3)
+        let silent = meter.bars.map { $0.frame }
+        meter.draw(level: 0, at: 0.8)
+        #expect(silent == meter.bars.map { $0.frame })
+        #expect(meter.bars.allSatisfy { $0.animationKeys()?.isEmpty != false })
+        #expect(meter.ribbon.animationKeys()?.isEmpty != false)
+    }
+
+    @MainActor @Test func aLiveMicrophonePreviewStopsBetweenSounds() {
+        #expect(!MareWave(level: 0, live: true).live)
+        #expect(MareWave(level: 0.4, live: true).live)
+        #expect(!MareWave(level: 0.4, live: false).live)
+    }
+
+    @MainActor @Test func oneListeningClockRunsAtSixtyFromTheFirstSampleUntilHidden() throws {
+        let signals = PillSignals()
+        signals.level = 0.6
+        let palette = DobraPalette(theme: .dark, colorScheme: .dark, opaque: false, increasedContrast: false)
+        let mark = ListeningMark(signals: signals, start: 0, palette: palette)
+        let meter = mark.makeMeter()
+        mark.update(meter)
+        #expect(meter.link == nil)
+        meter.animate?(true)
+        defer { meter.stop() }
+        let clock = try #require(meter.link)
+        #expect(clock.preferredFrameRateRange.minimum == 60)
+        #expect(clock.preferredFrameRateRange.maximum == 60)
+        signals.level = 0.1
+        meter.animate?(true)
+        #expect(meter.link === clock)
+        meter.animate?(false)
+        #expect(meter.link == nil)
+    }
+
+    @Test func continuousMarksStayWithinSixtyFramesPerSecond() {
+        #expect(DobraMotion.frameRate.maximum == 60)
+    }
+
     @Test func rmsFromFakeAudioDrivesTheSevenBars() async throws {
         let format = AudioFormat(sampleRate: 16000, channelCount: 1, encoding: .pcmInt16)
         let input = FakeAudioInput(chunks: [AudioChunk(format: format, data: Data([0, 64]), hostTimeNanos: 0)])

@@ -982,14 +982,18 @@ public actor WindowsPointerGuide: PointerGuide {
             let distance = hypot(point.x - origin.x, point.y - origin.y)
             let steps = max(1, Self.milliseconds(PointerTravel.duration(distance: distance)) / 16)
             let tilt = (point.x - origin.x) / distance
+            let start = ContinuousClock.now
             for step in 1...steps {
                 guard active == trip, !Task.isCancelled else { return }
+                // Drawing takes part of the frame. Skip missed frames instead of extending the trip.
+                let deadline = start.advanced(by: .milliseconds(step * 16))
+                guard deadline > ContinuousClock.now else { continue }
                 let t = Self.easedProgress(Double(step) / Double(steps))
                 let leanProgress = t <= 0.4 ? t / 0.4 : (1 - t) / 0.6
                 draw(at: Point(x: origin.x + (point.x - origin.x) * t,
                                y: origin.y + (point.y - origin.y) * t),
                      angle: -0.06 * tilt * max(0, leanProgress))
-                do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+                do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
             }
         }
         guard active == trip, !Task.isCancelled else { return }
