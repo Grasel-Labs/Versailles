@@ -10,7 +10,8 @@ python3 -I - "$WORKFLOW" <<'PY'
 import re
 import sys
 
-job = open(sys.argv[1], encoding="utf-8").read().split("\n  macos:\n", 1)[1].split("\n  linux-portable:\n", 1)[0]
+workflow = open(sys.argv[1], encoding="utf-8").read()
+job = workflow.split("\n  macos:\n", 1)[1].split("\n  linux-portable:\n", 1)[0]
 expression = re.search(r"^    runs-on: \$\{\{ (.+) \}\}$", job, re.M).group(1)
 # In GitHub expressions `&&` and `||` give back an operand, with the precedence of `and` and `or` here.
 translated = expression.replace("&&", " and ").replace("||", " or ")
@@ -40,6 +41,42 @@ for name, event, head, variable, expected in CASES:
     failed += got != expected
     print(f"  {'PASS' if got == expected else 'FAIL'}: {name}: {got}")
 
-print(f"{len(CASES) - failed} passed, {failed} failed")
+# Use the conditions from the workflow so a change in routing has to pass the same fork and quota cases.
+def field(job, key):
+    block = re.split(r"\n  [a-z][\w-]*:", workflow.split(f"\n  {job}:\n", 1)[1], 1)[0]
+    expression = re.search(rf"^    {key}: (.+)$", block, re.M).group(1).strip()
+    expression = expression.removeprefix("${{ ").removesuffix(" }}").replace("!cancelled()", "True")
+    expression = expression.replace("&&", " and ").replace("||", " or ").replace("!", " not ")
+    return re.sub(r"\b(?:github|vars|needs)\.[\w.-]+", lambda m: f"context({m.group(0)!r})", expression).strip()
+
+eligible = field("windows-blacksmith", "if")
+required = field("windows-runtime", "if")
+runner = field("windows-runtime", "runs-on")
+# event, ref, head, draft, enabled, desktop result, provider started, expected attempt, required job.
+WINDOWS = [
+    ("push", "refs/heads/main", None, None, "true", "", "yes", True, "ubuntu-latest"),
+    ("push", "refs/heads/topic", None, None, "true", "", "", False, "windows-2022"),
+    ("pull_request", "", "owner/app", False, "true", "", "yes", True, "ubuntu-latest"),
+    ("pull_request", "", "owner/app", False, "true", "", "", True, "windows-2022"),
+    ("pull_request", "", "owner/app", True, "true", "", "", False, "windows-2022"),
+    ("pull_request", "", "owner/app", False, "", "", "", False, "windows-2022"),
+    ("pull_request", "", "other/app", False, "true", "", "", False, "windows-2022"),
+    ("pull_request", "", None, False, "true", "", "", False, "windows-2022"),
+    ("pull_request", "", "owner/app", False, "true", "failed", "", False, None),
+]
+for event, ref, head, draft, enabled, verdict, started, attempt, final in WINDOWS:
+    values = {
+        "github.event_name": event, "github.ref": ref, "github.repository": "owner/app",
+        "github.event.pull_request.head.repo.full_name": head, "github.event.pull_request.draft": draft,
+        "vars.BLACKSMITH_WINDOWS": enabled, "needs.windows-instabox.outputs.verdict": verdict,
+        "needs.windows-blacksmith.outputs.started": started,
+    }
+    context = {"__builtins__": {}, "context": values.__getitem__}
+    got = (bool(eval(eligible, context)), eval(runner, context) if eval(required, context) else None)
+    failed += got != (attempt, final)
+    print(f"  {'PASS' if got == (attempt, final) else 'FAIL'}: Windows {event} {head} draft={draft} started={started}: {got}")
+
+total = len(CASES) + len(WINDOWS)
+print(f"{total - failed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
 PY
