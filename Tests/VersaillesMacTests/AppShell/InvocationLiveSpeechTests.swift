@@ -400,6 +400,49 @@ struct InvocationLiveSpeechTests {
         #expect(await bench.session.turns == ["Abre as notas."], "what was said after the stop still runs")
     }
 
+    /// Without times per word the stop and what was said around it keep the order of the words.
+    @Test func aStopWithoutWordTimesKeepsTheOrderOfTheWords() async {
+        do {
+            let bench = Bench()
+            bench.say("abre as Notas, para")
+            bench.say("abre as Notas, para", final: true)
+            await bench.settle()
+            #expect(await bench.session.turns.isEmpty, "what was said before the stop never runs")
+        }
+        do {
+            let bench = Bench()
+            bench.say("para, abre as Notas")
+            bench.say("para, abre as Notas", final: true)
+            await bench.settle()
+            #expect(await bench.session.turns == ["abre as Notas"], "what was said after the stop runs")
+        }
+        do {
+            let bench = Bench()
+            let moment = Date()
+            let stop = Transcript(id: UUID(), text: "para", isFinal: true, locale: "pt-BR", startedAt: moment, updatedAt: moment, providerID: "teste")
+            bench.live.stop(stop, all: true)
+            for _ in 0..<100 where await bench.session.stoppedAt != moment { await Task.yield() }
+            #expect(await bench.session.stoppedAt == moment, "the session got the moment the stop was said")
+            let after = Transcript(id: UUID(), text: "rola pra baixo", isFinal: true, locale: "pt-BR",
+                                   startedAt: moment.addingTimeInterval(1), updatedAt: moment.addingTimeInterval(1), providerID: "teste")
+            bench.live.enqueue([LiveSpeechRequest(kind: .finalTurn(after), detail: after.text, clause: .other)])
+            await bench.settle()
+            #expect(await bench.session.turns == ["rola pra baixo"], "another sentence after the stop still runs")
+        }
+        do {
+            let bench = Bench(holdingTheFirst: true)
+            bench.say("take me to X, abre o Safari")
+            await bench.session.reached(1)
+            let moment = Date()
+            let stop = Transcript(id: UUID(), text: "para", isFinal: true, locale: "pt-BR", startedAt: moment, updatedAt: moment, providerID: "teste")
+            bench.live.stop(stop, all: true)
+            for _ in 0..<100 where await bench.session.stops.isEmpty { await Task.yield() }
+            await bench.session.letGo()
+            await bench.settle()
+            #expect(await bench.session.turns == ["take me to X"], "what waited before the stop never opens")
+        }
+    }
+
     @Test func theWordsMustStopChangingFirst() async {
         let bench = Bench()
         bench.say("abre as notas, rola", pause: false)

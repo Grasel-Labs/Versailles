@@ -734,7 +734,8 @@ public struct LiveSpeechCoordinator: Sendable {
         guard !finished else { return [] }
         source = Source(origin: transcript.origin, conversation: transcript.conversation, locale: transcript.locale,
                         isJudgedRequest: transcript.isJudgedRequest, measured: transcript.measured, heardSince: transcript.earliestStart,
-                        wasRaised: transcript.wasRaised)
+                        wasRaised: transcript.wasRaised, startedAt: transcript.startedAt, updatedAt: transcript.updatedAt,
+                        hasWordTimes: transcript.wordTimes != nil)
         var transcript = transcript
         transcript.text = SpokenImperatives.canonical(transcript.text)
         if transcript.isFinal {
@@ -1113,7 +1114,12 @@ public struct LiveSpeechCoordinator: Sendable {
     /// A stop clause as a request of its own. It counts as done for the final's cut, except after a clause held for
     /// the release: the final then starts at that clause and carries the stop in its own words.
     private mutating func stopRequest(_ segment: LiveSpeechSegment) -> LiveSpeechRequest {
-        let transcript = Self.transcript(Self.canonical(segment.text), like: source), takesBack = takesTheOpeningBack(segment.text)
+        var origin = source
+        if !source.hasWordTimes, let updated = source.updatedAt {
+            let cut = source.said?.until ?? updated
+            origin.said = (source.startedAt ?? min(updated, cut), min(updated, cut))
+        }
+        let transcript = Self.transcript(Self.canonical(segment.text), like: origin), takesBack = takesTheOpeningBack(segment.text)
         if !hasDeferred {
             acted.append(Acted(segment: segment, clause: .other, transcriptID: transcript.id, action: nil, intent: nil,
                                lineBefore: lastLocalActionLine, stop: Stop(words: segment.words, hadWork: hasWork)))
@@ -1493,12 +1499,16 @@ public struct LiveSpeechCoordinator: Sendable {
         var wasRaised = false
         /// When the words of a clause cut now began, and when it is cut.
         var said: (since: Date, until: Date)?
+        /// The speech's own dates, kept for what is cut without times per word.
+        var startedAt: Date?
+        var updatedAt: Date?
+        var hasWordTimes = false
     }
 
     private static func transcript(_ text: String, like source: Source) -> Transcript {
         let now = Date()
-        var clause = Transcript(id: UUID(), text: text, isFinal: true, locale: source.locale, startedAt: source.said?.since ?? now,
-                                updatedAt: source.said?.until ?? now, providerID: clauseProviderID, origin: source.origin,
+        var clause = Transcript(id: UUID(), text: text, isFinal: true, locale: source.locale, startedAt: source.said?.since ?? source.startedAt ?? now,
+                                updatedAt: source.said?.until ?? source.updatedAt ?? now, providerID: clauseProviderID, origin: source.origin,
                                 conversation: source.conversation, isJudgedRequest: source.isJudgedRequest)
         (clause.measured, clause.heardSince) = (source.measured, source.heardSince)
         clause.wasRaised = source.wasRaised
@@ -1520,7 +1530,7 @@ public struct LiveSpeechCoordinator: Sendable {
         if hasJustOpened {
             // Its side came with the end of the sentence.
             lastPartial = transcript.text
-            source.said = (date(of: wordsSince ?? lastChange ?? now()), date(of: now()))
+            if source.hasWordTimes { source.said = (date(of: wordsSince ?? lastChange ?? now()), date(of: now())) }
             placed = placeWindows(isOver: true) ?? []
         }
         // In front: only the last turn can be taken back.
