@@ -20,6 +20,11 @@ translated = re.sub(r"\b(?:github|vars)\.[\w.]+", lambda name: f"context({name.g
 # name, event, repository the pull request comes from, MACOS_RUNNER, expected runner.
 # A context property that is not there is null: a push has no pull request, a deleted fork no repository.
 CASES = [
+    ("the Mac tests need a desktop", "push", None, "offstage-macos", "offstage-macos-gui"),
+    ("internal pull request with a desktop", "pull_request", "owner/app", "offstage-macos-gui", "offstage-macos-gui"),
+    ("fork with a desktop configured", "pull_request", "someone/app", "offstage-macos-gui", "xcode-27"),
+    ("deleted fork with a rented Mac", "pull_request", None, "offstage-macos", "xcode-27"),
+    ("hosted Mac configured", "push", None, "xcode-27", "xcode-27"),
     ("push to main", "push", None, "own-mac", "own-mac"),
     ("pull request of this repository", "pull_request", "owner/app", "own-mac", "own-mac"),
     ("pull request from a fork", "pull_request", "someone/app", "own-mac", "xcode-27"),
