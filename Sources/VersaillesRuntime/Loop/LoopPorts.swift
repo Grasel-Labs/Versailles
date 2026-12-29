@@ -791,6 +791,19 @@ extension ActionExecutor: StepExecutor {
     public var outOfReach: ScreenOutOfReach? { input.outOfReach }
 }
 
+/// A voice command and, for a stop or an answer, the words heard and when the word that decided it may have begun.
+public struct HeardVoiceCommand: Hashable, Sendable {
+    public var command: ContinuousVoiceCommand
+    public var words: String?
+    public var began: ContinuousClock.Instant?
+
+    public init(command: ContinuousVoiceCommand, words: String? = nil, began: ContinuousClock.Instant? = nil) {
+        self.command = command
+        self.words = words
+        self.began = began
+    }
+}
+
 /// The microphone opened only to hear a stop phrase, or a change of direction, while a continuous action runs.
 ///
 /// Recognition runs on this Mac, with no model and no network; nothing heard is published, journaled or routed,
@@ -803,6 +816,8 @@ public protocol StopOnlyListening: Sendable {
     func open(locale: String) async -> AsyncStream<ContinuousVoiceCommand>
     /// The same, saying what runs meanwhile. By default nothing changes.
     func open(locale: String, during activity: StopListeningActivity) async -> AsyncStream<ContinuousVoiceCommand>
+    /// The commands with the words heard and when they began, for telling the assistant's echo from the person.
+    func openHeard(locale: String, during activity: StopListeningActivity) async -> AsyncStream<HeardVoiceCommand>
     /// A question waits on the screen: until this is nil again, an answer counts without the name before it.
     func expectAnswer(_ question: ExpectedAnswer?) async
     /// The pill said how to answer the question `id`: what was said until then is no part of the next answer.
@@ -885,6 +900,17 @@ extension StopOnlyListening {
 
     public func open(locale: String, during activity: StopListeningActivity) async -> AsyncStream<ContinuousVoiceCommand> {
         await open(locale: locale)
+    }
+
+    public func openHeard(locale: String, during activity: StopListeningActivity) async -> AsyncStream<HeardVoiceCommand> {
+        let commands = await open(locale: locale, during: activity)
+        let (events, continuation) = AsyncStream.makeStream(of: HeardVoiceCommand.self)
+        let forwarding = Task {
+            for await command in commands { continuation.yield(HeardVoiceCommand(command: command)) }
+            continuation.finish()
+        }
+        continuation.onTermination = { _ in forwarding.cancel() }
+        return events
     }
 }
 

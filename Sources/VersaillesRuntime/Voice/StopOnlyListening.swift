@@ -440,7 +440,7 @@ public actor StopOnlyListener: StopOnlyListening {
     private var openedAt: ContinuousClock.Instant?
     private var feedTask: Task<Void, Never>?
     private var readTask: Task<Void, Never>?
-    private var continuation: AsyncStream<ContinuousVoiceCommand>.Continuation?
+    private var heardContinuation: AsyncStream<HeardVoiceCommand>.Continuation?
     private var lastCommand: ContinuousVoiceCommand?
     private var question: ExpectedAnswer?
     /// Since when it waits.
@@ -556,21 +556,38 @@ public actor StopOnlyListener: StopOnlyListening {
         await open(locale: locale, during: .scroll)
     }
 
-    public func open(locale: String, during activity: StopListeningActivity) async -> AsyncStream<ContinuousVoiceCommand> {
+    private func begin(locale: String, during activity: StopListeningActivity) async -> UInt64? {
         let opening = await close(for: nil)
-        guard generation == opening else { return AsyncStream { $0.finish() } }
+        guard generation == opening else { return nil }
         self.activity = activity
-        // Every command is kept: a direction said right after "pare" must never replace the stop.
-        let (stream, continuation) = AsyncStream.makeStream(of: ContinuousVoiceCommand.self)
         lastCommand = nil
         lastAnswer = nil
         reopened = false
         guard mayOpenMicrophone() else {
             diagnostics?("stop listening unavailable reason=microphoneNotAllowed")
+            return nil
+        }
+        return opening
+    }
+
+    public func open(locale: String, during activity: StopListeningActivity) async -> AsyncStream<ContinuousVoiceCommand> {
+        let heard = await openHeard(locale: locale, during: activity)
+        let (events, continuation) = AsyncStream.makeStream(of: ContinuousVoiceCommand.self)
+        let forwarding = Task {
+            for await item in heard { continuation.yield(item.command) }
+            continuation.finish()
+        }
+        continuation.onTermination = { _ in forwarding.cancel() }
+        return events
+    }
+
+    public func openHeard(locale: String, during activity: StopListeningActivity) async -> AsyncStream<HeardVoiceCommand> {
+        let (stream, continuation) = AsyncStream.makeStream(of: HeardVoiceCommand.self)
+        guard let opening = await begin(locale: locale, during: activity) else {
             continuation.finish()
             return stream
         }
-        self.continuation = continuation
+        self.heardContinuation = continuation
         if await connect(locale: locale, in: opening) {
             diagnostics?("stop listening open")
         } else if generation == opening {
@@ -601,8 +618,8 @@ public actor StopOnlyListener: StopOnlyListening {
     private func close(for next: MicrophoneHandover?) async -> UInt64 {
         generation &+= 1
         let closing = generation
-        let commands = continuation
-        continuation = nil
+        let heard = heardContinuation
+        heardContinuation = nil
         reopenTask?.cancel()
         reopenTask = nil
         reopenLimitTask?.cancel()
@@ -617,7 +634,7 @@ public actor StopOnlyListener: StopOnlyListening {
             }
         }
         await session?.cancel()
-        commands?.finish()
+        heard?.finish()
         if wasOpen { diagnostics?("stop listening closed") }
         return closing
     }
@@ -751,7 +768,10 @@ public actor StopOnlyListener: StopOnlyListening {
         // The microphone and the recognizer may both report the same failure.
         guard generation == opening, failed == connection, microphoneOpen else { return }
         // "Role para", and then nothing: whether "cima" was coming will never be known.
-        if unfinishedTask != nil, unfinishedCommand == .stop { return heard(.command(.stop), in: opening) }
+        if unfinishedTask != nil, unfinishedCommand == .stop {
+            heard(.command(.stop), in: opening)
+            guard generation == opening, failed == connection, microphoneOpen else { return }
+        }
         guard !reopened else { return await giveUp(in: opening) }
         let session = disconnect()
         reopened = true
@@ -1051,7 +1071,31 @@ public actor StopOnlyListener: StopOnlyListening {
             case .direction: break
             }
         }
-        continuation?.yield(command)
+        let detail: HeardVoiceCommand
+        switch command {
+        case .stop:
+            detail = HeardVoiceCommand(command: .stop, words: words.isEmpty ? nil : words.joined(separator: " "), began: stopBegan())
+        case let .answer(answer):
+            detail = HeardVoiceCommand(command: command, words: answer.words, began: answer.began)
+        case .direction:
+            detail = HeardVoiceCommand(command: command)
+        }
+        heardContinuation?.yield(detail)
+    }
+
+    private func isStopWord(_ word: String) -> Bool {
+        StopPhrases.stopVerbs.contains(StopPhrases.recognizerSpellings[word] ?? word)
+    }
+
+    /// When the last stop word of the text may have begun, on this actor's clock.
+    private func stopBegan() -> ContinuousClock.Instant? {
+        guard !words.isEmpty else { return nil }
+        let index = words.indices.last(where: { isStopWord(words[$0]) }) ?? words.count - 1
+        if let times, times.indices.contains(index), let instant = instant(times[index]) {
+            return instant - Self.wordStartError
+        }
+        guard arrivals.indices.contains(index) else { return nil }
+        return arrivals[index] - Self.recognitionDelay - Self.wordStartError
     }
 
     /// The time runs from the first "role para": the recognizer rewriting the same words does not put it off.
@@ -1108,7 +1152,7 @@ public actor StopOnlyListener: StopOnlyListening {
     }
 
     private func finish() {
-        continuation?.finish()
-        continuation = nil
+        heardContinuation?.finish()
+        heardContinuation = nil
     }
 }

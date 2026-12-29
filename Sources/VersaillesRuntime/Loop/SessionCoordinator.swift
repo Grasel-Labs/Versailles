@@ -2641,6 +2641,7 @@ public actor SessionCoordinator {
     private func questionWasRead(_ id: UUID) async {
         guard pendingConfirmation?.id == id else { return }
         pendingConfirmation?.aloudUntil = timeSource.now()
+        speakingNow = nil
         guard let quiet = pendingConfirmation?.quiet, await quiet.isAboutToSilence else { return }
         await quiet.wasRead()
         await inviteSpokenAnswer(to: id)
@@ -10035,14 +10036,15 @@ public actor SessionCoordinator {
             }
             await closing?.value
             guard !Task.isCancelled else { return }
-            let commands = await listener.open(locale: transcript.locale, during: activity)
+            let commands = await listener.openHeard(locale: transcript.locale, during: activity)
             guard !Task.isCancelled else {
                 await listener.close()
                 return
             }
             await self?.answerMicrophoneOpened()
             var weighed: Task<Void, Never>?
-            for await command in commands {
+            for await heard in commands {
+                let command = heard.command
                 if case let .answer(answer) = command {
                     let id = UUID(), span = SpeechSpan(answer, now: timeSource.now())
                     await self?.heard(answer, id, of: generation)
@@ -10054,7 +10056,7 @@ public actor SessionCoordinator {
                     }
                 }
                 guard command == .stop, let self else { continue }
-                let obeys = await self.obeysStop(of: generation)
+                let obeys = await self.obeysStop(of: generation, heard: heard)
                 onTheirWay.theStopIsRead()
                 guard obeys else { continue }
                 // A task of its own: interrupting ends this one.
@@ -10119,13 +10121,36 @@ public actor SessionCoordinator {
         }
     }
 
-    private func obeysStop(of generation: UInt64) -> Bool {
+    private func obeysStop(of generation: UInt64, heard: HeardVoiceCommand) -> Bool {
         guard activeTurnGeneration == generation, activeTurnTask != nil else { return false }
-        // The assistant's own voice, heard back.
-        if let speakingNow, RequestStopSpotter.reading(of: speakingNow, isFinal: true) != .nothing { return false }
+        if isEchoOfOwnVoice(heard) { return false }
         // It stands, however long the stop takes to come.
         _ = dependencies.onTheirWay.came()
         return true
+    }
+
+    /// Only the assistant's own speech, still playing or within the echo tail, and only when the heard word is in it.
+    private func isEchoOfOwnVoice(_ heard: HeardVoiceCommand) -> Bool {
+        let aloud: String?, ends: ContinuousClock.Instant?
+        if let pending = pendingConfirmation {
+            (aloud, ends) = (pending.aloud, pending.aloudUntil)
+        } else {
+            (aloud, ends) = (speakingNow, nil)
+        }
+        guard let aloud, !aloud.isEmpty else { return false }
+        if let ends {
+            guard let began = heard.began else { return false }
+            if began >= ends + QuietWatch.echoTail { return false }
+        }
+        guard let words = heard.words, !words.isEmpty else { return false }
+        func tokens(_ text: String) -> [String] {
+            WakeText.tokens(in: text).map { StopPhrases.recognizerSpellings[$0.normalized] ?? $0.normalized }
+        }
+        let spoken = Set(tokens(aloud))
+        let heardStopWords = tokens(words).filter { StopPhrases.stopVerbs.contains($0) }
+        if !heardStopWords.isEmpty { return heardStopWords.allSatisfy { spoken.contains($0) } }
+        func spaced(_ text: String) -> String { " " + WakeText.tokens(in: text).map(\.normalized).joined(separator: " ") + " " }
+        return spaced(aloud).contains(spaced(words))
     }
 
     /// Closes what `listenForStop` opened, and returns when nothing of it is left open. Nil: of any turn.
