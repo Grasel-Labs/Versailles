@@ -44,6 +44,8 @@ public struct WindowsMenuCommand: MenuCommandPressing, Sendable {
     private let read: @Sendable (AppRef) -> [Menu]?
     private let press: @Sendable (AppRef, UInt32) -> PressAnswer
     private let checkReach: @Sendable () throws -> Void
+    /// Moves both windows of a swap together: the placement code, or a stand-in in tests.
+    let swapMoves: @Sendable ([WindowMove]) async -> WindowMoveOutcome
 
     public init() {
         self.init(read: { Self.readClassic($0, updatedWithin: .milliseconds(100)) }, press: Self.pressClassic)
@@ -51,10 +53,12 @@ public struct WindowsMenuCommand: MenuCommandPressing, Sendable {
 
     init(read: @escaping @Sendable (AppRef) -> [Menu]?,
          press: @escaping @Sendable (AppRef, UInt32) -> PressAnswer,
-         checkReach: @escaping @Sendable () throws -> Void = { if let reason = ScreenOutOfReach.now() { throw reason } }) {
+         checkReach: @escaping @Sendable () throws -> Void = { if let reason = ScreenOutOfReach.now() { throw reason } },
+         swapMoves: @escaping @Sendable ([WindowMove]) async -> WindowMoveOutcome = { await WindowsWindowPlacement.swap($0) }) {
         self.read = read
         self.press = press
         self.checkReach = checkReach
+        self.swapMoves = swapMoves
     }
 
     public func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async throws -> MenuCommandOutcome {

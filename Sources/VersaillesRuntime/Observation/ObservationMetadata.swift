@@ -331,6 +331,11 @@ public protocol DetailedObserver: Observer {
     func measurementEvents() async -> AsyncStream<ObservationMeasurement>
 }
 
+/// An observer that reads the screen at once after a window placement that is already in place, with no wait for it to settle.
+public protocol WindowInPlaceObserving: DetailedObserver {
+    func reobserveDetailed(after action: Action, picture: Bool, windowAlreadyInPlace: Bool) async throws -> ScreenObservation
+}
+
 extension DetailedObserver {
     public func reobserveDetailed(after action: Action, picture: Bool) async throws -> ScreenObservation {
         try await reobserveDetailed(after: action)

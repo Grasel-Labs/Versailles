@@ -143,7 +143,7 @@ public enum AbsoluteBlockDetector {
             // closing the window (Cmd+W).
             return !isSafeNavigationKeyInSecureField(combo)
                 && !SafetyTextAnalysis.isCloseWindowShortcut(combo)
-        case .click, .moveMouse, .drag, .scroll, .openApplication, .openURL, .activate, .wait:
+        case .click, .moveMouse, .drag, .scroll, .openApplication, .openURL, .activate, .wait, .swapWindows:
             return false
         }
     }
@@ -167,7 +167,7 @@ public enum AbsoluteBlockDetector {
     /// Drags are governed by the separate N4 rule.
     private static func isBlockedUnderSecureFocus(_ action: Action, target: TargetContext) -> Bool {
         switch action {
-        case .drag, .moveMouse, .openApplication, .openURL, .activate, .wait:
+        case .drag, .moveMouse, .openApplication, .openURL, .activate, .wait, .swapWindows:
             return false
         case .typeText, .setValue, .scroll:
             return true
@@ -217,7 +217,7 @@ public enum AbsoluteBlockDetector {
             return SafetyTextAnalysis.normalized(name) == "axpress"
         case let .press(combo):
             return combo.key == "return" || combo.key == "space"
-        case .moveMouse, .drag, .scroll, .typeText, .openApplication, .openURL, .activate, .wait:
+        case .moveMouse, .drag, .scroll, .typeText, .openApplication, .openURL, .activate, .wait, .swapWindows:
             return false
         }
     }
@@ -240,7 +240,7 @@ public enum AbsoluteBlockDetector {
             return true
         case let .press(combo):
             return combo.key == "return" || combo.key == "space"
-        case .moveMouse, .drag, .scroll, .typeText, .openApplication, .openURL, .activate, .wait:
+        case .moveMouse, .drag, .scroll, .typeText, .openApplication, .openURL, .activate, .wait, .swapWindows:
             return false
         }
     }

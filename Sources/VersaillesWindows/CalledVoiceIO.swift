@@ -252,11 +252,13 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
             return nil
         case let .transcript(transcript):
             let asked = transcript.isFinal ? await lock.withLock({ question })?.pending() : nil
-            guard let heard = await judged(transcript) else { return nil }
+            guard var heard = await judged(transcript) else { return nil }
             guard TextNormalizer.normalize(heard.text).isEmpty || wordsCount() else { return nil }
             if let live {
                 let playing = lock.withLock { heardSound }
                 let playsNow = playing || heard.isFinal ? playing : await soundPlaying()
+                // Every partial of a call by name says whether this computer played sound while it was said.
+                if !heard.isFinal, heard.origin != .shortcut, heard.soundWhileSaid == nil { heard.soundWhileSaid = playsNow }
                 if await live.takes(heard, soundPlaying: playsNow, saidTo: asked) {
                     if heard.isFinal { _ = lock.withLock { taken.insert(heard.id) } }
                     return .transcript(heard)
@@ -370,7 +372,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
             lock.withLock { opening = .answer }
             return
         }
-        let (manual, isAsked, runsEarly) = lock.withLock {
+        let (manual, isAsked, runsEarly, byVoice) = lock.withLock {
             defer { held = false }
             next = opening
             // Opened by nobody else: the session itself, for the answer to what it just asked.
@@ -379,9 +381,10 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
             let manual = next == .request && held
             reason = Self.reason(for: next, held: manual)
             // After the name, whose words they are is only known at the end.
-            return (manual, next == .request && origin == .shortcut, next == .anybody || next == .request && origin == .shortcut && !isLate)
+            let byVoice = next == .request && origin != .shortcut && !isLate
+            return (manual, next == .request && origin == .shortcut, next == .anybody || next == .request && !isLate, byVoice)
         }
-        await live?.opened(runsEarly: runsEarly, held: manual)
+        await live?.opened(runsEarly: runsEarly, held: manual, byVoice: byVoice)
         do {
             await base.setManualEndpointing(manual)
             try await OnlyTheRequestLeaves.$isAsked.withValue(isAsked) { try await base.startListening(locale: locale, format: format) }

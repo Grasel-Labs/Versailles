@@ -1020,13 +1020,20 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
     }
 
     public func reobserveDetailed(
+        after action: Action, picture: Bool, windowAlreadyInPlace: Bool
+    ) async throws -> ScreenObservation {
+        try await reobserve(after: action, early: nil, picture: picture, windowAlreadyInPlace: windowAlreadyInPlace)
+    }
+
+    public func reobserveDetailed(
         after action: Action, bringing brought: BroughtApplication?, early: @escaping @Sendable (EarlyReading) -> Void
     ) async throws -> ScreenObservation {
         try await reobserve(after: action, early: early, bringing: brought)
     }
 
     private func reobserve(
-        after action: Action, early: (@Sendable (EarlyReading) -> Void)?, picture: Bool = true, bringing brought: BroughtApplication? = nil
+        after action: Action, early: (@Sendable (EarlyReading) -> Void)?, picture: Bool = true, bringing brought: BroughtApplication? = nil,
+        windowAlreadyInPlace: Bool = false
     ) async throws -> ScreenObservation {
         try throwIfStopped()
         if let reason = screenSource.outOfReach { throw reason }
@@ -1056,7 +1063,8 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
                 before: before,
                 early: early,
                 picture: picture,
-                bringing: brought
+                bringing: brought,
+                windowAlreadyInPlace: windowAlreadyInPlace
             )
         }
         let baseline = listening?.baseline ?? settleBaseline()
@@ -1226,7 +1234,8 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
         before: AccessibilitySnapshot?,
         early: (@Sendable (EarlyReading) -> Void)?,
         picture: Bool,
-        bringing brought: BroughtApplication?
+        bringing brought: BroughtApplication?,
+        windowAlreadyInPlace: Bool = false
     ) async throws -> ScreenObservation {
         defer {
             if inflightObservation?.id == operationID {
@@ -1237,6 +1246,13 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
         defer {
             listening = nil
             earlyReader = nil
+        }
+        // A window placement that already confirmed it is there: read at once, with nothing to wait for.
+        if windowAlreadyInPlace {
+            return try await captureSnapshotBody(
+                kind: .reobserve, operationStartedAt: operationStartedAt, settleDuration: .zero,
+                settleEvidence: .ready, staleFrameSequence: staleFrameSequence, wantsPicture: picture
+            )
         }
         // Listened to before it is read, an application just opened may be trusted to have stayed as it was read.
         if case .openApplication = action, case let .external(front) = await FrontmostApplicationLookup(
@@ -2160,7 +2176,7 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
             return [id]
         case let .setValue(id, _):
             return [id]
-        case .moveMouse, .drag, .press, .openApplication, .openURL, .activate, .wait:
+        case .moveMouse, .drag, .press, .openApplication, .openURL, .activate, .wait, .swapWindows:
             return []
         }
     }

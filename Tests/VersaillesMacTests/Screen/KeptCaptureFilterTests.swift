@@ -218,7 +218,9 @@ struct StuckListingTests {
         let request = CaptureFilterRequest(excludeOwnWindows: true)
 
         let first = Task { try? await filters.capture(request) { $0 } }
-        try await waitUntil("the listing was started") { calls.read { $0 } == 0 && !release.read { $0.isEmpty } }
+        try await waitUntil("the listing was started") {
+            calls.read { $0 } == 0 && !release.read { $0.isEmpty } && clock.sleepers == 1
+        }
         clock.move(by: .seconds(3))
         #expect(await first.value == nil, "past the deadline there is no picture")
         #expect(calls.read { $0 } == 0, "the listing never answered")
@@ -305,14 +307,14 @@ struct OneDeadlineForTheWholePictureTests {
             return filter
         } }
         // First listing answers after 1.5 s of the 2 s budget.
-        try await waitUntil("the first listing was started") { !release.read { $0.isEmpty } }
+        try await waitUntil("the first listing was started") { !release.read { $0.isEmpty } && clock.sleepers == 1 }
         clock.move(by: .milliseconds(1500))
         let first = release.read({ $0 })
         release.withValue { $0 = [] }
         for done in first { done.resume() }
         // The picture forces a second listing, which never answers. The
         // budget has 0.5 s left, not a fresh 2 s: 1 s more gives it up.
-        try await waitUntil("the second listing was started") { !release.read { $0.isEmpty } }
+        try await waitUntil("the second listing was started") { !release.read { $0.isEmpty } && clock.sleepers == 1 }
         clock.move(by: .seconds(1))
         #expect(await picture.value == nil, "past the one deadline there is no picture")
 

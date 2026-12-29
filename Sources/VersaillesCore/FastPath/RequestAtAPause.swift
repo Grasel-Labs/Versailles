@@ -81,6 +81,45 @@ public struct RequestAtAPause: Sendable {
         return ready[done.count]
     }
 
+    /// In the open window, with no name: the order the sentence begins with runs while the rest is said, if it is clear and
+    /// has a sure way back (`mayRun`, a whole order such as the volume, or a window sent to a side). Never words said after
+    /// something else, which may be about the order and not an order.
+    public func mayRunInTheOpenWindow(in sentence: String, after done: [String]) -> String? {
+        guard !Self.held(sentence, locale: locale) else { return nil }
+        let said = LiveSpeechTokens(sentence).words
+        var live = openWindowCoordinator()
+        if let last = done.last {
+            guard said.starts(with: LiveSpeechTokens(last).words), let after = coordinator(after: done, in: sentence, base: live) else { return nil }
+            live = after
+        }
+        let requests = live.atThePause(transcript(sentence))
+        for request in requests {
+            guard case let .immediate(order) = request.kind else { continue }
+            let places = SpokenWindow.prefix(of: SpokenImperatives.canonical(order.text), using: fastPath, isOver: true, allowPlacing: true)
+                .contains { $0.isPlacingOnly && !$0.isBegun }
+            guard mayRun(order.text, isCalled: true) || places else { continue }
+            guard !done.isEmpty || said.starts(with: LiveSpeechTokens(order.text).words) else { return nil }
+            return order.text
+        }
+        // Whole orders that wait for the end of the sentence ("muta o som", "aumenta o volume"): only when nothing goes on from them.
+        let tokens = LiveSpeechTokens(sentence)
+        for end in stride(from: said.count, through: 1, by: -1) {
+            guard end == said.count || LiveSpeechSegmenter.connectors.contains(said[end]) || tokens.tokens[end - 1].punctuationAfter else { continue }
+            let order = tokens.text(of: 0..<end)
+            guard isWholeOrder(order), said.starts(with: LiveSpeechTokens(order).words) else { continue }
+            return done.isEmpty ? order : nil
+        }
+        return nil
+    }
+
+    private func openWindowCoordinator() -> LiveSpeechCoordinator {
+        var live = LiveSpeechCoordinator(fastPath: fastPath, applicationNames: applicationNames, createsAfterPause: true)
+        live.closesAWrongOpening = false
+        live.undoesTurnedScrolls = false
+        live.allowsPlacingWindows = true
+        return live
+    }
+
     /// Whether `text` goes on with what `order` opened: its site instead, or only the place of its window.
     public func goesOn(_ text: String, with order: String) -> Bool {
         isSiteCorrection(text, after: order) || OpeningTakenBack.application(in: order, locale, fastPath).map { app in
@@ -120,11 +159,19 @@ public struct RequestAtAPause: Sendable {
         if said.starts(with: known), said.dropFirst(known.count).allSatisfy(LiveSpeechCoordinator.softWords.contains) { return .nothing }
         // A cough, and less of it was written this time.
         if known.starts(with: said) { return .nothing }
+        // A placing order corrected in its side ("… não, na direita"): alone the correction says no window, so the sentence is read whole.
+        let canonical = SpokenImperatives.canonical(done)
+        if said.starts(with: known), let window = SpokenWindow.prefix(of: canonical, using: fastPath, isOver: true, allowPlacing: true).last,
+           window.isPlacingOnly, window.end == LiveSpeechTokens(canonical).words.count,
+           Self.held(LiveSpeechTokens(sentence).text(from: known.count), locale: locale) {
+            return .request(sentence, continues: false)
+        }
         // An application opened and then placed: what ran is not what was said, word by word.
-        if opened, var live = coordinator(after: done.components(separatedBy: ", "), in: sentence), live.hasOpenedBeforeThePlace {
+        if opened, var live = coordinator(after: done.components(separatedBy: ", "), in: sentence, base: restCoordinator()),
+           live.hasOpenedBeforeThePlace {
             return end(of: sentence, for: &live)
         }
-        var live = coordinator()
+        var live = restCoordinator()
         let ran = live.atThePause(transcript(done))
         // What was to be written in that app must not land in another.
         if !opened, ran.first?.clause == .open { return .request(sentence, continues: false) }
@@ -139,14 +186,37 @@ public struct RequestAtAPause: Sendable {
         let left = orders(final).joined(separator: locale.hasPrefix("en") ? " and " : " e ")
         return switch final.last?.kind {
         // From an opening on, it says again where the window goes.
-        case let .finalTurn(rest)? where left.isEmpty || final.last?.skippedClauses != live.actedCount: .request(rest.text, continues: rest.continuesLastAction)
-        case let .finalTurn(rest)?: .request(left + (LiveSpeechTokens(rest.text).words.first.map(LiveSpeechSegmenter.connectors.contains) == true ? " " : ", ") + rest.text, continues: false)
+        case let .finalTurn(rest)? where left.isEmpty || final.last?.skippedClauses != live.actedCount:
+            .request(placingWithItsVerb(rest.text) ?? rest.text, continues: rest.continuesLastAction)
+        case let .finalTurn(rest)?:
+            .request(withLeft(left, and: rest.text), continues: false)
         // Read as something else now: it is asked whole, as if nothing had run.
         case .corrected?: .request(sentence, continues: false)
         case .immediate? where !left.isEmpty, .finalHandled? where !left.isEmpty: .request(left, continues: false)
         // A stop comes with the turn of what was said after it, and has nothing left to stop.
         case .immediate?, .clauseTurn?, .deferred?, .finalHandled?, .stop?, .takeBack?, nil: .nothing
         }
+    }
+
+    private func withLeft(_ left: String, and rest: String) -> String {
+        let text = left + (LiveSpeechTokens(rest).words.first.map(LiveSpeechSegmenter.connectors.contains) == true ? " " : ", ") + rest
+        return placingWithItsVerb(text) ?? text
+    }
+
+    /// "… e o Notas na direita": what follows the connector only sends another window to a side, without saying so.
+    /// The session reads it as an ordinary placing order, with the verb the person left out.
+    private func placingWithItsVerb(_ text: String) -> String? {
+        let tokens = LiveSpeechTokens(text), words = tokens.words
+        let start = words.prefix { LiveSpeechSegmenter.connectors.contains($0) }.count
+        guard start < words.count else { return nil }
+        let verb = locale.hasPrefix("en") ? "put " : "põe "
+        let candidate = verb + tokens.text(from: start)
+        let counted = LiveSpeechTokens(candidate).words.count
+        guard counted > 0, let window = SpokenWindow.prefix(of: candidate, using: fastPath, isOver: true, allowPlacing: true).last,
+              window.isPlacingOnly, window.end == counted, let place = window.place else { return nil }
+        let order = SpokenWindow.order(placing: window.application, at: place, isEnglish: locale.hasPrefix("en"))
+        let before = tokens.text(of: 0..<start).trimmingCharacters(in: .whitespacesAndNewlines)
+        return before.isEmpty ? order : before + " " + order
     }
 
     private func openingTakenBack(from sentence: String, ran: [LiveSpeechRequest]) -> String? {
@@ -163,8 +233,8 @@ public struct RequestAtAPause: Sendable {
     }
 
     /// One that read `sentence` as it was being said, and ran exactly `done`. Nil when the sentence does not come to that.
-    private func coordinator(after done: [String], in sentence: String) -> LiveSpeechCoordinator? {
-        var live = coordinator(), left = done.map { LiveSpeechTokens($0).words }[...]
+    private func coordinator(after done: [String], in sentence: String, base: LiveSpeechCoordinator? = nil) -> LiveSpeechCoordinator? {
+        var live = base ?? coordinator(), left = done.map { LiveSpeechTokens($0).words }[...]
         let said = LiveSpeechTokens(SpokenImperatives.canonical(sentence))
         for index in said.tokens.indices where !left.isEmpty {
             var next = live
@@ -179,6 +249,13 @@ public struct RequestAtAPause: Sendable {
         var live = LiveSpeechCoordinator(fastPath: fastPath, applicationNames: applicationNames, createsAfterPause: false)
         live.closesAWrongOpening = false
         live.undoesTurnedScrolls = false
+        return live
+    }
+
+    /// The same, also reading an order that only moves a window to a side, as the open window ran it.
+    private func restCoordinator() -> LiveSpeechCoordinator {
+        var live = coordinator()
+        live.allowsPlacingWindows = true
         return live
     }
 

@@ -45,10 +45,17 @@ sed "s/key(from: \"[0-9a-f]*\")/key(from: \"$POINT\")/" "$ROOT/$SWIFT" >"$REPO/$
 
 # The person at the terminal: waits for openssl to ask, and types.
 cat >"$WORK/person.py" <<'PY'
-import os, pty, sys
+import os, pty, select, signal, sys, termios, time
 child, terminal = pty.fork()
 if child == 0:
     os.execvp(sys.argv[2], sys.argv[2:])
+
+def echo_is_off():
+    try:
+        return not (termios.tcgetattr(terminal)[3] & termios.ECHO)
+    except (OSError, termios.error):
+        return False
+
 said, typed = b"", False
 while True:
     try:
@@ -59,6 +66,16 @@ while True:
         break
     said += piece
     if not typed and b"pass" in said.lower() and said.rstrip().endswith(b":"):
+        # A person cannot type before the prompt has turned echo off; wait for the terminal state, not a fixed delay.
+        deadline = time.monotonic() + 10.0
+        while not echo_is_off():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                os.kill(child, signal.SIGKILL)
+                os.waitpid(child, 0)
+                sys.stdout.write(said.decode(errors="replace").replace("\r", "") + "[echo was not turned off in time]\n")
+                sys.exit(1)
+            select.select([], [], [], min(0.01, remaining))
         os.write(terminal, sys.argv[1].encode() + b"\n")
         typed = True
 sys.stdout.write(said.decode(errors="replace").replace("\r", "") + ("[asked]\n" if typed else "[did not ask]\n"))

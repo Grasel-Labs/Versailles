@@ -10,6 +10,8 @@ struct SpokenWindow {
     let end: Int
     /// Nil: only the beginning of a place was said ("abre o Notas na…"), enough to open the application.
     let place: WindowPlace?
+    /// The order only sends the window to a side ("coloca o Terminal na esquerda"): it opens nothing.
+    var isPlacingOnly = false
 
     var isBegun: Bool { place == nil }
     /// Where the words that `segment` acts on end.
@@ -25,25 +27,27 @@ struct SpokenWindow {
     }
 
     /// `isOver`: the person paused, or there is no more of it. Before that "em cima" waits, because "do Notas" may come after it.
-    static func prefix(of text: String, using fastPath: FastPathEngine, isOver: Bool = false) -> [Self] {
+    static func prefix(of text: String, using fastPath: FastPathEngine, isOver: Bool = false, allowPlacing: Bool = false) -> [Self] {
         let tokens = LiveSpeechTokens(text), words = tokens.words
-        guard let resolver = fastPath.appResolver, let first = words.first, opening.contains(first) else { return [] }
+        guard let resolver = fastPath.appResolver, let first = words.first,
+              opening.contains(first) || allowPlacing && placing.contains(first) else { return [] }
         var start = 0, result: [Self] = []
         while start < words.count {
+            let isPlacing = allowPlacing && placing.contains(words[start])
             var name = start
-            if opening.contains(words[name]) { name += 1 }
+            if opening.contains(words[name]) || isPlacing { name += 1 }
             while name < words.count, articles.contains(words[name]) { name += 1 }
             let said = WindowPlace.said(in: words, from: name), end = said?.words.upperBound ?? words.count
             // "Embaixo à…" may still be a corner.
             guard let said, isOver || !said.mayBeOfSomething || !WindowPlace.mayBegin(with: words[end...]) else {
-                if let begun = begun(in: tokens, from: start, name: name, isEnglish: first == "open", resolver) { result.append(begun) }
+                if !isPlacing, let begun = begun(in: tokens, from: start, name: name, isEnglish: first == "open", resolver) { result.append(begun) }
                 break
             }
             guard end == words.count || LiveSpeechSegmenter.connectors.contains(words[end]) || tokens.tokens[end - 1].punctuationAfter else { break }
             let nameEnd = said.words.lowerBound
             guard said.isLed, nameEnd > name, let (app, order) = named(name..<nameEnd, in: tokens, from: start, resolver) else { break }
             result.append(Self(segment: LiveSpeechSegment(text: order + " " + tokens.text(of: nameEnd..<end)), application: app,
-                               start: start, nameEnd: nameEnd, end: end, place: said.place))
+                               start: start, nameEnd: nameEnd, end: end, place: said.place, isPlacingOnly: isPlacing))
             start = end
             while start < words.count, LiveSpeechSegmenter.connectors.contains(words[start]) { start += 1 }
         }
@@ -124,6 +128,9 @@ struct SpokenWindow {
     static func onlyBeginsAPlace(_ words: [String]) -> Bool { words.first != "para" && WindowPlace.mayBegin(with: words) }
 
     private static let opening = ["abre", "abra", "abrir", "open"]
+    /// Orders that only place a window ("coloca o Terminal na esquerda", "put Terminal on the left"): the place has to be
+    /// said whole; without it there is nothing to do, and half a verb is no opening.
+    private static let placing: Set<String> = ["coloca", "coloque", "colocar", "poe", "ponha", "move", "mova", "mover", "put", "set"]
     private static let possessives: Set = ["meu", "minha", "my"]
     private static let articles = ["o", "a", "os", "as", "um", "uma", "do", "da", "the", "app", "aplicativo"] + possessives
 }

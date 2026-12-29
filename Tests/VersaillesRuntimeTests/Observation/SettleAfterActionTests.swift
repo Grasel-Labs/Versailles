@@ -343,6 +343,19 @@ struct SettleAfterActionTests {
         await stage.observer.stop()
     }
 
+    @Test("a window already in its place ends the step at once, with no wait for it to settle")
+    func windowAlreadyInPlace() async throws {
+        let stage = try await Stage.make()
+        await stage.observer.listenBeforeAction()
+        let place = try #require(WindowPlace.left.keys(on: .mac))
+        let observation = try await stage.time.run {
+            try await stage.observer.reobserveDetailed(after: .press(place), picture: false, windowAlreadyInPlace: true)
+        }
+        #expect(observation.measurement.settleEvidence == .ready)
+        #expect(observation.measurement.settleDuration == .zero)
+        await stage.observer.stop()
+    }
+
     @Test("listening left over from an action that was never read does not speed up the next one")
     func leftover() async throws {
         let stage = try await Stage.make(ceiling: .milliseconds(200))

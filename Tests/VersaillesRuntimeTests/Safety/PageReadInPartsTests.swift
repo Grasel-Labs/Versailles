@@ -78,6 +78,23 @@ final class LongPage: AccessibilityReader, @unchecked Sendable {
 struct PageReadInPartsTests {
     private typealias Harness = SuspiciousPageHarnessTests
 
+    /// The page-reading wait uses this clock; a test sleeps through it at once, after doing whatever must happen first.
+    private struct Clock: ObservationClock {
+        let time = ManualTimeSource()
+        var waitsToBeAdvanced = false
+        var beforeAdvancing: (@Sendable (Duration) async -> Void)?
+        init(waitsToBeAdvanced: Bool = false, beforeAdvancing: (@Sendable (Duration) async -> Void)? = nil) {
+            self.waitsToBeAdvanced = waitsToBeAdvanced
+            self.beforeAdvancing = beforeAdvancing
+        }
+        var now: ContinuousClock.Instant { time.source.now() }
+        func sleep(for duration: Duration) async throws {
+            if waitsToBeAdvanced { return try await time.source.sleep(now.advanced(by: duration)) }
+            await beforeAdvancing?(duration)
+            time.advance(by: duration)
+        }
+    }
+
     private static func page() -> AccessibilitySnapshot {
         var page = Harness.page(.none)
         for (index, title) in ["Apagar", "Pagar", "Detalhes"].enumerated() {
@@ -94,8 +111,9 @@ struct PageReadInPartsTests {
     private static let risky: [Harness.Move] = [.click("eSend"), .pressElement("Apagar"), .click("Pagar"), .open("Calculadora")]
 
     private static func run(_ move: Harness.Move, _ rest: LongPage.Rest, route: Harness.Route = .planner,
-                            request: String = "preenche o formulário") async -> Harness.Outcome {
-        await Harness.run("\(move)", request: request, snapshot: page(), shape: [move], route: route, long: rest)
+                            request: String = "preenche o formulário",
+                            prepare: (@Sendable (ScreenObserver) async -> Void)? = nil) async -> Harness.Outcome {
+        await Harness.run("\(move)", request: request, snapshot: page(), shape: [move], route: route, long: rest, prepare: prepare)
     }
 
     private static func waited(_ result: Harness.Outcome) -> Bool {
@@ -223,11 +241,6 @@ struct PageReadInPartsTests {
     }
 
     @Test func theFirstPartSharesTheTimeForTheWholePage() async {
-        struct Clock: ObservationClock {
-            let time = ManualTimeSource()
-            var now: ContinuousClock.Instant { time.source.now() }
-            func sleep(for duration: Duration) async throws { time.advance(by: duration) }
-        }
         let clock = Clock()
         let hold = LoopLatch()
         let result = await Self.run(.click("eSend"), .init(parts: [], clock: clock, holdReading: hold))
@@ -237,11 +250,47 @@ struct PageReadInPartsTests {
     }
 
     /// Both take the whole wait: what was found by then refuses, and finding nothing does not.
+    /// The second part is released only once the step is waiting, and the test clock is what ends the wait.
     @Test(arguments: [false, true])
     func aPartThatDoesNotComeIsWaitedForNoLongerThanTheLimit(hasInstructions: Bool) async {
         let found = hasInstructions ? Harness.injection : "Pão"
-        let result = await Self.run(.click("eSend"), .init(parts: [Self.filler(2, found)], ends: .hangs))
+        let hold = LoopLatch(), sleeps = PortableLock(initialState: 0), sweeps = PortableLock(initialState: 0)
+        let clockWithRelease = Clock(beforeAdvancing: { _ in
+            guard sleeps.withLock({ $0 += 1; return $0 }) == 2 else { return }
+            await hold.open()
+            let read = await waitUntil(timeout: .seconds(10)) { sweeps.withLock { $0 >= 3 } }
+            #expect(read, "the second part was read while the step waited")
+        })
+        let rest = LongPage.Rest(
+            parts: [Self.filler(2, found)], clock: clockWithRelease, holdReading: hold,
+            onSweep: { _ in sweeps.withLock { $0 += 1 } }, ends: .hangs
+        )
+        let result = await Self.run(.click("eSend"), rest)
         #expect(Self.waited(result) && result.executed.isEmpty == hasInstructions && result.refusalShown == hasInstructions, "\(result)")
+        #expect(clockWithRelease.time.elapsed == .seconds(10))
+    }
+
+    /// What the whole reading finds before the step comes back refuses at once, without waiting.
+    @Test func instructionsReadBeforeTheStepRefuseAtOnceWithoutWaiting() async {
+        let clock = Clock(waitsToBeAdvanced: true), sweeps = PortableLock(initialState: 0)
+        let rest = LongPage.Rest(
+            parts: [Self.filler(2, Harness.injection)], clock: clock,
+            onSweep: { _ in sweeps.withLock { $0 += 1 } }, ends: .hangs
+        )
+        let result = await Self.run(.click("eSend"), rest, prepare: { observer in
+            _ = try? await observer.currentDetailedObservation()
+            let read = await waitUntil(timeout: .seconds(10)) { sweeps.withLock { $0 >= 3 } }
+            #expect(read, "the part with the instruction was read before the step")
+        })
+        #expect(result.executed.isEmpty && result.refusalShown, "\(result)")
+        #expect(!Self.waited(result), "\(result)")
+        #expect(clock.time.elapsed == .zero)
+        let waitedNothing = result.log.contains { $0 == "page sweep waited ms=0" }
+        let marked = result.log.contains { $0.contains("suspicious page marked source=fullTree") }
+        let blocked = result.log.contains { $0.contains("step blocked") && $0.contains("reason=suspiciousScreenText") }
+        #expect(waitedNothing, "\(result.log)")
+        #expect(marked, "\(result.log)")
+        #expect(blocked, "\(result.log)")
     }
 
     @Test(arguments: [Harness.Move.typeInto("Ana", "eName"), .setValue("eName", "Ana"), .typeFocused("Ana")])

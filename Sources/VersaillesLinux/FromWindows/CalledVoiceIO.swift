@@ -385,7 +385,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
                 return lock.withLock { opening = .answer }
             }
         }
-        let (isAsked, runsEarly) = lock.withLock {
+        let (isAsked, runsEarly, byVoice) = lock.withLock {
             next = origin == nil ? opening : .request
             reason = origin != nil ? .request(held: held) : opening == .anybody ? .conversation : .answer
             // Opened by nobody else: the session itself, for the answer to what it just asked.
@@ -395,7 +395,9 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
             open = true
             // After the name, whose words they are is only known at the end.
             isAsked = origin == .shortcut
-            return (isAsked, isAsked && press?.isLate != true || next == .anybody)
+            let late = press?.isLate == true
+            let byVoice = next == .request && called != .shortcut && !late
+            return (isAsked, next == .anybody || next == .request && !late, byVoice)
         }
         let presence = recognizer?.presence ?? { 0 }
         guard let present = presence() else {
@@ -407,7 +409,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
             return (openings, closing)
         }
         await closing?.value
-        await live?.opened(runsEarly: runsEarly, held: held)
+        await live?.opened(runsEarly: runsEarly, held: held, byVoice: byVoice)
         do {
             await base.setManualEndpointing(held)
             try await OnlyTheRequestLeaves.$isAsked.withValue(isAsked) { try await base.startListening(locale: locale, format: format) }

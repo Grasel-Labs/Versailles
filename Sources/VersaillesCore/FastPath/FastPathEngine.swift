@@ -793,6 +793,7 @@ public struct FastPathEngine: Sendable {
         case let .decision(reason):
             return FastPathDecision(addressed: true, stop: false, route: .decision, actions: [], reason: reason)
         case let .noMatch(reason):
+            if reason == .compositeCommand, let decision = windowThenRest(item.original) { return decision }
             if reason == .compositeCommand,
                let decision = openingThenRest(item.words, item.original, grammar: grammar, snapshot: snapshot, lastActionLine: lastActionLine) {
                 return decision
@@ -857,6 +858,27 @@ public struct FastPathEngine: Sendable {
         }
         return FastPathDecision(addressed: true, stop: false, route: .planner, actions: split.actions, reason: .compositeCommand,
                                 remainder: remainder, directWriteTitle: split.directWriteTitle, actionItemKinds: split.itemKinds)
+    }
+
+    /// A window order at the start of a compound request ("abre o Terminal na direita e abre o ..."): the application opens
+    /// and its window goes to the place now, and only the rest is left to the model. A lone order, or one whose rest is
+    /// only its place, is left to the runtime (`WindowRequest`).
+    private func windowThenRest(_ original: String?) -> FastPathDecision? {
+        guard let original else { return nil }
+        let tokens = LiveSpeechTokens(original), words = tokens.words
+        guard let window = SpokenWindow.prefix(of: original, using: self, isOver: true).first,
+              window.start == 0, !window.isBegun, let place = window.place, window.end < words.count,
+              LiveSpeechSegmenter.connectors.contains(words[window.end]) || tokens.tokens[window.end - 1].punctuationAfter,
+              let keys = place.keys(on: system) else { return nil }
+        var restStart = window.end
+        while restStart < words.count, LiveSpeechSegmenter.connectors.contains(words[restStart]) { restStart += 1 }
+        // The rest has to be another order ("e abre o ..."), not a second side of the same window ("e o Notas na direita do Mail").
+        guard restStart < words.count,
+              LiveSpeechSegmenter.actionVerbs.contains(words[restStart]) || ["mova", "move", "mover", "poe", "ponha", "put"].contains(words[restStart])
+        else { return nil }
+        return FastPathDecision(addressed: true, stop: false, route: .planner,
+                                actions: [.openApplication(name: window.application.displayName), .press(keys)],
+                                reason: .compositeCommand, remainder: tokens.text(from: restStart))
     }
 
     /// Records a finished turn for session management by the caller (§1.2);

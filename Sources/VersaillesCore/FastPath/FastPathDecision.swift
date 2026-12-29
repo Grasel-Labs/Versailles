@@ -198,6 +198,20 @@ public struct FastPathConfig: Sendable, Hashable, Codable {
         "spotify": "Spotify"
     ]
 
+    /// The customary names on the Mac, by the bundle identifier of its own application: "bloco de notas" is Notas, never
+    /// a text editor. An application installed with that very name opens in its place (`AppNameMatcher`).
+    public static let macAppAliases: [String: String] = [
+        "bloco de notas": "com.apple.Notes",
+        "notepad": "com.apple.Notes",
+        "app de notas": "com.apple.Notes",
+        "meu bloco de notas": "com.apple.Notes",
+        "calculadora": "com.apple.calculator",
+        "calculator": "com.apple.calculator",
+        "explorador de arquivos": "com.apple.finder",
+        "explorador": "com.apple.finder",
+        "file explorer": "com.apple.finder",
+    ]
+
     /// The same customary names on Windows, by the name its catalog gives each application (pt-BR and English): the
     /// Finder is the Explorer there, reminders are Microsoft To Do, the calendar is Outlook. Read only on that system,
     /// over `defaultAppAliases`.
@@ -208,6 +222,8 @@ public struct FastPathConfig: Sendable, Hashable, Codable {
         "file explorer": "File Explorer",
         "explorer": "File Explorer",
         "bloco de notas": "Notepad",
+        "meu bloco de notas": "Notepad",
+        "app de notas": "Notepad",
         "notepad": "Notepad",
         "calculadora": "Calculator",
         "calculator": "Calculator",

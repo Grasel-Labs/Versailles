@@ -34,7 +34,11 @@ public struct AXMenuCommand: MenuCommandPressing {
     ) async -> MenuCommandOutcome {
         guard !submenus.isEmpty else { return .notPressed }
         let seconds = Double(timeout.components.seconds) + Double(timeout.components.attoseconds) / 1e18
-        return await press(titles, submenus: submenus, in: app, seconds: max(0.01, min(1, seconds)))
+        let outcome = await press(titles, submenus: submenus, in: app, seconds: max(0.01, min(1, seconds)))
+        if outcome == .pressed, submenus.contains(where: WindowPlace.menuTitles.contains) {
+            PlacedWindowLog.shared.record(app, frame: nil)
+        }
+        return outcome
     }
 
     public func offersMenuItem(beginningWithAnyOf beginnings: [String], in app: AppRef, timeout: Duration) async -> Bool {

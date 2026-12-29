@@ -205,6 +205,18 @@ private final class UnansweredOverlay: Overlay {
             try await isNow()
             try await talks(until: "it hears the person") { isHeard }
         }
+        /// Called by the assistant's name: no key was pressed, and the microphone opens for the sentence after the name.
+        func callByName() async throws {
+            let voice = try #require(assembly.voiceOfTheSession)
+            let session = try #require(assembly.currentSession())
+            await assembly.requests.begins(opensMicrophone: true)
+            try await isNow()
+            let listens = await voice.asks(by: .wakePhrase) {
+                await session.beginListening(locale: nil, cutsARequest: false)
+            }
+            try #require(listens)
+            try await talks(until: "it hears the person by name") { isHeard }
+        }
         /// "Ativar escuta": the microphone goes on for what comes next, until told otherwise.
         func converse() async throws {
             await assembly.listenOn()
@@ -298,6 +310,21 @@ private final class UnansweredOverlay: Overlay {
         app.writer.ends(with: "Abre a calculadora e abre o relógio.")
         app.release()
         try await app.opens(2)
+        try await app.rests()
+        #expect(await app.opened == ["Calculadora", "Relógio"], "the end brings only the rest")
+        await app.end()
+    }
+
+    /// Called by name on Linux, a clear local order runs while the person still talks, and the final brings only the rest.
+    @Test func aCallByNameRunsItsFirstPartWhileThePersonTalks() async throws {
+        let app = try await App()
+        try await app.callByName()
+        app.writer.hears("abre a calculadora e")
+        try await app.opens(1)
+        #expect(await app.opened == ["Calculadora"])
+        #expect(app.microphone.isOpen && app.microphone.opens == 1, "the person is still talking")
+        app.writer.ends(with: "Abre a calculadora e abre o relógio.")
+        try await app.pauses(until: "the end brings the rest") { await app.opened.count >= 2 }
         try await app.rests()
         #expect(await app.opened == ["Calculadora", "Relógio"], "the end brings only the rest")
         await app.end()

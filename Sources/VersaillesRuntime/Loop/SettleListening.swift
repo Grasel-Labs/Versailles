@@ -16,7 +16,7 @@ enum SettleListening {
             opensWhenPressed(target)
         case let .typeText(text, _):
             text.contains(where: \.isNewline)
-        case .moveMouse, .scroll, .setValue, .wait:
+        case .moveMouse, .scroll, .setValue, .wait, .swapWindows:
             false
         }
     }

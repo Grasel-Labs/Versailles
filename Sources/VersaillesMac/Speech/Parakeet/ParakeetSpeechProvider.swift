@@ -13,6 +13,8 @@ struct ParakeetReading: Sendable {
     var wordMarks: [Int] = []
     /// The sound was too low, and was read louder (`QuietVoice`).
     var wasRaised = false
+    /// The model was not loaded when this reading began: its time includes loading it, not reading the sound.
+    var wasCold = false
 
     /// A shorter sound goes in with silence after it: alone, a quiet half second comes back as "Yeah.".
     static func filledToOneSecond(_ samples: [Float], sampleRate: Int = 16_000) -> [Float] {
@@ -490,8 +492,14 @@ actor ParakeetSpeechSession: SpeechToTextSession {
         transcribingPause = false
         if let partials {
             let base = ParakeetPartialPolicy.samples(partials.interval)
-            loadSamples = Int(Double(ParakeetPartialPolicy.samples(took)) * partials.loadFactor)
-            partialIntervalSamples = max(base, loadSamples)
+            // Loading the model is a one-time cost, not a slow machine: it does not stretch the readings that follow.
+            if result?.wasCold == true {
+                loadSamples = 0
+                partialIntervalSamples = base
+            } else {
+                loadSamples = Int(Double(ParakeetPartialPolicy.samples(took)) * partials.loadFactor)
+                partialIntervalSamples = max(base, loadSamples)
+            }
         }
         guard !cancelled, id == utteranceID else { return }
         // A partial that finished after the final was asked for is stale: never publish it.

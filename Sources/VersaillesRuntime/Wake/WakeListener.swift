@@ -196,6 +196,7 @@ public actor WakeListener {
         actsAtOnce: (@Sendable (String) -> Bool)? = nil,
         mayRunAtAPause: (@Sendable (_ request: String, _ isCalled: Bool) -> Bool)? = nil,
         mayRunAlready: (@Sendable (String, [String]) -> String?)? = nil,
+        mayRunInTheWindow: (@Sendable (String, [String]) -> String?)? = nil,
         onReport: @escaping @Sendable (WakeListenerReport) -> Void = { _ in }
     ) {
         self.tail = tail
@@ -214,9 +215,9 @@ public actor WakeListener {
         self.clock = clock
         self.machine = WakeListeningMachine(
             settings: settings, timings: configuration.timings, lexicon: configuration.lexicon, clock: clock, isOrder: isOrder,
-            actsAtOnce: actsAtOnce, mayRunAtAPause: mayRunAtAPause, mayRunAlready: mayRunAlready
+            actsAtOnce: actsAtOnce, mayRunAtAPause: mayRunAtAPause, mayRunAlready: mayRunAlready, mayRunInTheWindow: mayRunInTheWindow
         )
-        self.runsWhileSaid = mayRunAlready != nil
+        self.runsWhileSaid = mayRunAlready != nil || mayRunInTheWindow != nil
         self.gate = WakeVoiceGate(configuration: configuration.gate)
         // After a pause the sentence is read again from its first word: until its silence ends it, and the recognizer has stopped.
         self.preRoll = WakePreRollBuffer(capacity: max(configuration.preRoll, configuration.timings.lookBack + .milliseconds(500),

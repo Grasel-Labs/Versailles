@@ -928,6 +928,68 @@ struct ConfigurationTests {
         #expect(ConfigurationValidator.normalizeBaseURL(encodedLocalhost)?.absoluteString == "http://localhost:11434/v1")
     }
 
+    @Test(arguments: [UInt32(5), 32, 33])
+    func windowsBusyFileCodesAreTriedAgain(_ code: UInt32) throws {
+        var waits: [Int] = []
+        var attempts = 0
+        _ = try SecureFileStorage.retryingBusyFile(sleep: { waits.append($0) }) {
+            attempts += 1
+            if attempts == 1 { throw busyFileError(code) }
+            return ()
+        }
+        #expect(attempts == 2)
+        #expect(waits == [10])
+    }
+
+    @Test func aBusyFileIsSavedAfterTwoGrowingWaits() throws {
+        var waits: [Int] = []
+        var attempts = 0
+        let saved: String = try SecureFileStorage.retryingBusyFile(sleep: { waits.append($0) }) {
+            attempts += 1
+            if attempts <= 2 { throw busyFileError(32) }
+            return "saved"
+        }
+        #expect(saved == "saved")
+        #expect(attempts == 3)
+        #expect(waits == [10, 20])
+    }
+
+    @Test func aFileBusyForeverFailsAfterSixWaits() {
+        var waits: [Int] = []
+        var attempts = 0
+        let busy = busyFileError(33)
+        do {
+            _ = try SecureFileStorage.retryingBusyFile(sleep: { waits.append($0) }) {
+                attempts += 1
+                throw busy
+            }
+            Issue.record("Expected busy file error")
+        } catch {
+            #expect((error as NSError).domain == NSCocoaErrorDomain)
+            #expect((error as NSError).code == CocoaError.Code.fileWriteNoPermission.rawValue)
+        }
+        #expect(attempts == 7)
+        #expect(waits == [10, 20, 40, 80, 160, 320])
+    }
+
+    @Test func anotherErrorIsNotTriedAgain() {
+        var waits: [Int] = []
+        var attempts = 0
+        let failure = NSError(domain: "NSPOSIXErrorDomain", code: 32)
+        do {
+            _ = try SecureFileStorage.retryingBusyFile(sleep: { waits.append($0) }) {
+                attempts += 1
+                throw failure
+            }
+            Issue.record("Expected failure")
+        } catch {
+            #expect((error as NSError).domain == "NSPOSIXErrorDomain")
+            #expect((error as NSError).code == 32)
+        }
+        #expect(attempts == 1)
+        #expect(waits.isEmpty)
+    }
+
     private func decodeSingleProviderBaseURL(_ rawBaseURL: String) throws -> ProvidersConfiguration {
         let json = """
         {
@@ -946,6 +1008,18 @@ struct ConfigurationTests {
         """
         return try ConfigurationStore.decode(Data(json.utf8))
     }
+}
+
+private struct Win32Error: Error {
+    let code: UInt32
+}
+
+private func busyFileError(_ code: UInt32) -> NSError {
+    NSError(
+        domain: NSCocoaErrorDomain,
+        code: CocoaError.Code.fileWriteNoPermission.rawValue,
+        userInfo: [NSUnderlyingErrorKey: Win32Error(code: code)]
+    )
 }
 
 private extension ConfiguredProvider {

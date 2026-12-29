@@ -369,6 +369,9 @@ public struct WakeListeningMachine: Sendable {
     private let mayRunAtAPause: (@Sendable (_ request: String, _ isCalled: Bool) -> Bool)?
     /// The next order of a sentence still being said that may run, after those that did (`RequestAtAPause.mayRunAlready(in:after:)`).
     private let mayRunAlready: (@Sendable (String, [String]) -> String?)?
+    /// In the open window, with no name: the order the sentence begins with that may run while the rest is said
+    /// (`RequestAtAPause.mayRunInTheOpenWindow(in:after:)`). Nil: the same rule as a call by name.
+    private let mayRunInTheWindow: (@Sendable (String, [String]) -> String?)?
     /// Whether this computer is known to have been quiet since the voice began.
     var isKnownToBeQuiet = false
     /// The recognizer was asked for the end of the sentence and has not read it all, or its final text is already on its way.
@@ -409,10 +412,12 @@ public struct WakeListeningMachine: Sendable {
         isOrder: (@Sendable (String) -> Bool)? = nil,
         actsAtOnce: (@Sendable (String) -> Bool)? = nil,
         mayRunAtAPause: (@Sendable (_ request: String, _ isCalled: Bool) -> Bool)? = nil,
-        mayRunAlready: (@Sendable (String, [String]) -> String?)? = nil
+        mayRunAlready: (@Sendable (String, [String]) -> String?)? = nil,
+        mayRunInTheWindow: (@Sendable (String, [String]) -> String?)? = nil
     ) {
         self.mayRunAtAPause = mayRunAtAPause
         self.mayRunAlready = mayRunAlready
+        self.mayRunInTheWindow = mayRunInTheWindow
         self.isOrder = isOrder
         self.actsAtOnce = actsAtOnce ?? { _ in false }
         self.settings = settings
@@ -618,7 +623,8 @@ public struct WakeListeningMachine: Sendable {
 
     /// The words came to rest with the person still speaking: an order that is over runs, and what follows is heard on.
     private mutating func runWhatIsWhole(of recognition: Recognition) -> [WakeEffect] {
-        guard let mayRunAlready, isKnownToBeQuiet, !recognition.wasRise, recognition.heldSince == nil, recognition.restOf == nil,
+        let mayRun = recognition.inFollowUp ? (mayRunInTheWindow ?? mayRunAlready) : mayRunAlready
+        guard let mayRun, isKnownToBeQuiet, !recognition.wasRise, recognition.heldSince == nil, recognition.restOf == nil,
               recognition.pause == nil, !recognition.isBehind, !recognition.isRunningOne, recognition.lookedIn != recognition.lastText,
               clock.now - recognition.textSince >= Self.wordsAtRest else { return [] }
         var recognition = recognition
@@ -630,7 +636,7 @@ public struct WakeListeningMachine: Sendable {
             phase = .recognizing(recognition)
             return []
         }
-        let order = call.request.flatMap { mayRunAlready($0, recognition.ran) }
+        let order = call.request.flatMap { mayRun($0, recognition.ran) }
         if let order {
             (call.request, call.isStillBeingSaid) = (order, true)
             recognition.ran.append(order)

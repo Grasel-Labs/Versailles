@@ -674,6 +674,63 @@ enum PortableStorageDirectory {
 // MARK: - Secure Atomic Storage (0700 dir + owner check + 0600 file)
 
 enum SecureFileStorage {
+    /// The waits before each new try when Windows briefly holds a file another program opened.
+    static let busyFileWaits: [Int] = [10, 20, 40, 80, 160, 320]
+
+    /// Sharing violation, lock violation, and access denied while the destination is about to be deleted.
+    private static let busyFileCodes: Set<Int> = [5, 32, 33]
+
+    /// Runs `write`, trying again after growing short waits while Windows reports the file as busy.
+    /// Any other error, or a file still busy after the last wait, is thrown at once.
+    static func retryingBusyFile<T>(
+        waits: [Int] = busyFileWaits,
+        sleep: (Int) -> Void = { Thread.sleep(forTimeInterval: Double($0) / 1000) },
+        _ write: () throws -> T
+    ) throws -> T {
+        var next = 0
+        while true {
+            do {
+                return try write()
+            } catch let error where next < waits.count && isBusyFileError(error) {
+                sleep(waits[next])
+                next += 1
+            }
+        }
+    }
+
+    /// Writes `data` to `url` atomically, trying again while Windows briefly holds the file.
+    static func writeReplacing(_ data: Data, to url: URL) throws {
+        try retryingBusyFile { try data.write(to: url, options: .atomic) }
+    }
+
+    /// True when Foundation's error hides a Win32 busy code in `NSUnderlyingErrorKey`.
+    /// Foundation keeps its internal `Win32Error` there; once bridged to `NSError` it loses
+    /// the Win32 code, so the value's `code` is read with reflection.
+    private static func isBusyFileError(_ error: Error) -> Bool {
+        var pending: [Any] = [error]
+        var checked = 0
+        while checked < 8, let value = pending.popLast() {
+            checked += 1
+            if let nsError = value as? NSError {
+                if nsError.domain == "NSWin32ErrorDomain" && busyFileCodes.contains(nsError.code) {
+                    return true
+                }
+                if let underlying = nsError.userInfo[NSUnderlyingErrorKey] {
+                    pending.append(underlying)
+                }
+            }
+            let typeName = String(reflecting: type(of: value))
+            guard typeName == "Win32Error" || typeName.hasSuffix(".Win32Error") else { continue }
+            for child in Mirror(reflecting: value).children where child.label == "code" {
+                if let code = child.value as? Int, busyFileCodes.contains(code) { return true }
+                if let code = child.value as? UInt32, busyFileCodes.contains(Int(code)) { return true }
+                if let code = child.value as? UInt, busyFileCodes.contains(Int(code)) { return true }
+                if let code = child.value as? Int32, busyFileCodes.contains(Int(code)) { return true }
+            }
+        }
+        return false
+    }
+
     static func writeAtomically(_ data: Data, to fileURL: URL, errorLabel: String) throws {
         let fileManager = FileManager.default
         let directory = fileURL.deletingLastPathComponent()
@@ -747,8 +804,12 @@ enum SecureFileStorage {
         // may not import WinSDK for MoveFileExW, and corelibs-foundation's replaceItemAt traps
         // ("not yet implemented") on Windows. Data.write(.atomic) goes through the
         // temp-file + MoveFileExW(REPLACE_EXISTING) path that corelibs does implement.
-        let data = try Data(contentsOf: source)
-        try data.write(to: destination, options: .atomic)
+        // Antivirus, indexers and backups may hold the new temp file or the destination for
+        // a few milliseconds, so both the read and the replacement try again while busy.
+        try Self.retryingBusyFile {
+            let data = try Data(contentsOf: source)
+            try data.write(to: destination, options: .atomic)
+        }
         try? FileManager.default.removeItem(at: source)
 #else
         let result = source.path.withCString { oldPath in
@@ -786,6 +847,13 @@ enum SecureFileStorage {
             }
         }
 #endif
+    }
+}
+
+/// Writes a small file atomically, trying again briefly while Windows holds it in another program.
+public enum FileReplacement {
+    public static func writeAtomically(_ data: Data, to url: URL) throws {
+        try SecureFileStorage.writeReplacing(data, to: url)
     }
 }
 

@@ -49,6 +49,8 @@ public enum HumanActionPresentation: Sendable {
             return appText("Preenchendo um campo", "Filling in a field")
         case .wait:
             return appText("Aguardando", "Waiting")
+        case .swapWindows:
+            return appText("Trocando as janelas", "Swapping the windows")
         }
     }
 }

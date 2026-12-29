@@ -93,6 +93,20 @@ public protocol MenuCommandPressing: Sendable {
     /// Why the last window placement failed, when the system can tell. Nil when it went, when nobody knows, and `.taken` when the person
     /// took the window in the hand: that is not a failure to tell of (`WindowPlace.place`).
     func lastPlacementFailure() async -> WindowPlacementFailure?
+
+    /// The ordinary visible windows of the applications on the screen, from the front to the back, for a swap. Nil when the platform
+    /// cannot tell or lacks the permission.
+    func swappableWindows() async -> [SwappableWindow]?
+
+    /// The last windows this application placed, newest first, kept only for a few minutes (`RecentlyPlacedWindow`).
+    func recentlyPlacedWindows() async -> [RecentlyPlacedWindow]
+
+    /// Moves the windows of a swap together, before waiting for them: each to `to`, and one that refuses that size keeps its own and
+    /// leans on `place`. Nothing is moved when a window cannot move. `undo` returns where each one was.
+    func performWindowMoves(_ moves: [WindowMove]) async -> WindowMoveOutcome
+
+    /// Puts the windows of an undone swap back where they were before it.
+    func restoreWindows(_ restores: [WindowRestore]) async -> Bool
 }
 
 extension MenuCommandPressing {
@@ -119,6 +133,14 @@ extension MenuCommandPressing {
     public func hasWindow(of app: AppRef) async -> Bool? { nil }
 
     public func lastPlacementFailure() async -> WindowPlacementFailure? { nil }
+
+    public func swappableWindows() async -> [SwappableWindow]? { nil }
+
+    public func recentlyPlacedWindows() async -> [RecentlyPlacedWindow] { [] }
+
+    public func performWindowMoves(_ moves: [WindowMove]) async -> WindowMoveOutcome { .unavailable }
+
+    public func restoreWindows(_ restores: [WindowRestore]) async -> Bool { false }
 }
 
 /// Resolves a screen command ("tela cheia", "pausa o vídeo", "pula pra metade") on an accessibility snapshot.

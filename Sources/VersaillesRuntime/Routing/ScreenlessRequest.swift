@@ -300,6 +300,7 @@ extension TurnRouterEngine: ScreenlessRouting {
             lastActionLine: RouterSessionContext(context).lastActionLine)
         // As it is decided (`windowDecision`), whatever else the grammar would make of the words.
         if decision.route != .ignore, !decision.stop {
+            if swapsWindows(transcript) { return .nothing }
             if windowStartsByOpening(transcript) { return .nothing }
             if onlyPlacesTheWindowInFront(transcript) { return .windowInFront }
         }
@@ -383,6 +384,16 @@ extension TurnRouterEngine: ScreenlessRouting {
     private func onlyPlacesTheWindowInFront(_ transcript: Transcript) -> Bool {
         guard fastPath.system == .mac, menuCommand != nil, let steps = windowActions(transcript), steps.count == 1, case let .press(keys) = steps[0] else { return false }
         return WindowPlace(keys) != nil
+    }
+
+    /// "Troca eles de lugar", "swap Terminal and Safari": the words alone say which windows to swap.
+    private func swapsWindows(_ transcript: Transcript) -> Bool {
+        let actions = windowActions(transcript) ?? citedApplications.flatMap {
+            WindowRequest.actions(for: transcript.text, front: nil, applications: $0, on: fastPath.system)
+        }
+        return actions?.contains { action in
+            if case .swapWindows = action { true } else { false }
+        } == true
     }
 
     private func windowActions(_ transcript: Transcript) -> [Action]? {

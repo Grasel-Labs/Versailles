@@ -329,6 +329,18 @@ struct RequestAtAPauseTests {
         #expect(live.atRest(Self.speech(text, "pt-BR")).isEmpty)
     }
 
+    /// The known window opens and goes to its place while the unknown rest is still being said; only the rest goes on.
+    @Test func knownWindowRunsWhileTheUnknownPartIsStillSaid() {
+        var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) })
+        let said = "Abre o Terminal na direita e abre o Fulano na esquerda"
+        #expect(Self.orders(live.atRest(Self.speech(said, "pt-BR"))) == ["Abre o Terminal na direita"])
+        guard case let .finalTurn(tail)? = live.ingest(Self.speech(said, "pt-BR", isFinal: true)).last?.kind else {
+            Issue.record("no rest")
+            return
+        }
+        #expect(tail.text == "e abre o Fulano na esquerda")
+    }
+
     @Test("the side that comes only with the end of the sentence is done by itself, and nothing before it again", arguments: [
         ("pt-BR", "abre o Terminal na direita e depois a calculadora na", "esquerda", ["põe Calculadora na esquerda"], nil as String?),
         ("pt-BR", "abre o Terminal na", "direita e faz várias contas", ["põe Terminal na direita"], "e faz várias contas"),

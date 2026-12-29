@@ -14,6 +14,8 @@ const FIELD_MS = 30;
 const DRAWN_MS = 2500, DRAWN_PARTS = 12;
 // A change that no screen drew by then is in a window that does not show.
 const UNSEEN_MS = 200;
+// Only both directions together are maximized; one direction is a half snapped by Super+Arrow.
+const BOTH_MAXIMIZED = 3;
 
 const rectangle = (x, y, width, height) => new Mtk.Rectangle({x, y, width, height});
 
@@ -53,6 +55,7 @@ export function describe(actor) {
         id: w.get_id(), pid: w.get_pid(), title: w.get_title() ?? '', kind: w.get_window_type(),
         app: Shell.WindowTracker.get_default().get_window_app(w)?.get_id() ?? null, wmClass: w.get_wm_class() ?? null,
         frame: box(w.get_frame_rect()), surface: box(w.get_buffer_rect()), focused: w.has_focus(), x11: w.get_client_type() === Meta.WindowClientType.X11,
+        fullscreen: w.is_fullscreen(), maximized: w.get_maximize_flags() === BOTH_MAXIMIZED,
         shown: actor.visible && !w.minimized && w.showing_on_its_workspace()
             && w.located_on_workspace(global.workspace_manager.get_active_workspace()),
     };

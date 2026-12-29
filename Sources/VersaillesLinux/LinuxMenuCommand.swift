@@ -13,8 +13,45 @@ final class LinuxWindowCommand: MenuCommandPressing {
     /// Why the last placement failed, for the router to say it as it happened: a window that fitted and ran out of time is
     /// not one that refused.
     private let failure = Mutex<WindowPlacementFailure?>(nil)
+    /// The windows put in place in the last few minutes, newest last, for a swap that names none of the two.
+    private let recent = Mutex<[(app: AppRef, at: DispatchTime)]>([])
 
     init(shell: GnomeShell = GnomeShell(), placed: PlacedWindows = .shared) { (self.shell, self.placed) = (shell, placed) }
+
+    private static let recentAge: TimeInterval = 180
+
+    private func recordPlacement(_ app: AppRef) {
+        recent.withLock { list in
+            let now = DispatchTime.now()
+            list = list.filter { now.uptimeNanoseconds - $0.at.uptimeNanoseconds < UInt64(Self.recentAge * 1_000_000_000) }
+            list.removeAll { $0.app.pid == app.pid }
+            list.append((app, now))
+            if list.count > 6 { list.removeFirst(list.count - 6) }
+        }
+    }
+
+    private struct SwapMove: Encodable, Sendable { var id: UInt64, to: [Double], place: [Double] }
+    private struct SwapCall: Encodable, Sendable { var moves: [SwapMove] }
+    private enum SwapAnswer: Decodable, Equatable {
+        case done, taken, refused, blocked(id: UInt64, why: String), other
+        init(from decoder: Decoder) throws {
+            let one = try decoder.singleValueContainer()
+            guard let text = try? one.decode(String.self) else { self = .refused; return }
+            switch text {
+            case "done": self = .done
+            case "taken": self = .taken
+            case "refused": self = .refused
+            default:
+                let parts = text.split(separator: ":")
+                self = parts.count == 3 && parts[0] == "blocked" ? (UInt64(parts[1]).map { .blocked(id: $0, why: String(parts[2])) } ?? .other) : .other
+            }
+        }
+    }
+
+    private static func fractions(of place: WindowPlace) -> [Double] {
+        let unit = place.frame(in: Rect(x: 0, y: 0, width: 1000, height: 1000))
+        return [unit.minX, unit.minY, unit.size.width, unit.size.height].map { $0 / 1000 }
+    }
 
     private struct FullScreen: Encodable, Sendable { var id: UInt64, on: Bool, byKey: Bool }
     /// `part`: x, y, width and height, from 0 to 1, of what is free in the screen of the window. `byKey` leaves a browser's
@@ -78,6 +115,7 @@ final class LinuxWindowCommand: MenuCommandPressing {
                 return .notPressed
             }
             placed.wasPlaced(front.id, on: part)
+            recordPlacement(app)
         } catch let reason as ScreenOutOfReach {
             throw reason
         } catch {
@@ -98,4 +136,65 @@ final class LinuxWindowCommand: MenuCommandPressing {
     func watchWindow(of app: AppRef, goingTo place: WindowPlace) async { placed.keep(by: shell) }
 
     func lastPlacementFailure() async -> WindowPlacementFailure? { failure.withLock { $0 } }
+
+    func swappableWindows() async -> [SwappableWindow]? {
+        guard let state = try? await shell.state() else { return nil }
+        let own = ProcessInfo.processInfo.processIdentifier
+        let screens = state.screens.map(\.rect).filter { $0.size.width > 0 && $0.size.height > 0 }
+        let area = screens.first ?? Rect(x: 0, y: 0, width: 0, height: 0)
+        let frontID = state.front?.id
+        return state.windows.compactMap { window in
+            guard window.shown, window.isMain, window.pid != own, window.kind != 1, window.kind != 2 else { return nil }
+            let app = window.appRef
+            if app.bundleID?.lowercased().contains("versailles") == true { return nil }
+            let screen = screens.first { $0.contains(window.frame.center) } ?? area
+            var block: WindowMoveBlock?
+            if window.fullscreen == true { block = .fullScreen } else if window.maximized == true { block = .maximized }
+            return SwappableWindow(id: window.id, app: app, frame: window.frame, area: screen,
+                                   isFront: window.id == frontID, block: block)
+        }
+    }
+
+    func recentlyPlacedWindows() async -> [RecentlyPlacedWindow] {
+        let now = DispatchTime.now()
+        return recent.withLock { list in
+            list.filter { now.uptimeNanoseconds - $0.at.uptimeNanoseconds < UInt64(Self.recentAge * 1_000_000_000) }
+                .reversed().map { RecentlyPlacedWindow(app: $0.app, frame: nil) }
+        }
+    }
+
+    func performWindowMoves(_ moves: [WindowMove]) async -> WindowMoveOutcome {
+        guard !moves.isEmpty else { return .notEnoughWindows }
+        let call = SwapCall(moves: moves.map {
+            SwapMove(id: $0.id, to: [$0.to.minX, $0.to.minY, $0.to.size.width, $0.to.size.height], place: Self.fractions(of: $0.place))
+        })
+        do {
+            let answer = try await shell.call("Swap", call, as: SwapAnswer.self)
+            switch answer {
+            case .done:
+                for move in moves { recordPlacement(move.app) }
+                return .done(undo: moves.map { WindowRestore(id: $0.id, app: $0.app, frame: $0.from, area: $0.area) })
+            case .taken: return .taken
+            case .refused: return .refused(app: moves[0].app)
+            case let .blocked(id, why):
+                return .blocked(app: moves.first { $0.id == id }?.app ?? moves[0].app, why: WindowMoveBlock(rawValue: why) ?? .system)
+            case .other: return .unavailable
+            }
+        } catch {
+            WindowsTrace.log("window swap failed: \(error)")
+            return .unavailable
+        }
+    }
+
+    func restoreWindows(_ restores: [WindowRestore]) async -> Bool {
+        let moves = restores.map {
+            WindowMove(id: $0.id, app: $0.app, from: $0.frame, to: $0.frame,
+                       place: WindowSwapPlanner.place(covering: $0.frame, in: $0.area), area: $0.area)
+        }
+        // Undo is asked on purpose and finishes even from a task already cancelled: the shell call must not inherit it.
+        return await Task.detached { [self] in
+            if case .done(_) = await performWindowMoves(moves) { return true }
+            return false
+        }.value
+    }
 }

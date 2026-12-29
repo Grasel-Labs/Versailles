@@ -41,6 +41,7 @@ public enum SafetyLogFormatter {
         case .openURL: return ("openURL", "none")
         case .activate: return ("activate", "none")
         case .wait: return ("wait", "none")
+        case .swapWindows: return ("swapWindows", "none")
         }
     }
 

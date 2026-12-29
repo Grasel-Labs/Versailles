@@ -14,7 +14,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {NAME, PATH, Program} from './channel.js';
 import {WayBack} from './back.js';
 import {Movement} from './mouse.js';
-import {isOn, place, spot} from './place.js';
+import {isOn, place, spot, swap} from './place.js';
 import {Interface, isVirtual} from './ui.js';
 import {Drawings, WindowNews, box, describe} from './windows.js';
 
@@ -519,6 +519,32 @@ const METHODS = {
             });
         } finally {
             global.display.disconnect(signal);
+        }
+    },
+
+    /** Swaps windows: each `{id, to, place}` goes to the frame `to`, or keeps its own size and leans on `place` when it refuses
+     *  that size. Both move together. Answers "done", "taken", "refused", or "blocked:<id>:<why>", nothing moved before that. */
+    async Swap({moves}, program) {
+        await this._leaveOverview(program, false);
+        const items = [];
+        for (const move of moves) {
+            const window = this._window(move.id);
+            const grabbed = { taken: false };
+            const signal = global.display.connect('grab-op-begin', (_display, taken) => {
+                if (taken === window) grabbed.taken = true;
+            });
+            items.push({window, move, signal, grabbed});
+        }
+        try {
+            const answer = await swap(items.map(item => ({window: item.window, to: item.move.to, place: item.move.place})), {
+                taken: index => items[index].grabbed.taken,
+                scale: window => global.display.get_monitor_scale(window.get_monitor()),
+            });
+            if (answer === true) return 'done';
+            if (answer && typeof answer === 'object') return `blocked:${moves[answer.blocked].id}:${answer.why}`;
+            return String(answer);
+        } finally {
+            for (const item of items) global.display.disconnect(item.signal);
         }
     },
 

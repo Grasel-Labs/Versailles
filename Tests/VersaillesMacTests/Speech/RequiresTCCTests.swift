@@ -81,6 +81,14 @@ struct AppleSpeechFileTranscriptionTests {
         }
     }
 
+    private func openAppleSession(_ provider: AppleSpeechProvider) async throws -> any SpeechToTextSession {
+        do {
+            return try await provider.makeSession(locale: "pt-BR", format: AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16))
+        } catch is FinalizeTimeout {
+            try Test.cancel("Apple speech service did not answer while opening a session (FinalizeTimeout).")
+        }
+    }
+
     private func collectFinals(from session: any SpeechToTextSession, count wanted: Int) -> Task<[Transcript], any Error> {
         Task { () throws -> [Transcript] in
             var results: [Transcript] = []
@@ -102,7 +110,7 @@ struct AppleSpeechFileTranscriptionTests {
         // absent; #require only fires if the file vanishes mid-run.
         let url = try #require(fixtureURL)
         let provider = AppleSpeechProvider()
-        let session = try await provider.makeSession(locale: "pt-BR", format: AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16))
+        let session = try await openAppleSession(provider)
 
         let collect = collectFinals(from: session, count: 1)
 
@@ -125,7 +133,7 @@ struct AppleSpeechFileTranscriptionTests {
     func fileTranscriptionTwoUtterances() async throws {
         let url = try #require(fixtureURL)
         let provider = AppleSpeechProvider()
-        let session = try await provider.makeSession(locale: "pt-BR", format: AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16))
+        let session = try await openAppleSession(provider)
 
         let collect = collectFinals(from: session, count: 2)
 

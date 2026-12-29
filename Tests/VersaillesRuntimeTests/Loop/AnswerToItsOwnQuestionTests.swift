@@ -444,6 +444,7 @@ struct AnswerToItsOwnQuestionTests {
         bench.time.advance(by: .milliseconds(900))
         #expect(await bench.coordinator.beginHeldAnswer(for: question) == question)
         bench.time.advance(by: .milliseconds(1_200))
+        await bench.isQuiet()
         _ = await bench.coordinator.answer(bench.said("pode mandar", .shortcut, conversation: nil), to: question)
         #expect(await bench.runs())
         await bench.end(turn)

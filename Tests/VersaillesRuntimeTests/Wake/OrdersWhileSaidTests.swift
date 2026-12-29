@@ -105,6 +105,26 @@ struct OrdersWhileSaidTests {
         #expect(write("abre o Notas e abre", to: &machine).isEmpty)
     }
 
+    /// In the open window, the rules for what is said without a name: only what the sentence begins with and is whole.
+    @Test("in the open window, a placing or a volume order runs while the rest is said", arguments: [
+        ("Coloca o Notas na esquerda", ["Coloca o Notas na esquerda"]),
+        ("aumenta o volume", ["aumenta o volume"]),
+        ("ah, abre o Notas", []),
+    ])
+    func inTheWindowStartsWhole(said: String, runs: [String]) {
+        var machine = WakeListeningMachine(
+            settings: WakeSettings(isEnabled: true, phrases: ["Versailles"], followUpEnabled: true, preferredLanguages: ["pt-BR"]),
+            clock: clock, mayRunAlready: { rules.mayRunAlready(in: $0, after: $1) },
+            mayRunInTheWindow: { rules.mayRunInTheOpenWindow(in: $0, after: $1) })
+        _ = machine.start()
+        machine.isKnownToBeQuiet = true
+        _ = machine.handle(.requestStarted)
+        _ = machine.handle(.requestFinished)
+        _ = machine.handle(.voiceStarted)
+        clock.advance(by: .milliseconds(1_500))
+        #expect(write(said, to: &machine) == runs)
+    }
+
     /// What ran waits for its end, whatever the words look like later.
     @Test("the sentence always ends", arguments: ["eu falei que o Versailles abre o Notas e abre o Mail", ""])
     func alwaysEnds(final: String) {

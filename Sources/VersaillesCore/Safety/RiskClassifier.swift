@@ -180,6 +180,8 @@ public enum RiskClassifier {
                 return classifyPaste(context: context)
             }
             return classifyClick(step: step, context: context)
+        case .swapWindows:
+            return (.low, [])
         }
     }
 

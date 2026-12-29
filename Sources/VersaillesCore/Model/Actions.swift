@@ -241,6 +241,8 @@ public enum Action: Hashable, Codable, Sendable {
     case performElementAction(ElementID, name: String)
     case setValue(ElementID, value: String)
     case wait(milliseconds: Int)
+    /// Swaps two windows: each goes to the place and size of the other. Nil names pick the pair from the screen.
+    case swapWindows(WindowSwap)
 
     /// Whether this action is a local window close or app quit shortcut (`cmd+w`, `cmd+q`, `close-window`, `quit-app`).
     package var isLocalCloseOrQuit: Bool {
@@ -303,6 +305,11 @@ public enum Action: Hashable, Codable, Sendable {
         case "wait":
             guard tokens.count == 2, let milliseconds = Int(tokens[1].text), milliseconds >= 0 else { return nil }
             parsed = .wait(milliseconds: milliseconds)
+        case "swap-windows":
+            // No name swaps the pair the screen settles; two names swap those two applications.
+            guard tokens.count == 1 || tokens.count == 3 else { return nil }
+            parsed = .swapWindows(WindowSwap(first: tokens.count == 3 ? tokens[1].text : nil,
+                                             second: tokens.count == 3 ? tokens[2].text : nil))
         default:
             return nil
         }
@@ -356,7 +363,7 @@ public enum Action: Hashable, Codable, Sendable {
         case let .wait(milliseconds):
             if milliseconds < 0 { return "wait duration must be nonnegative" }
             return nil
-        case .openApplication, .activate, .performElementAction, .setValue:
+        case .openApplication, .activate, .performElementAction, .setValue, .swapWindows:
             return nil
         }
     }
@@ -431,6 +438,10 @@ public enum Action: Hashable, Codable, Sendable {
             return "set-value \(ActionLineCodec.elementLine(element)) \(ActionLineCodec.quote(value))"
         case let .wait(milliseconds):
             return "wait \(milliseconds)"
+        case let .swapWindows(swap):
+            let names = [swap.first, swap.second].compactMap { $0 }
+            guard names.count == 2 else { return "swap-windows" }
+            return "swap-windows \(ActionLineCodec.quote(names[0])) \(ActionLineCodec.quote(names[1]))"
         }
     }
 
@@ -465,6 +476,7 @@ private enum ActionWireFormat: Codable {
     case performElementAction(ElementID, name: String)
     case setValue(ElementID, value: String)
     case wait(milliseconds: Int)
+    case swapWindows(WindowSwap)
 
     init(action: Action) {
         switch action {
@@ -492,6 +504,8 @@ private enum ActionWireFormat: Codable {
             self = .setValue(element, value: value)
         case let .wait(milliseconds):
             self = .wait(milliseconds: milliseconds)
+        case let .swapWindows(swap):
+            self = .swapWindows(swap)
         }
     }
 
@@ -521,6 +535,8 @@ private enum ActionWireFormat: Codable {
             return .setValue(element, value: value)
         case let .wait(milliseconds):
             return .wait(milliseconds: milliseconds)
+        case let .swapWindows(swap):
+            return .swapWindows(swap)
         }
     }
 }

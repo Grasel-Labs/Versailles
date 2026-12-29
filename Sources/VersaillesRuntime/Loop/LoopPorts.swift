@@ -669,6 +669,9 @@ public protocol StepExecutor: Sendable {
     /// The person said to stop: a window on its way to a place is left where it is (`MenuCommandPressing.forgetWindows`).
     func forgetWindows() async
 
+    /// Puts the windows of an undone swap back where they were before it.
+    func restoreWindows(_ restores: [WindowRestore]) async -> Bool
+
     /// Why nothing on the screen can be reached now, or nil: asked before a question that only somebody at it can answer.
     var outOfReach: ScreenOutOfReach? { get }
     /// The executor draws the trip itself, so the overlay need not draw another pointer.
@@ -765,6 +768,7 @@ public extension StepExecutor {
 
     func pointerGone() async {}
     func forgetWindows() async {}
+    func restoreWindows(_ restores: [WindowRestore]) async -> Bool { false }
     var outOfReach: ScreenOutOfReach? { nil }
     var drawsPointer: Bool { false }
 

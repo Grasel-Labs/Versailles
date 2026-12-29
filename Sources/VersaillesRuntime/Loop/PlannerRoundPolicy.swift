@@ -35,7 +35,7 @@ enum PlannerRoundPolicy {
             return target.map(pointsAtScreen) ?? false
         case .performElementAction, .setValue, .moveMouse, .drag:
             return true
-        case .press, .openApplication, .openURL, .activate, .wait:
+        case .press, .openApplication, .openURL, .activate, .wait, .swapWindows:
             return false
         }
     }
@@ -111,7 +111,7 @@ enum PlannerRoundPolicy {
             action = .performElementAction(new, name: name)
         case .setValue, .moveMouse, .drag:
             return nil
-        case .press, .openApplication, .openURL, .activate, .wait:
+        case .press, .openApplication, .openURL, .activate, .wait, .swapWindows:
             return step
         }
 
@@ -180,7 +180,7 @@ enum PlannerRoundPolicy {
                 return !["a", "c", "v", "x", "z"].contains(combo.key)
             }
             return ["tab", "return", "enter", "escape"].contains(combo.key)
-        case .scroll, .wait, .moveMouse, .drag, .setValue, .typeText:
+        case .scroll, .wait, .moveMouse, .drag, .setValue, .typeText, .swapWindows:
             return false
         }
     }

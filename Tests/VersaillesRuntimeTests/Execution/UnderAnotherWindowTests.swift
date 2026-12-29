@@ -292,21 +292,9 @@ struct UnderAnotherWindowTests {
             style: { ActionStyle(typingMode: .fastTyping, visibility: .background) })
         var step = ActionStep(id: UUID(), action: seek(110), origin: .fastPath)
         step.rationale = "versailles.seek 110"
-        let running = LockedTask()
-        reader.onStep = { if reader.steps.count == 3 { running.cancel() } }
-        let started = Task { [step] in await executor.executeStep(step, approvedTarget: bar) }
-        running.set(started)
-        #expect(await started.value.outcome == .cancelled)
+        reader.onStep = { if reader.steps.count == 3 { withUnsafeCurrentTask { $0?.cancel() } } }
+        let result = await executor.executeStep(step, approvedTarget: bar)
+        #expect(result.outcome == .cancelled)
         #expect(reader.steps.count == 3, "\(reader.steps)")
     }
-}
-
-private final class LockedTask: @unchecked Sendable {
-    private let lock = NSLock()
-    private var task: Task<ActionExecutionResult, Never>?
-    private var isCancelled = false
-    func set(_ task: Task<ActionExecutionResult, Never>) {
-        if lock.withLock({ self.task = task; return isCancelled }) { task.cancel() }
-    }
-    func cancel() { lock.withLock { isCancelled = true; return task }?.cancel() }
 }

@@ -775,43 +775,45 @@ final class AppComposition {
                     },
                     microphoneCircumstances: { MicrophoneCircumstances.current() })
                 secondHearing.panel = controller
-                // Live speech acts while the shortcut is held, and there is no key to release here.
+                // Live speech acts while the shortcut is held or the person called by voice, and there is no key to release here.
                 if practice {
                     controller.configureListeningOnly(fastPath: localFastPath)
-                } else if activation == nil, said == nil, let invoked = router as? InvocationFastPathProviding {
+                } else if opensMicrophone, let invoked = router as? InvocationFastPathProviding {
                     let recent = assembly.recentRequest
                     controller.configureLiveSpeech(fastPath: invoked.invocationFastPath, applicationNames: { [installedApplications] in
                         installedApplications.snapshot().map(\.displayName)
                     }, recentLine: { recent.line() })
-                    // "Ativar escuta" asks to be listened to until told otherwise, whatever the open window after
-                    // a call by name is set to. A held shortcut never becomes a conversation.
                     invocationWindow.isConversing = { [weak self] in self?.invocation?.isConversing == true }
-                    let settings = WakeSettings.load(), names = WakePhraseDetector(settings: settings, isOrder: isAnOrderHeardWrong)
                     // The first reading connects to the audio server: done now, away from the main thread.
                     Task.detached(priority: .userInitiated) { _ = CoreAudioPlaybackProbe.anotherProcessIsAudible() }
-                    controller.configureConversation(
-                        window: settings.listeningDuration, soundPlaying: { CoreAudioPlaybackProbe.anotherProcessIsAudible() },
-                        isRequest: { words, playing in
-                            recent.accepts {
-                                HeardVoice.isForTheConversation(words, fastPath: invoked.invocationFastPath,
-                                                                locale: WakeSettings.recognizerLocale(), soundPlaying: playing,
-                                                                names: names, lastActionLine: $0,
-                                                                conversation: recent.conversation, question: recent.question())
-                            }
-                        },
-                        hintOverSound: {
-                            HeardVoice.hintOverSound(for: $0, fastPath: invoked.invocationFastPath,
-                                                     locale: WakeSettings.recognizerLocale(), phrases: settings.phrases,
-                                                     lastActionLine: recent.line())
-                        },
-                        saidByName: { names.wordsAfterTheName(in: $0) },
-                        passesWhenNobodyCanTell: {
-                            HeardVoice.opensOrClosesByName($0, fastPath: invoked.invocationFastPath,
-                                                           locale: WakeSettings.recognizerLocale(), lastActionLine: recent.line())
-                        },
-                        measure: { await VoiceInTheRoom.measure($0) },
-                        measureBySound: { VoiceInTheRoom.measureBySound($0) },
-                        isItsTargetHere: isItsTargetHere)
+                    // "Ativar escuta" asks to be listened to until told otherwise, whatever the open window after
+                    // a call by name is set to. A held shortcut never becomes a conversation.
+                    if activation == nil, said == nil {
+                        let settings = WakeSettings.load(), names = WakePhraseDetector(settings: settings, isOrder: isAnOrderHeardWrong)
+                        controller.configureConversation(
+                            window: settings.listeningDuration, soundPlaying: { CoreAudioPlaybackProbe.anotherProcessIsAudible() },
+                            isRequest: { words, playing in
+                                recent.accepts {
+                                    HeardVoice.isForTheConversation(words, fastPath: invoked.invocationFastPath,
+                                                                    locale: WakeSettings.recognizerLocale(), soundPlaying: playing,
+                                                                    names: names, lastActionLine: $0,
+                                                                    conversation: recent.conversation, question: recent.question())
+                                }
+                            },
+                            hintOverSound: {
+                                HeardVoice.hintOverSound(for: $0, fastPath: invoked.invocationFastPath,
+                                                         locale: WakeSettings.recognizerLocale(), phrases: settings.phrases,
+                                                         lastActionLine: recent.line())
+                            },
+                            saidByName: { names.wordsAfterTheName(in: $0) },
+                            passesWhenNobodyCanTell: {
+                                HeardVoice.opensOrClosesByName($0, fastPath: invoked.invocationFastPath,
+                                                               locale: WakeSettings.recognizerLocale(), lastActionLine: recent.line())
+                            },
+                            measure: { await VoiceInTheRoom.measure($0) },
+                            measureBySound: { VoiceInTheRoom.measureBySound($0) },
+                            isItsTargetHere: isItsTargetHere)
+                    }
                 }
                 if practice { await current.start(monitorVoice: false) } else { await controller.prepareVoice() }
                 let stream = await events.subscribe()
@@ -1125,6 +1127,8 @@ final class AppComposition {
         if usesVoice {
             await (microphone as? EngineAudioInput)?.prepare(voiceProcessing: VoiceInputSettings.load().reduceNoise)
         }
+        // The chosen recognizer is loaded before the first word, not after the first call.
+        await model.warmVoiceAtLaunch()
         try? await Task.sleep(for: .seconds(12))
         await model.warmSpeechCacheIfNeeded()
     }

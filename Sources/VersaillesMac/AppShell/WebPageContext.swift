@@ -344,7 +344,7 @@ struct ConversationTarget {
         case let .typeText(_, into): touch = into.map(target) ?? .focus(focus)
         case let .click(into, _, _): touch = target(into)
         case let .setValue(id, _), let .performElementAction(id, _): touch = .element(element(id))
-        case .scroll, .wait, .moveMouse, .openApplication, .openURL, .activate: touch = .nothing
+        case .scroll, .wait, .moveMouse, .openApplication, .openURL, .activate, .swapWindows: touch = .nothing
         case .drag: touch = .unknown
         }
     }

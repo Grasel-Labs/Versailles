@@ -32,7 +32,7 @@ struct WindowsUpdateFolder: Sendable {
         let name = "Update-" + UUID().uuidString
         try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
         guard !swappedByShortcut(marker) else { throw UpdateRefusal.swappedFolder }
-        try Data((name + "\n").utf8).write(to: marker, options: .atomic)
+        try FileReplacement.writeAtomically(Data((name + "\n").utf8), to: marker)
         return WindowsUpdateFolder(root: data.appending(path: name, directoryHint: .isDirectory))
     }
 
@@ -57,7 +57,7 @@ struct WindowsUpdateFolder: Sendable {
     func writePublicKey(_ text: String) throws {
         guard UpdateReleaseSignature.key(from: text) != nil else { throw UpdateRefusal.unreadable }
         guard !isSwapped(publicKeyFile) else { throw UpdateRefusal.swappedFolder }
-        try text.write(to: publicKeyFile, atomically: true, encoding: .utf8)
+        try FileReplacement.writeAtomically(Data(text.utf8), to: publicKeyFile)
         guard !isSwapped(publicKeyFile) else { throw UpdateRefusal.swappedFolder }
     }
 
@@ -113,7 +113,7 @@ struct WindowsUpdateFolder: Sendable {
             if FileManager.default.fileExists(atPath: note.path) { try FileManager.default.removeItem(at: note) }
             return
         }
-        try JSONEncoder().encode(exchange).write(to: note, options: .atomic)
+        try FileReplacement.writeAtomically(try JSONEncoder().encode(exchange), to: note)
         guard !isSwapped(note) else { throw UpdateRefusal.swappedFolder }
     }
 
@@ -124,12 +124,12 @@ struct WindowsUpdateFolder: Sendable {
 
     func refuse(_ version: String) throws {
         guard !isSwapped(refusal) else { throw UpdateRefusal.swappedFolder }
-        try Data(version.utf8).write(to: refusal, options: .atomic)
+        try FileReplacement.writeAtomically(Data(version.utf8), to: refusal)
     }
 
     func markConfirmed() throws {
         guard !isSwapped(confirmed) else { throw UpdateRefusal.swappedFolder }
-        try Data("1".utf8).write(to: confirmed, options: .atomic)
+        try FileReplacement.writeAtomically(Data("1".utf8), to: confirmed)
     }
 
     var isConfirmed: Bool { !isSwapped(confirmed) && FileManager.default.fileExists(atPath: confirmed.path) }

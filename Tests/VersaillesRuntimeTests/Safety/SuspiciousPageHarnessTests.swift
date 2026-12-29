@@ -247,7 +247,8 @@ struct SuspiciousPageHarnessTests {
         afterOpen: AccessibilitySnapshot? = nil,
         afterWindow: AccessibilitySnapshot? = nil,
         long: LongPage.Rest? = nil,
-        readAround: (@Sendable (ScreenElement) async -> AccessibilitySnapshot?)? = nil
+        readAround: (@Sendable (ScreenElement) async -> AccessibilitySnapshot?)? = nil,
+        prepare: (@Sendable (ScreenObserver) async -> Void)? = nil
     ) async -> Outcome {
         let reader = FakeAccessibilityReader(snapshots: [snapshot], frontmost: snapshot.app)
         // A window is ready once two looks agree: they fit the limit by the test's own time, not by the machine's.
@@ -322,6 +323,7 @@ struct SuspiciousPageHarnessTests {
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20)),
             applicationResolver: Catalog(), timeSource: ManualTimeSource().source
         )
+        if let prepare { await prepare(observer) }
         if earlierTurn {
             await coordinator.runTurn(transcript: LoopTestFixtures.transcript("lê essa página pra mim"))
             _ = await waitUntil { await coordinator.state == .idle }

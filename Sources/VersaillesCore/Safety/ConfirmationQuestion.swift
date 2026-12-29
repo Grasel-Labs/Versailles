@@ -203,6 +203,8 @@ public enum ConfirmationQuestion {
             return "Abrir o app \(cut(name, limit: nameLimit) ?? "pedido")?"
         case .wait:
             return "Aguardar?"
+        case .swapWindows:
+            return "Trocar as janelas?"
         }
     }
 
@@ -572,6 +574,8 @@ public enum ConfirmationQuestion {
             return "Open \(cut(name, limit: nameLimit).map { "the app \($0)" } ?? "the requested app")?"
         case .wait:
             return "Wait?"
+        case .swapWindows:
+            return "Swap the windows?"
         }
     }
 

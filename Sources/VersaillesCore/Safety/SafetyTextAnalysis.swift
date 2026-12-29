@@ -134,7 +134,7 @@ enum SafetyTextAnalysis {
     /// Returns true when the action can produce a material UI effect on the resolved target.
     static func isMaterialInteraction(_ action: Action) -> Bool {
         switch action {
-        case .click, .drag, .typeText, .press, .performElementAction, .setValue, .scroll:
+        case .click, .drag, .typeText, .press, .performElementAction, .setValue, .scroll, .swapWindows:
             return true
         case .moveMouse, .openApplication, .openURL, .activate, .wait:
             return false
@@ -148,7 +148,7 @@ enum SafetyTextAnalysis {
             return true
         case .press, .drag:
             return true
-        case .moveMouse, .openApplication, .openURL, .activate, .wait:
+        case .moveMouse, .openApplication, .openURL, .activate, .wait, .swapWindows:
             return false
         }
     }
@@ -794,6 +794,8 @@ enum SafetyTextAnalysis {
             return say("definir o valor de um campo", "set the value of a field")
         case .wait:
             return say("aguardar", "wait")
+        case .swapWindows:
+            return say("trocar duas janelas", "swap two windows")
         }
     }
 

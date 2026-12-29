@@ -23,6 +23,18 @@ public struct AppNameMatcher: Sendable {
         "finder": "Finder",
         "xcode": "Xcode",
         "spotify": "Spotify",
+        "bloco de notas": "com.apple.Notes",
+        "notepad": "com.apple.Notes",
+        "app de notas": "com.apple.Notes",
+        "meu bloco de notas": "com.apple.Notes",
+        "explorador de arquivos": "com.apple.finder",
+        "explorador": "com.apple.finder",
+    ]
+
+    /// Customary names of applications that yield to an application installed with that very name ("Bloco de Notas"
+    /// installed on the Mac beats Notas).
+    static let weakAliases: Set<String> = [
+        "bloco de notas", "notepad", "app de notas", "meu bloco de notas", "explorador de arquivos", "explorador",
     ]
 
     // Everything a lookup needs that depends only on the installed apps is worked out once, in the index: the
@@ -320,6 +332,16 @@ public struct AppNameMatcher: Sendable {
         }
         if !bundleMatches.isEmpty { return found(pick(bundleMatches, guess: true)) }
 
+        let exactMatches = indexedApps.compactMap { entry -> Candidate? in
+            if entry.names[0].text == query { return Candidate(entry: entry, quality: 0) }
+            if entry.normalizedLabel == query { return Candidate(entry: entry, quality: 0, viaLabel: true) }
+            return entry.names.contains { $0.text == query } ? Candidate(entry: entry, quality: 1) : nil
+        }
+        // A customary name of the system yields to an application installed with that very name ("Bloco de Notas").
+        if Self.weakAliases.contains(query), !exactMatches.isEmpty {
+            return found(pick(Self.written(trimmed, exactMatches), guess: true))
+        }
+
         if let target = aliases[query] {
             let normalizedTarget = Self.normalize(target)
             let writtenTarget = Written(target)
@@ -331,12 +353,6 @@ public struct AppNameMatcher: Sendable {
                 return Candidate(entry: entry, quality: index == 0 ? 0 : 1)
             }
             return found(pick(Self.written(target, targetMatches), guess: true))
-        }
-
-        let exactMatches = indexedApps.compactMap { entry -> Candidate? in
-            if entry.names[0].text == query { return Candidate(entry: entry, quality: 0) }
-            if entry.normalizedLabel == query { return Candidate(entry: entry, quality: 0, viaLabel: true) }
-            return entry.names.contains { $0.text == query } ? Candidate(entry: entry, quality: 1) : nil
         }
         if !exactMatches.isEmpty { return found(pick(Self.written(trimmed, exactMatches), guess: true)) }
 

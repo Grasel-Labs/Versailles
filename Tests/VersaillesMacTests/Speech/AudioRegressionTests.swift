@@ -268,7 +268,12 @@ struct AppleConformanceRegressionTests {
         #expect(stt.kind == .speechToText)
         #expect(tts.kind == .textToSpeech)
         // Session through the protocol exists (conformance of AppleSpeechSession).
-        let session = try await stt.makeSession(locale: "pt-BR", format: AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16))
+        let session: any SpeechToTextSession
+        do {
+            session = try await stt.makeSession(locale: "pt-BR", format: AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16))
+        } catch is FinalizeTimeout {
+            try Test.cancel("Apple speech service did not answer while opening a session (FinalizeTimeout).")
+        }
         let _: any SpeechToTextSession = session
         await session.cancel()
     }

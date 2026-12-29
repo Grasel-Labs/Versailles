@@ -505,6 +505,16 @@ struct ParakeetPathGuardTests {
     }
 }
 
+/// A reading that had to load the model says so, and the one after it does not.
+@Test(.timeLimit(.minutes(5))) func theReadingThatLoadsTheModelSaysItWasCold() async throws {
+    let clock = VirtualSleeper()
+    let inference = ParakeetCoreMLInference(idleTimeout: .milliseconds(150), sleep: clock.sleep) { FakeRuntime() }
+    let cold = try await inference.read([0])
+    let warm = try await inference.read([0])
+    #expect(cold.wasCold)
+    #expect(!warm.wasCold)
+}
+
 @Suite("Parakeet idle policy")
 struct ParakeetIdlePolicyTests {
     @Test func defaultIdleTimeoutIsOneMinute() {
@@ -578,6 +588,31 @@ struct ParakeetCompiledCacheStampTests {
         #expect(calls.count == 1)
         await control.warmCompiledCacheIfNeeded(defaults: defaults, stamp: "v2", cacheDirectory: dir)
         #expect(calls.count == 2)
+    }
+
+    /// The model is loaded when the app opens, whatever the compiled-cache stamp says, and only when it is installed.
+    @Test func launchWarmsTheInstalledModel() async throws {
+        let calls = Loads2()
+        let status = StatusBox(.ready)
+        let service = ParakeetService(
+            attribution: "", size: 0, current: { status.value }, changes: { AsyncStream { $0.finish() } },
+            download: {}, cancel: {}, remove: {}, warmUp: { calls.bump() }, readyProvider: { nil })
+        let control = ParakeetControl(service: service)
+        await control.warmModelAtLaunch()
+        #expect(calls.count == 1)
+        status.value = .missing
+        await control.warmModelAtLaunch()
+        #expect(calls.count == 1, "an app without the model loads nothing")
+    }
+
+    private final class StatusBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: ParakeetCard.Status
+        init(_ value: ParakeetCard.Status) { stored = value }
+        var value: ParakeetCard.Status {
+            get { lock.withLock { stored } }
+            set { lock.withLock { stored = newValue } }
+        }
     }
 
     private final class Loads2: @unchecked Sendable {

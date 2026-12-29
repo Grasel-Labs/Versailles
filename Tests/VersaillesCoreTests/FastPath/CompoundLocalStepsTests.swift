@@ -7,6 +7,7 @@ private struct NotesAndBrowser: FastPathApplicationResolving {
         "notas": FastPathApplication(displayName: "Notas", bundleID: "com.apple.Notes"),
         "ardia": FastPathApplication(displayName: "Ardia", bundleID: "com.ardia.browser"),
         "safari": FastPathApplication(displayName: "Safari", bundleID: "com.apple.Safari"),
+        "terminal": FastPathApplication(displayName: "Terminal", bundleID: "com.apple.Terminal"),
     ]
 
     func resolveApplication(named name: String) -> FastPathApplication? { apps[TextNormalizer.normalize(name)] }
@@ -19,13 +20,30 @@ struct CompoundLocalStepsTests {
     private let engine = FastPathEngine(appResolver: NotesAndBrowser())
     private let cmdN = try! KeyCombo(key: "n", modifiers: [.command])
 
-    private func evaluate(_ text: String, providerID: String = "keyboard") -> FastPathDecision {
+    private func evaluate(_ text: String, providerID: String = "keyboard", system: HostSystem? = nil) -> FastPathDecision {
         let now = Date()
+        let engine = system.map { FastPathEngine(appResolver: NotesAndBrowser(), system: $0) } ?? self.engine
         return engine.evaluate(
             transcript: Transcript(id: UUID(), text: text, isFinal: true, locale: "pt-BR",
                                    startedAt: now, updatedAt: now, providerID: providerID),
             sessionOpen: true, snapshot: nil, lastActionLine: nil
         )
+    }
+
+    /// A known window order at the start of the final runs locally, with its place, and only the rest goes to the model.
+    @Test(arguments: HostSystem.allCases)
+    func aKnownWindowGoesToItsPlaceAndOnlyTheRestGoesToTheModel(system: HostSystem) throws {
+        let decision = evaluate("Abre o Terminal na direita e abre o Fulano na esquerda", system: system)
+        #expect(decision.route == .planner)
+        let keys = try #require(WindowPlace.right.keys(on: system))
+        #expect(decision.actions == [.openApplication(name: "Terminal"), .press(keys)])
+        #expect(decision.remainder == "abre o Fulano na esquerda")
+    }
+
+    /// A second side of a window beside another is not a new order: the whole sentence stays for the model.
+    @Test func aSecondSideOfAWindowDoesNotSplit() {
+        let decision = evaluate("abre o Safari na esquerda e o Notas na direita do Mail")
+        #expect(decision.actions.isEmpty, "\(decision.actions)")
     }
 
     @Test func requestOpensNotesAndCreatesTheNoteLocallyAndOnlyTheWritingIsLeft() {

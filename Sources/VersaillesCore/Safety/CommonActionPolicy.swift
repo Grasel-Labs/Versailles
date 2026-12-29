@@ -78,7 +78,7 @@ public enum CommonActionPolicy {
               !target.isFocusedElementSecure else { return false }
 
         switch step.action {
-        case .moveMouse, .scroll:
+        case .moveMouse, .scroll, .swapWindows:
             return true
         case .click, .performElementAction:
             // On a web page, a button with no words (an icon) could be "send" or "buy"; after

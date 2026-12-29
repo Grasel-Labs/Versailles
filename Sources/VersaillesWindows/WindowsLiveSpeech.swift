@@ -52,6 +52,8 @@ final class WindowsLiveSpeech {
     /// A whole sentence is on its way to the session, which knows of no request until it gets there.
     private var handover: (id: UUID, arrival: Task<Void, Never>, arrived: AsyncStream<Void>.Continuation)?
 
+    /// This opening was the assistant's name, not a held key and not an open conversation.
+    private var calledByVoice = false
     /// The pill goes on listening while a part of the sentence runs.
     private var pillStays = false
     private var drawing: Task<Void, Never>?
@@ -77,11 +79,13 @@ final class WindowsLiveSpeech {
 
     // MARK: The microphone
 
-    /// It is about to open. `runsEarly`: not to the answer of what the session asked, nor after the name.
-    func opened(runsEarly: Bool, held: Bool) async {
+    /// It is about to open. `runsEarly`: not to the answer of what the session asked. `byVoice`: the assistant's
+    /// name was called and no key was held.
+    func opened(runsEarly: Bool, held: Bool, byVoice: Bool = false) async {
         // What was said before this and still waits its turn is done all the same.
         let goesOn = live.hasOneWaiting
         if goesOn { endSentence() } else if runsEarly || live.queueTask == nil { giveUp() }
+        calledByVoice = runsEarly && byVoice
         isOpen = runsEarly
         if preparesForSpeech { await session.cancelPanelSpeech() }
         preparesForSpeech = runsEarly
@@ -256,14 +260,17 @@ final class WindowsLiveSpeech {
         }
         finalCharacters = final.text.count
         var requests = live.requests(ofTheFinal: final, isRequest: true)
-        if final.origin != .shortcut {
+        if isCalledByVoice {
+            // The name gives the final its authority: only what the loudspeaker said bars it.
+            requests = requests.filter { live.passesOverSound($0, isFinal: true) }
+        } else if final.origin != .shortcut {
             let overSound = final.conversation == .playing
             // What comes after a stop is judged by itself.
             if case .stop? = requests.first?.kind, !overSound {
                 requests.removeAll { if case let .finalTurn(rest) = $0.kind { !isRequest(rest.text, false) } else { false } }
             }
             // So is the rest of what ran over sound.
-            if overSound, !isRequestOverSound(final) { requests = requests.filter(live.passesOverSound) }
+            if overSound, !isRequestOverSound(final) { requests = requests.filter { live.passesOverSound($0, isFinal: true) } }
         }
         live.logFinal(requests, finalCharacters: final.text.count)
         endSentence()
@@ -419,11 +426,13 @@ final class WindowsLiveSpeech {
 extension WindowsLiveSpeech: InvocationLiveSpeechHost {
     var actsOnPartials: Bool { isOpen && !isReleased }
     var isConversing: Bool { !isHeld }
+    var isCalledByVoice: Bool { calledByVoice }
 
     func isRequestOverSound(_ transcript: Transcript) -> Bool {
         guard transcript.measured != .loudspeaker else { return false }
-        return live.hasRequestRunning && StopPhrases.isAboutWhatRuns(normalized: TextNormalizer.normalize(transcript.text))
-            || isRequest(transcript.text, true)
+        let stopsWhatRuns = live.hasRequestRunning && StopPhrases.isAboutWhatRuns(normalized: TextNormalizer.normalize(transcript.text))
+        if isCalledByVoice { return stopsWhatRuns }
+        return stopsWhatRuns || isRequest(transcript.text, true)
     }
 
     /// Only while the person talks: the session shows its own turn. Nor what a stop is about to drop.

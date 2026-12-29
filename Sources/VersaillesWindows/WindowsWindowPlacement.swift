@@ -94,6 +94,101 @@ enum WindowsWindowPlacement {
         return (whole, known && seen.right > seen.left ? seen : whole)
     }
 
+    /// The frame the person sees of a window, without its invisible border.
+    static func visibleFrame(of window: HWND) -> Rect { Rect(frames(of: window).seen) }
+
+    /// The free area of the screen a window is on, the taskbar left out.
+    static func workArea(of window: HWND) -> Rect? {
+        var monitor = MONITORINFO()
+        monitor.cbSize = DWORD(MemoryLayout<MONITORINFO>.size)
+        guard GetMonitorInfoW(MonitorFromWindow(window, DWORD(MONITOR_DEFAULTTONEAREST)), &monitor) else { return nil }
+        return Rect(monitor.rcWork)
+    }
+
+    /// Why a window cannot be taken by a swap: maximized, covering its whole screen, or gone.
+    static func block(of window: HWND) -> WindowMoveBlock? {
+        var monitor = MONITORINFO()
+        monitor.cbSize = DWORD(MemoryLayout<MONITORINFO>.size)
+        guard GetMonitorInfoW(MonitorFromWindow(window, DWORD(MONITOR_DEFAULTTONEAREST)), &monitor) else { return .system }
+        if IsZoomed(window) { return .maximized }
+        let seen = Rect(frames(of: window).seen), screen = Rect(monitor.rcMonitor)
+        if abs(seen.minX - screen.minX) <= 6 && abs(seen.minY - screen.minY) <= 6
+            && abs(seen.maxX - screen.maxX) <= 6 && abs(seen.maxY - screen.maxY) <= 6 { return .fullScreen }
+        return nil
+    }
+
+    /// Moves the windows of a swap together, each to the frame the other had. One that refuses that size keeps its own
+    /// and leans on the place of the other. Nothing moves when a window cannot.
+    static func swap(_ moves: [WindowMove]) async -> WindowMoveOutcome {
+        guard !moves.isEmpty else { return .notEnoughWindows }
+        do { try WindowsInputDriver.refuseIfOutOfReach() } catch { return .blocked(app: moves[0].app, why: .system) }
+        var entries: [(move: WindowMove, window: HWND, original: (whole: RECT, seen: RECT))] = []
+        for move in moves {
+            guard let window = HWND(bitPattern: Int(move.id)) else { return .blocked(app: move.app, why: .system) }
+            let now = frames(of: window)
+            guard now.whole.right > now.whole.left, now.whole.bottom > now.whole.top else { return .blocked(app: move.app, why: .system) }
+            if let why = block(of: window) { return .blocked(app: move.app, why: why) }
+            entries.append((move, window, now))
+        }
+        let originals = entries.map {
+            WindowRestore(id: $0.move.id, app: $0.move.app, frame: Rect(x: Double($0.original.seen.left), y: Double($0.original.seen.top),
+                                                               width: Double($0.original.seen.right - $0.original.seen.left),
+                                                               height: Double($0.original.seen.bottom - $0.original.seen.top)),
+                          area: $0.move.area)
+        }
+        // Both are told first, before any wait: they move together.
+        for entry in entries {
+            let now = frames(of: entry.window)
+            _ = try? move(entry.window, to: whole(for: entry.move.to, seeing: now), resizing: true)
+        }
+        var done = Array(repeating: false, count: entries.count)
+        var lastAsk = Array(repeating: Date.distantPast, count: entries.count)
+        let deadline = Date().addingTimeInterval(1.5)
+        while Date() < deadline {
+            do { try await Task.sleep(for: .milliseconds(20)) } catch {
+                for entry in entries { _ = try? move(entry.window, to: entry.original.whole, resizing: true) }
+                return .taken
+            }
+            if Task.isCancelled {
+                for entry in entries { _ = try? move(entry.window, to: entry.original.whole, resizing: true) }
+                return .taken
+            }
+            var allDone = true
+            for index in entries.indices where !done[index] {
+                let entry = entries[index], now = frames(of: entry.window)
+                if isAt(now.whole, whole(for: entry.move.to, seeing: now)) { done[index] = true; continue }
+                let own = Size(width: Double(now.seen.right - now.seen.left), height: Double(now.seen.bottom - now.seen.top))
+                let kept = entry.move.place.frame(in: entry.move.area, keeping: own)
+                let fallback = whole(for: kept, seeing: now)
+                if isAt(now.whole, fallback) && abs(own.width - entry.move.to.size.width) > 4 { done[index] = true; continue }
+                allDone = false
+                if Date().timeIntervalSince(lastAsk[index]) >= 0.1 {
+                    lastAsk[index] = Date()
+                    let refusesSize = abs(own.width - entry.move.to.size.width) > 4 || abs(own.height - entry.move.to.size.height) > 4
+                    let target = refusesSize ? fallback : whole(for: entry.move.to, seeing: now)
+                    _ = try? move(entry.window, to: target, resizing: !refusesSize)
+                }
+            }
+            if allDone {
+                for entry in entries { PlacedWindowLogWindows.shared.record(entry.move.app, frame: visibleFrame(of: entry.window)) }
+                return .done(undo: originals)
+            }
+        }
+        for entry in entries { _ = try? move(entry.window, to: entry.original.whole, resizing: true) }
+        return .refused(app: entries[0].move.app)
+    }
+
+    /// The whole frame that shows `seen` inside the invisible border of `now`.
+    private static func whole(for seen: Rect, seeing now: (whole: RECT, seen: RECT)) -> RECT {
+        RECT(left: LONG(seen.minX) - (now.seen.left - now.whole.left), top: LONG(seen.minY) - (now.seen.top - now.whole.top),
+             right: LONG(seen.maxX) + (now.whole.right - now.seen.right), bottom: LONG(seen.maxY) + (now.whole.bottom - now.seen.bottom))
+    }
+
+    private static func isAt(_ whole: RECT, _ target: RECT) -> Bool {
+        abs(whole.left - target.left) <= 3 && abs(whole.top - target.top) <= 3
+            && abs(whole.right - target.right) <= 3 && abs(whole.bottom - target.bottom) <= 3
+    }
+
     /// The program gets to it when it can: up to a second.
     private static func settles(_ isDone: () -> Bool) async -> Bool {
         for _ in 0..<50 {

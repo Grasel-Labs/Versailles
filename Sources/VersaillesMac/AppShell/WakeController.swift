@@ -440,9 +440,11 @@ public final class WakeController {
         listenerID += 1
         let id = listenerID
         var mayRunAtAPause: (@Sendable (String, Bool) -> Bool)?, mayRunAlready: (@Sendable (String, [String]) -> String?)?
+        var mayRunInTheWindow: (@Sendable (String, [String]) -> String?)?
         if let rules = environment.requestAtAPause {
             mayRunAtAPause = { rules()?.mayRun($0, isCalled: $1) == true }
             mayRunAlready = { rules()?.mayRunAlready(in: $0, after: $1) }
+            mayRunInTheWindow = { rules()?.mayRunInTheOpenWindow(in: $0, after: $1) }
         }
         return WakeListener(
             settings: settings, audio: environment.makeAudio(), recognizer: environment.makeRecognizer(),
@@ -457,7 +459,7 @@ public final class WakeController {
             },
             knownVoiceLevel: environment.knownVoiceLevel,
             nameSound: environment.nameSound, actsAtOnce: environment.actsAtOnce,
-            mayRunAtAPause: mayRunAtAPause, mayRunAlready: mayRunAlready,
+            mayRunAtAPause: mayRunAtAPause, mayRunAlready: mayRunAlready, mayRunInTheWindow: mayRunInTheWindow,
             onReport: { [weak self] report in
                 switch report {
                 case .left(let state, let reason, let time, let levels):

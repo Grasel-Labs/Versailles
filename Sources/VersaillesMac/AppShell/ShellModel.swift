@@ -709,6 +709,12 @@ public final class ShellModel {
     /// After launch (and so after an app update): refills the Core ML compiled cache if needed.
     public func warmSpeechCacheIfNeeded() async { await parakeet.warmCompiledCacheIfNeeded() }
 
+    /// Loads the chosen recognizer at launch: the first word after the app opens must not wait for the model.
+    public func warmVoiceAtLaunch() async {
+        guard state.selectedSpeechEngine == .parakeetLocal, !state.skippedSteps.contains(.voice) else { return }
+        await parakeet.warmModelAtLaunch()
+    }
+
     /// Starts getting the chosen recognizer ready (model load, assets). Called the moment the
     /// shortcut is pressed so it overlaps with permission checks and the person speaking.
     public func prewarmVoice() async {

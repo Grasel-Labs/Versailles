@@ -121,6 +121,10 @@ public final class InvocationPanelController {
     private var utteranceHasWords = false
     /// This opening is a conversation: a final ends an utterance, not the pill.
     private var conversing = false
+    /// Called by voice, with the request heard by this panel's microphone: local orders run while the person speaks.
+    private var calledByVoice = false
+    /// Called by name, an early part ran and the rest of the sentence went through the live queue while the pill thinks.
+    private var byVoiceRemainder = false
     private var conversationHadRequest = false
     /// An early request of a conversation is running under the pill: the session's own pill stays away.
     private var conversationPillShowsTurn = false
@@ -131,8 +135,9 @@ public final class InvocationPanelController {
     /// The app in front when the screen was last read for the words being said.
     private var screenReadApp: String?
 
-    /// A conversation is open: the pill is not key, Escape closes it and a click elsewhere does not.
-    public var isConversing: Bool { isOpen && conversing }
+    /// A conversation is open, or the person called by voice without a key held: only this computer's own commands run
+    /// before the final.
+    public var isConversing: Bool { isOpen && (conversing || calledByVoice) }
     /// The last closing ended a conversation: the person, or the silence, ended the listening.
     public private(set) var closedConversation = false
     /// The session was told this opening is for speech (`beginSpeech`), and not yet that the speech was given up.
@@ -321,6 +326,8 @@ public final class InvocationPanelController {
         live.startOver()
         conversing = conversation != nil && live.grammar != nil && !holding
             && !voiceSkippedInOnboarding && mode != .textOnly
+        calledByVoice = mode == .voiceOnly && live.speech != nil && !holding && !voiceSkippedInOnboarding
+        byVoiceRemainder = false
         conversationHadRequest = false
         conversationTold = nil
         utteranceHeardSound = false
@@ -346,7 +353,7 @@ public final class InvocationPanelController {
         ShortcutTrace.log("panel opened voice=\(!voiceSkippedInOnboarding && mode != .textOnly) hold=\(holding)")
         // Asked for before the pill shows, never waited for: the microphone is already opening.
         if !voiceSkippedInOnboarding, mode != .textOnly {
-            beginSpeech(handsOverPartials: (holding || conversing) && live.speech != nil)
+            beginSpeech(handsOverPartials: (holding || conversing || calledByVoice) && live.speech != nil)
         }
         pillHasKeyboard = !(holding && presentForVoice != nil)
         if holding, let presentForVoice { presentForVoice() } else { present() }
@@ -580,7 +587,8 @@ public final class InvocationPanelController {
             case .openMicrophone:
                 startMicrophone()
             case .closeMicrophone:
-                stopMicrophone(afterARequestByName: effects.contains(.submitVoice) && finalVoiceTranscript?.origin == .wakePhrase)
+                stopMicrophone(afterARequestByName: effects.contains(.submitVoice)
+                    && (finalVoiceTranscript?.origin == .wakePhrase || byVoiceRemainder))
             case .discardAudio:
                 giveUpSpeech()
                 finalVoiceTranscript = nil
@@ -595,7 +603,9 @@ public final class InvocationPanelController {
                     kind: .text
                 )
             case .submitVoice:
-                if live.finalHandled {
+                if byVoiceRemainder {
+                    // Called by name after an early part: the rest runs in the live queue; the pill already thinks.
+                } else if live.finalHandled {
                     if model.phase == .listening || model.phase == .submitting, live.hadEarlyAction { finishLiveSpeech() }
                 } else if let finalVoiceTranscript {
                     submit(finalVoiceTranscript, kind: .voice)
@@ -836,6 +846,8 @@ public final class InvocationPanelController {
             awaitsWords = false
             // Held to talk, only the release ends the speech; in a conversation each final ends its own.
             guard !holding, !conversing else { return }
+            // Already closed the microphone and started the thinking for the rest of a call by name.
+            if byVoiceRemainder { return }
             if live.hadEarlyAction, live.queueTask != nil {
                 // The final arrived, but earlier queued turns still own the session. Finish after them.
                 live.endpointPending = true
@@ -860,6 +872,30 @@ public final class InvocationPanelController {
                 handleConversationFinal(transcript)
                 return
             }
+        }
+        if calledByVoice, transcript.isFinal {
+            let hasRun = live.hadEarlyAction || (live.speech?.actedCount ?? 0) > 0 || live.queueTask != nil || live.isTurnRunning
+            guard hasRun else {
+                // Nothing ran while the person spoke: the final goes by the normal submission, not by the live speech.
+                return
+            }
+            // Only the rest of the sentence goes through the queue; the microphone closes and the pill thinks right away.
+            live.hear(transcript)
+            byVoiceRemainder = true
+            handle(.endpointReached)
+            guard live.queueTask == nil else { return }
+            if let stop = live.stopTask {
+                Task { [weak self] in
+                    await stop.value
+                    guard let self, isOpen, failureTask == nil, byVoiceRemainder else { return }
+                    byVoiceRemainder = false
+                    if case .submitting = session?.state { submissionFinished(.finished, kind: .voice) } else { finishLiveSpeech() }
+                }
+            } else {
+                byVoiceRemainder = false
+                if case .submitting = session?.state { submissionFinished(.finished, kind: .voice) } else { finishLiveSpeech() }
+            }
+            return
         }
         live.hear(transcript)
     }
@@ -1075,7 +1111,7 @@ public final class InvocationPanelController {
             requests.removeAll { if case let .finalTurn(rest) = $0.kind { conversation?.isRequest(rest.text, false) == false } else { false } }
         }
         // Part of it already ran on its partial: over sound, the rest is judged by itself.
-        if acted, overSound, !isRequest { requests = requests.filter(live.passesOverSound) }
+        if acted, overSound, !isRequest { requests = requests.filter { live.passesOverSound($0) } }
         live.logFinal(requests, finalCharacters: transcript.text.count)
         // Before the queue runs: what is said during this request is already the next one.
         startNextUtterance()
@@ -1305,6 +1341,7 @@ public final class InvocationPanelController {
     }
 
     private func submit(_ transcript: Transcript, kind: InvocationInputKind) {
+        byVoiceRemainder = false
         finalVoiceTranscript = nil
         lastWordsAreFinal = false
         resetLiveSpeech()
@@ -1444,6 +1481,8 @@ public final class InvocationPanelController {
         holdReleased = false
         closedConversation = conversing
         conversing = false
+        calledByVoice = false
+        byVoiceRemainder = false
         live.utteranceEnded = false
         conversationPillShowsTurn = false
         finishWhenListening = false
@@ -1588,7 +1627,8 @@ public final class InvocationPanelController {
 // MARK: Speech that runs before its end
 
 extension InvocationPanelController: InvocationLiveSpeechHost {
-    var actsOnPartials: Bool { holding || conversing }
+    var actsOnPartials: Bool { holding || conversing || calledByVoice }
+    var isCalledByVoice: Bool { calledByVoice }
     var finalCharacters: Int { finalVoiceTranscript?.text.count ?? 0 }
 
     func show(_ detail: String) {
@@ -1599,7 +1639,7 @@ extension InvocationPanelController: InvocationLiveSpeechHost {
     /// clause runs (field feedback, 20/12/2026: it vanished at every action). The final turn, after the
     /// release, gives the screen back as before.
     func makeWay(early: Bool) async {
-        let keepsThePill = early && (holding || (conversing && !pillHasKeyboard))
+        let keepsThePill = early && (holding || calledByVoice || (conversing && !pillHasKeyboard))
         conversationPillShowsTurn = keepsThePill && conversing
         if !keepsThePill {
             await releaseFocus()
@@ -1626,7 +1666,10 @@ extension InvocationPanelController: InvocationLiveSpeechHost {
         liveSpeechDelivery?.handed.cancel()
     }
 
-    func nothingLeftToRun() { if isOpen, !conversing { finishLiveSpeech() } }
+    func nothingLeftToRun() {
+        if byVoiceRemainder { return }
+        if isOpen, !conversing { finishLiveSpeech() }
+    }
 
     func corrected(_ detail: String) {
         finalVoiceTranscript = nil
@@ -1637,6 +1680,11 @@ extension InvocationPanelController: InvocationLiveSpeechHost {
     func queueEnded() async {
         if conversing, !Task.isCancelled, isOpen, failureTask == nil {
             await conversationRequestEnded()
+            return
+        }
+        if byVoiceRemainder, isOpen, failureTask == nil, !Task.isCancelled {
+            byVoiceRemainder = false
+            if case .submitting = session?.state { submissionFinished(.finished, kind: .voice) } else { finishLiveSpeech() }
             return
         }
         // Opened without the key held, there is no release to wait for: the final that ran ends the request.

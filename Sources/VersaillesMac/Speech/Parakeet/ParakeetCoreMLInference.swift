@@ -188,7 +188,10 @@ actor ParakeetCoreMLInference {
     }
 
     func read(_ samples: [Float], words: PersonalWords, progress: ParakeetProgress) async throws -> ParakeetReading {
-        try await withRuntime { try await $0.read(samples, words: words, progress: progress) }
+        let wasCold = runtime == nil
+        var reading = try await withRuntime { try await $0.read(samples, words: words, progress: progress) }
+        reading.wasCold = wasCold
+        return reading
     }
 
     nonisolated func nextWindow(after progress: ParakeetProgress) -> Range<Int> { ParakeetWindowing.window(progress.count) }

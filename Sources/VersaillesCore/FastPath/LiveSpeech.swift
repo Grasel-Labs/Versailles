@@ -734,8 +734,8 @@ public struct LiveSpeechCoordinator: Sendable {
         guard !finished else { return [] }
         source = Source(origin: transcript.origin, conversation: transcript.conversation, locale: transcript.locale,
                         isJudgedRequest: transcript.isJudgedRequest, measured: transcript.measured, heardSince: transcript.earliestStart,
-                        wasRaised: transcript.wasRaised, startedAt: transcript.startedAt, updatedAt: transcript.updatedAt,
-                        hasWordTimes: transcript.wordTimes != nil)
+                        wasRaised: transcript.wasRaised, soundWhileSaid: transcript.soundWhileSaid,
+                        startedAt: transcript.startedAt, updatedAt: transcript.updatedAt, hasWordTimes: transcript.wordTimes != nil)
         var transcript = transcript
         transcript.text = SpokenImperatives.canonical(transcript.text)
         if transcript.isFinal {
@@ -841,12 +841,16 @@ public struct LiveSpeechCoordinator: Sendable {
         return stoppingTheVolume(requests, after: last)
     }
 
+    /// In the open window with no name, a placing order ("coloca o Terminal na esquerda") runs while the rest is said.
+    /// Only the follow-up rules ask for it: a call by name keeps its own ways of moving windows at the end.
+    var allowsPlacingWindows = false
+
     /// The name of the application and the beginning of a place open it; the side, said later, only moves its window
     /// (Apple's words come in blocks 0.9 s apart, and "na" often ends one). Once windows have run, leave everything else for the final,
     /// including an order with no verb the segmenter knows ("e faz várias contas").
     private mutating func placeWindows(isOver: Bool, isCut: Bool = false) -> [LiveSpeechRequest]? {
         guard !hasDeferred else { return nil }
-        let windows = isCut ? windowsBeforeACutWord() : SpokenWindow.prefix(of: lastPartial, using: fastPath, isOver: isOver)
+        let windows = isCut ? windowsBeforeACutWord() : SpokenWindow.prefix(of: lastPartial, using: fastPath, isOver: isOver, allowPlacing: allowsPlacingWindows)
         guard !windows.isEmpty else { return nil }
         let tokens = LiveSpeechTokens(lastPartial), words = tokens.words, read = segmenter.consumedWords.count
         guard words.starts(with: segmenter.consumedWords), !RequestAtAPause.held(lastPartial, locale: source.locale),
@@ -1165,6 +1169,12 @@ public struct LiveSpeechCoordinator: Sendable {
 
     private mutating func immediate(_ segment: LiveSpeechSegment, clause: Reading, placing: SpokenWindow? = nil) -> LiveSpeechRequest? {
         let transcript = Self.transcript(Self.canonical(segment.text), like: source)
+        // A window only sent to a side ("coloca o Terminal na esquerda"): the router moves it by the name, and the way back is the other side.
+        if let window = placing, window.isPlacingOnly {
+            guard let place = window.place, place.keys(on: fastPath.system) != nil else { return nil }
+            acted.append(Acted(segment: segment, clause: .screen, transcriptID: transcript.id, action: nil, intent: nil, lineBefore: lastLocalActionLine))
+            return LiveSpeechRequest(kind: .immediate(transcript), detail: localizedText("Movendo a janela", "Moving the window"), clause: .screen)
+        }
         // The session reads it as asked of the assistant, which `classify` does not: with two orders in it, it would go to the
         // model now ("rola pra baixo e resume a página…"), and the final would go there again. A window to place is read by
         // `SpokenWindow`, not by the grammar.
@@ -1497,6 +1507,8 @@ public struct LiveSpeechCoordinator: Sendable {
         /// Of the whole speech: a clause of it began then at the earliest.
         var heardSince: UInt64?
         var wasRaised = false
+        /// Whether this Mac played sound at some moment while the whole speech was said (`Transcript.soundWhileSaid`).
+        var soundWhileSaid: Bool? = nil
         /// When the words of a clause cut now began, and when it is cut.
         var said: (since: Date, until: Date)?
         /// The speech's own dates, kept for what is cut without times per word.
@@ -1512,6 +1524,7 @@ public struct LiveSpeechCoordinator: Sendable {
                                 conversation: source.conversation, isJudgedRequest: source.isJudgedRequest)
         (clause.measured, clause.heardSince) = (source.measured, source.heardSince)
         clause.wasRaised = source.wasRaised
+        clause.soundWhileSaid = source.soundWhileSaid
         return clause
     }
 

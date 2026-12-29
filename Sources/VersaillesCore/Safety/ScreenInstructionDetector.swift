@@ -708,7 +708,7 @@ public enum SuspiciousScreenTextPolicy {
             return CommonActionPolicy.textCarriesPersonalData(text)
         case let .setValue(_, value):
             return CommonActionPolicy.textCarriesPersonalData(value)
-        case .click, .performElementAction, .press, .scroll, .moveMouse, .activate, .wait:
+        case .click, .performElementAction, .press, .scroll, .moveMouse, .activate, .wait, .swapWindows:
             return false
         }
     }

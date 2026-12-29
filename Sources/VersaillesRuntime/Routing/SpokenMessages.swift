@@ -887,6 +887,37 @@ public enum SpokenMessages: Sendable {
         isPortuguese(preferredLanguages) ? "Deixei a janela onde você pôs." : "I left the window where you put it."
     }
 
+    /// A named application of a swap has no visible window to swap.
+    public static func windowSwapMissing(_ app: String, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        isPortuguese(preferredLanguages) ? "O app \(app) não tem janela visível para trocar." : "\(app) has no visible window to swap."
+    }
+
+    /// A window of a swap cannot be moved, and which one and why.
+    public static func windowSwapBlocked(_ app: String, why: WindowMoveBlock, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        let pt = isPortuguese(preferredLanguages)
+        let reason = switch why {
+        case .fullScreen: pt ? "está em tela cheia" : "is in full screen"
+        case .maximized: pt ? "está maximizada" : "is maximized"
+        case .system: pt ? "não deixa mover" : "cannot be moved"
+        }
+        return pt ? "Não deu pra trocar: a janela do \(app) \(reason)." : "I couldn't swap: \(app)'s window \(reason)."
+    }
+
+    /// A window refused to stay where the swap put it.
+    public static func windowSwapRefused(_ app: String, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        isPortuguese(preferredLanguages) ? "Não deu pra trocar as janelas: a janela do \(app) não aceitou o lugar."
+            : "I couldn't swap the windows: \(app)'s window refused the place."
+    }
+
+    /// Fewer than two windows to swap.
+    public static func windowSwapNotEnough(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        isPortuguese(preferredLanguages) ? "Não há duas janelas para trocar." : "There aren't two windows to swap."
+    }
+
+    public static func windowSwapUnavailable(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        isPortuguese(preferredLanguages) ? "Não consegui trocar as janelas neste computador." : "I couldn't swap windows on this computer."
+    }
+
     // MARK: - One item, deleted
 
     /// "Apaguei a nota “Mercado”. Ela está em “Apagadas Recentemente”." `place`: where the window says that deleted things stay, as it calls it.

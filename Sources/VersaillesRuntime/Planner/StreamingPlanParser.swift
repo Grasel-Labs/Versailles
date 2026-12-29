@@ -899,7 +899,7 @@ struct PlannerStreamCore {
         hasReadStep = true
         switch action {
         case .openApplication, .openURL, .activate: screen = .another
-        case .click, .performElementAction, .press: if screen == .seen { screen = .mayBeAnother }
+        case .click, .performElementAction, .press, .swapWindows: if screen == .seen { screen = .mayBeAnother }
         case .moveMouse, .drag, .scroll, .typeText, .setValue, .wait: break
         }
         batch.steps.append(.action(ActionStep(id: UUID(), action: action, origin: .planner, provenance: provenance)))
@@ -969,7 +969,7 @@ struct PlannerStreamCore {
         case let .typeText(text, .some(.point(pixel))):
             return .typeText(text: text, into: .point(try place(pixel)))
         case .click, .scroll, .typeText, .press, .openApplication, .openURL, .activate, .performElementAction,
-             .setValue, .wait:
+             .setValue, .wait, .swapWindows:
             return action
         }
     }
@@ -1286,7 +1286,7 @@ struct PlannerStreamCore {
             unordered = [elementID]
         case let .setValue(elementID, _):
             unordered = [elementID]
-        case .moveMouse, .drag, .press, .openApplication, .openURL, .activate, .wait:
+        case .moveMouse, .drag, .press, .openApplication, .openURL, .activate, .wait, .swapWindows:
             unordered = []
         }
 

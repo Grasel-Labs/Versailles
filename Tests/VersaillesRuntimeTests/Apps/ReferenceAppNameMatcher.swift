@@ -157,6 +157,18 @@ struct ReferenceAppNameMatcher {
         }
         if !bundleMatches.isEmpty { return found(pick(bundleMatches, guess: true)) }
 
+        let exactMatches = indexedApps.compactMap { entry -> Candidate? in
+            if entry.normalizedNames.first == query { return Candidate(entry: entry, quality: 0) }
+            if let label = entry.label, AppNameMatcher.normalize(label) == query {
+                return Candidate(entry: entry, quality: 0, viaLabel: true)
+            }
+            return entry.normalizedNames.contains(query) ? Candidate(entry: entry, quality: 1) : nil
+        }
+        // A customary name of the system yields to an application installed with that very name ("Bloco de Notas").
+        if AppNameMatcher.weakAliases.contains(query), !exactMatches.isEmpty {
+            return found(pick(exactMatches, guess: true))
+        }
+
         if let target = aliases[query] {
             let normalizedTarget = AppNameMatcher.normalize(target)
             let targetMatches = indexedApps.compactMap { entry -> Candidate? in
@@ -168,14 +180,6 @@ struct ReferenceAppNameMatcher {
                 return Candidate(entry: entry, quality: index == 0 ? 0 : 1)
             }
             return found(pick(targetMatches, guess: true))
-        }
-
-        let exactMatches = indexedApps.compactMap { entry -> Candidate? in
-            if entry.normalizedNames.first == query { return Candidate(entry: entry, quality: 0) }
-            if let label = entry.label, AppNameMatcher.normalize(label) == query {
-                return Candidate(entry: entry, quality: 0, viaLabel: true)
-            }
-            return entry.normalizedNames.contains(query) ? Candidate(entry: entry, quality: 1) : nil
         }
         if !exactMatches.isEmpty { return found(pick(exactMatches, guess: true)) }
 

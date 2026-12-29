@@ -150,10 +150,37 @@ struct WindowsMenuCommandTests {
         #expect(await host.waitForCommands([105]))
     }
 
+    @Test func undoOfSwapWorksWhenTaskIsAlreadyCancelled() async throws {
+        let recorder = SwapPlacementRecorder()
+        let menu = WindowsMenuCommand(read: { _ in nil }, press: { _, _ in .refused }, checkReach: {}, swapMoves: { moves in
+            guard !Task.isCancelled else { return .taken }
+            await recorder.record(moves)
+            return .done(undo: moves.map { WindowRestore(id: $0.id, app: $0.app, frame: $0.from, area: $0.area) })
+        })
+        let area = Rect(x: 0, y: 0, width: 1440, height: 875)
+        let restores = [
+            WindowRestore(id: 1, app: app, frame: Rect(x: 0, y: 0, width: 720, height: 875), area: area),
+            WindowRestore(id: 2, app: app, frame: Rect(x: 720, y: 0, width: 720, height: 875), area: area),
+        ]
+        let done = await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await menu.restoreWindows(restores)
+        }.value
+        #expect(done)
+        let moves = await recorder.moves
+        #expect(moves.map(\.id) == [1, 2])
+        #expect(moves.map(\.to) == restores.map(\.frame))
+    }
+
     private static func convert(_ item: WindowsMenuItem) -> WindowsMenuCommand.Item {
         WindowsMenuCommand.Item(title: item.title, enabled: item.enabled, command: item.command,
                                 accelerator: item.accelerator, items: (item.items ?? []).map(convert))
     }
+}
+
+private actor SwapPlacementRecorder {
+    private(set) var moves: [WindowMove] = []
+    func record(_ moves: [WindowMove]) { self.moves.append(contentsOf: moves) }
 }
 
 private final class ClassicMenuWindow: @unchecked Sendable {

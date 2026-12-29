@@ -130,7 +130,7 @@ enum LoopTestFixtures {
             return id
         case let .setValue(id, _):
             return id
-        case .moveMouse, .drag, .press, .openApplication, .openURL, .activate, .wait:
+        case .moveMouse, .drag, .press, .openApplication, .openURL, .activate, .wait, .swapWindows:
             return nil
         }
     }

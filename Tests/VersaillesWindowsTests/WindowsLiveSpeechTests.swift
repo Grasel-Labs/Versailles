@@ -247,9 +247,9 @@ struct WindowsLiveSpeechTests {
             await session.start(monitorVoice: false)
         }
 
-        func press(held: Bool = false, conversation: Bool = false) async {
+        func press(held: Bool = false, conversation: Bool = false, origin: RequestOrigin = .shortcut) async {
             await assembly.requests.begins(opensMicrophone: true)
-            voice.press(held: held, conversation: conversation)
+            voice.press(held: held, conversation: conversation, origin: origin)
             await session.beginListening()
         }
 
@@ -356,6 +356,22 @@ struct WindowsLiveSpeechTests {
         #expect(bench.recording.openedSpans.count == 1, "the microphone never closed")
         await pollWhile { await bench.assembly.requests.isRunning }
         #expect(await !bench.assembly.requests.isRunning, "and now it is")
+        try await bench.end()
+    }
+
+    /// Called by name on Windows, a clear local order runs while the person still talks, and the final brings only the rest.
+    @Test func aCallByNameRunsItsFirstPartWhileThePersonTalks() async throws {
+        let bench = try await Bench([(1.5, "abre o bloco de notas e")], finals: [Self.twoOrders])
+        await bench.press(origin: .wakePhrase)
+        try await bench.opens(1)
+        #expect(bench.opened == [Self.notepad])
+        #expect(bench.recording.position <= .seconds(2), "the person is still talking")
+        bench.clock.goOn(until: .seconds(4.5))
+        try await bench.opens(2)
+        try await bench.settles()
+        #expect(bench.opened == [Self.notepad, Self.painting])
+        await pollWhile { await bench.assembly.requests.isRunning }
+        #expect(await !bench.assembly.requests.isRunning)
         try await bench.end()
     }
 

@@ -17,6 +17,8 @@ struct WaysBack: Sendable {
         /// How it left the sound, or the tab in front: looked at behind the request, which waits for neither.
         var soundLeft: Task<SoundLevel?, Never>?
         var tabLeft: Task<AccessibilitySnapshot?, Never>?
+        /// Where the two windows of a swap were before it, kept to put them back.
+        var swapUndo: [WindowRestore]?
     }
 
     /// An application or a place brought to the front, kept once it was. `launchedSince`: nil when the application was open already.
@@ -56,9 +58,13 @@ struct WaysBack: Sendable {
         await dependencies.executor.forgetWindows()
         guard !leavesAWindowPlaced, steps.allSatisfy(hasAWayBack) else { return false }
         var isBack = true
-        for step in steps.reversed() where Self.otherTab(step.action) != nil {
+        for step in steps.reversed() where Self.otherTab(step.action) != nil || step.swapUndo != nil {
             guard isBack else { return false }
-            isBack = await undo(step, with: dependencies, execute: execute)
+            if let undo = step.swapUndo {
+                isBack = await dependencies.executor.restoreWindows(undo)
+            } else {
+                isBack = await undo(step, with: dependencies, execute: execute)
+            }
         }
         if let sound = soundBefore {
             // Moved since, or not known to be where the last step left it: that is the person's.
@@ -92,6 +98,7 @@ struct WaysBack: Sendable {
     }
 
     private func hasAWayBack(_ step: Step) -> Bool {
+        if step.swapUndo != nil { return true }
         if isOfTheOpening(step.action) { return true }
         // After the first of several, the next one is under way before it is seen where that one led.
         if Self.otherTab(step.action) != nil { return steps.filter { Self.otherTab($0.action) != nil }.count == 1 }

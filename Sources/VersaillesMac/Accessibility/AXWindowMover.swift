@@ -278,6 +278,35 @@ struct AXMovableWindow: MovableWindow, @unchecked Sendable {
     private var isElsewhere: Bool { ["AXFullScreen", kAXMinimizedAttribute as String].contains { Self.value($0, of: element) as? Bool == true } }
     var isShown: Bool { !isElsewhere && Self.value(kAXHiddenAttribute as String, of: application) as? Bool != true }
 
+    /// Every window of `pid` that Accessibility lists, in its order (the front one first), ordinary or not.
+    static func listed(of pid: pid_t) -> [AXMovableWindow] {
+        guard pid > 0 else { return [] }
+        let application = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(application, answerLimit)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &value) == .success,
+              let windows = value as? [AXUIElement] else { return [] }
+        return windows.map { AXMovableWindow(element: $0, application: application) }
+    }
+
+    private init(element: AXUIElement, application: AXUIElement) {
+        AXUIElementSetMessagingTimeout(element, Self.answerLimit)
+        (self.element, self.application) = (element, application)
+        isOrdinary = Self.value(kAXSubroleAttribute as String, of: element) as? String == kAXStandardWindowSubrole as String
+    }
+
+    /// A window in a screen of its own.
+    var isFullScreen: Bool { Self.value("AXFullScreen", of: element) as? Bool == true }
+    /// Whether the program lets its window be moved at all.
+    var canMove: Bool { canSet(kAXPositionAttribute as CFString) }
+    /// Whether the program lets its window be resized at all.
+    var canResize: Bool { canSet(kAXSizeAttribute as CFString) }
+
+    private func canSet(_ attribute: CFString) -> Bool {
+        var settable: DarwinBoolean = false
+        return AXUIElementIsAttributeSettable(element, attribute, &settable) == .success && settable.boolValue
+    }
+
     func isSame(as other: Self) -> Bool { CFEqual(element, other.element) }
 
     private static let answerLimit: Float = 0.25
@@ -308,7 +337,7 @@ struct AXMovableWindow: MovableWindow, @unchecked Sendable {
 }
 
 extension AXMenuCommand {
-    @MainActor private static func screens() -> [(frame: CGRect, visible: CGRect)] { NSScreen.screens.map { (frame: $0.frame, visible: $0.visibleFrame) } }
+    @MainActor static func screens() -> [(frame: CGRect, visible: CGRect)] { NSScreen.screens.map { (frame: $0.frame, visible: $0.visibleFrame) } }
 
     public func mayPlaceWindow(of app: AppRef) async -> Bool {
         WindowsOnTheirWay.shared.begin(app.pid)
@@ -469,7 +498,10 @@ extension AXMenuCommand {
                     }
                     let watch = WindowWatch(hands: request.hands, isCancelled: { isCancelled.withLock { $0 } })
                     let isThere = AXWindowMover.move(window, to: place, in: area, watch: watch, pause: { usleep(10_000) })
-                    if isThere == true { request.moved.withLock { $0 = window } }
+                    if isThere == true {
+                        request.moved.withLock { $0 = window }
+                        PlacedWindowLog.shared.record(app, frame: window.frame)
+                    }
                     continuation.resume(returning: isThere)
                 }
             }

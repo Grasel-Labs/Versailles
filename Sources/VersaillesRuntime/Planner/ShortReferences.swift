@@ -32,7 +32,7 @@ extension Action {
         case let .typeText(text, target): return .typeText(text: text, into: target.map(rename))
         case let .performElementAction(id, name): return .performElementAction(real[id] ?? id, name: name)
         case let .setValue(id, value): return .setValue(real[id] ?? id, value: value)
-        case .moveMouse, .drag, .press, .openApplication, .openURL, .activate, .wait: return self
+        case .moveMouse, .drag, .press, .openApplication, .openURL, .activate, .wait, .swapWindows: return self
         }
     }
 }

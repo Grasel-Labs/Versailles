@@ -38,6 +38,8 @@ enum RequestHints {
         if renamesAFile(words) { hints.append(renaming(on: system)) }
         if scrolls(words) { hints.append(scrolling) }
         if writesAtTheStart(words) { hints.append(atTheStart(on: system)) }
+        if swapsWindows(words) { hints.append("To swap two windows, each to the other's place and size, write one line: swap-windows [\"A\" \"B\"] (or swap-windows alone for the two in front).") }
+        if namesANotesApp(words, request: request) { hints.append(notesApp(on: system)) }
         if Self.asksToCloseTarget(request) { hints.append(closing(for: words, on: system)) }
         if WritingRequest.keepsAnAnswer(request) {
             hints.append(isInAField ? answering(on: system) : answering(on: system) + inNoField(on: system))
@@ -619,11 +621,43 @@ enum RequestHints {
         writesToSomeone(words) || makesAMail(words) || later(words) != nil || asksForAnEventInTime(words) || renamesAFile(words)
     }
 
+    /// "troca eles de lugar", "swap the windows": the words say to swap two windows, and the planner is told the one line.
+    private static func swapsWindows(_ words: [String]) -> Bool {
+        let verbs: Set<String> = ["troca", "troque", "trocar", "inverte", "inverta", "inverter", "invert", "swap", "switch"]
+        guard words.contains(where: verbs.contains) else { return false }
+        if words.contains("swap") || words.contains("switch") { return true }
+        let objects: Set<String> = [
+            "posicao", "posicoes", "lugar", "lugares", "lado", "lados", "sides", "places", "positions",
+            "eles", "elas", "ele", "ela", "them", "janela", "janelas", "window", "windows", "um", "uma", "outro", "outra", "other",
+        ]
+        return !Set(words).isDisjoint(with: objects) || words.contains("com") || words.contains("and") || words.contains("with")
+    }
+
+    /// "escreve no bloco de notas", "write in my notes": the notes application of this system, by its name.
+    private static func namesANotesApp(_ words: [String], request: String) -> Bool {
+        let said = " " + words.joined(separator: " ") + " "
+        let explicit = ["bloco de notas", "app de notas", "meu bloco de notas", "notepad"]
+        if explicit.contains(where: { said.contains(" " + $0 + " ") }) || said.contains(" my notes ") { return true }
+        guard said.contains(" notas ") || said.contains(" notes ") else { return false }
+        let writing: Set<String> = ["escreve", "escreva", "escrever", "anota", "anote", "anotar", "abre", "abra", "abrir", "write", "open", "add", "adiciona"]
+        return !Set(words).isDisjoint(with: writing)
+    }
+
+    private static func notesApp(on system: HostSystem) -> String {
+        let names = SystemNames.on(system)
+        return switch system {
+        case .mac: "The notes app on this Mac is \(names.notes) (\(names.englishNotes)): open Notas, never TextEdit."
+        case .windows: "The notes app on this PC is \(names.englishNotes) (\(names.notes))."
+        case .linux: "The notes app on this PC is \(names.englishNotes) (\(names.notes))."
+        }
+    }
+
     /// "Anota quanto custa a obra", "jot down when it starts".
     private static func answering(on system: HostSystem) -> String {
+        let names = SystemNames.on(system)
         let newNote = system == .windows
             ? "open Notepad (or the note app already open, such as OneNote) and press ctrl+n."
-            : "open the notes app and press cmd+n."
+            : "open \(names.notes) and press cmd+n."
         return "<user> asks for something to be written down, and not told: never write answer, nor a # screen line. What is typed is the "
             + "answer, never the question. Find it on this screen (scroll to it if it is not here) and put it in the first line, \"# write: …\", for it is gone once "
             + "another app is in front. Then type it where they say, else in a new note: \(newNote)"
@@ -634,9 +668,10 @@ enum RequestHints {
         + "write is not to send: once it is typed write done, unless they say to send."
     private static let inTheField = " With no place said it goes in the field with the focus: ask nothing."
     private static func inNoField(on system: HostSystem) -> String {
+        let names = SystemNames.on(system)
         let newNote = system == .windows
             ? "open Notepad (or the note app already open, such as OneNote) and press ctrl+n, then type."
-            : "open the notes app and press cmd+n, then type."
+            : "open \(names.notes) and press cmd+n, then type."
         return " No listed field has the focus, and with nothing to take them letters are commands: never type first. An open document takes "
             + "them as it is; else click the field it is for, then type; with neither on this screen, \(newNote)"
     }

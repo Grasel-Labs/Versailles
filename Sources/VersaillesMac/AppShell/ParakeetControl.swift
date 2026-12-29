@@ -138,6 +138,13 @@ final class ParakeetControl {
         } catch {}
     }
 
+    /// Loads the model when the app opens, so the first word does not wait for it. Its own idle timer gives it back
+    /// while nobody uses it: nothing runs to keep it loaded.
+    func warmModelAtLaunch() async {
+        guard !preparing, !pendingRemoval, await service.current() == .ready else { return }
+        await warmInBackground()
+    }
+
     func download() {
         guard transfer == nil && !pendingRemoval else { return }
         switch status {

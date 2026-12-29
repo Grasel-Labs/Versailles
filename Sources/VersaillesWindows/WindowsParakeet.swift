@@ -534,7 +534,10 @@ extension WindowsParakeet: ParakeetTranscribing {
 /// `words` goes unused: the engine puts the saved ones in each reading by itself.
 extension WindowsParakeet: ParakeetWindowReading {
     func read(_ samples: [Float], words _: PersonalWords, progress: ParakeetProgress) async throws -> ParakeetReading {
-        try await read(samples, sampleRate: 16_000, progress: progress)
+        let wasCold = !isLoaded
+        var reading = try await read(samples, sampleRate: 16_000, progress: progress)
+        if wasCold { reading.wasCold = true }
+        return reading
     }
 
     /// The first one waits until there is more sound than one reading takes. The others bring the sound before the piece too: with

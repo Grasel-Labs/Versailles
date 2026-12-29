@@ -93,7 +93,7 @@ struct StuckInventoryTests {
             release: { _ in })
 
         let first = Task { await inventory.state(ofBCP47: "pt-BR") }
-        try await waitUntil("the question was asked") { !release.read { $0.isEmpty } }
+        try await waitUntil("the question was asked") { !release.read { $0.isEmpty } && clock.sleepers == 1 }
         clock.move(by: .seconds(3))
         #expect(await first.value == .unknown, "past the deadline the system did not say")
 
@@ -224,12 +224,13 @@ struct StuckSessionOpeningTests {
             }
             return 1
         } }
-        try await waitUntil("the first question was asked") { !release.read { $0.isEmpty } }
+        try await waitUntil("the first question was asked") { !release.read { $0.isEmpty } && clock.sleepers == 1 }
         clock.move(by: .milliseconds(1500))
         let heldFirst = release.read({ $0 })
         release.withValue { $0 = [] }
         for done in heldFirst { done.resume() }
         #expect((try? await first.value) == 1)
+        try await waitUntil("the first timer is gone") { clock.sleepers == 0 }
 
         // Second question never answers. The budget has 0.5 s left, not a
         // fresh 2 s: 1 s more gives the opening up.
@@ -239,7 +240,7 @@ struct StuckSessionOpeningTests {
             }
             return 2
         } }
-        try await waitUntil("the second question was asked") { !release.read { $0.isEmpty } }
+        try await waitUntil("the second question was asked") { !release.read { $0.isEmpty } && clock.sleepers == 1 }
         clock.move(by: .seconds(1))
         do {
             _ = try await second.value

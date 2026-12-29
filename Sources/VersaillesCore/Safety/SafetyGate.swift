@@ -526,7 +526,7 @@ public struct SafetyGate: Sendable {
         switch step.action {
         case .typeText, .setValue, .press, .drag, .openURL:
             return false
-        case .click, .moveMouse, .scroll, .openApplication, .activate, .performElementAction, .wait:
+        case .click, .moveMouse, .scroll, .openApplication, .activate, .performElementAction, .wait, .swapWindows:
             return true
         }
     }

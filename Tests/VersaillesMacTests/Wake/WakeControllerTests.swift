@@ -729,6 +729,46 @@ struct WakeControllerTests {
         await controller.settleForTesting()
     }
 
+    /// The open-window rule reaches the shared wake controller: a placing order runs while the person still says the rest.
+    @Test func anOrderOfTheOpenWindowRunsWhileTheRestIsSaid() async throws {
+        let session = ScriptedPresence(), audio = ScriptedWakeAudio(), recognizer = ScriptedWakeRecognizer(), clock = SteppedClock()
+        let fast = wakeFastPath(applications: InstalledAppsCatalog(initialApps: [
+            InstalledApp(displayName: "Terminal", bundleID: "com.example.terminal", path: "/usr/bin/true")
+        ]))
+        let rules = RequestAtAPause(fastPath: fast, applicationNames: { ["Terminal"] }, locale: "pt-BR")
+        let controller = WakeController(status: WakeStatusModel(), environment: .init(
+            makeAudio: { audio }, makeRecognizer: { recognizer }, unavailability: { _ in nil },
+            requestMicrophoneOpened: {}, assistantIsSpeaking: { false }, soundPlaying: { false },
+            requestAtAPause: { rules }, clock: clock), presence: session.presence)
+        var calls: [WakeActivation] = []
+        controller.open = { calls.append($0); return true }
+        controller.isForTheAssistant = { _, _ in true }
+        controller.apply(Self.on)
+        await controller.settleForTesting()
+        controller.requestStarted(opensMicrophone: false)
+        controller.requestEnded(madeRequest: true)
+        await waitWhile { clock.pending(atLeast: .milliseconds(350)) == 0 }
+        clock.advance(by: .milliseconds(400))
+        await waitWhile { !audio.isOpen }
+        let before = recognizer.sessions.value.count
+        await waitWhile {
+            audio.say(level: 0.3)
+            clock.advance(by: .milliseconds(20))
+            return recognizer.sessions.value.count == before
+        }
+        let listener = try #require(recognizer.sessions.value.last)
+        listener.hear("Coloca o Terminal na esquerda e", isFinal: false)
+        for _ in 0..<100 where calls.isEmpty {
+            clock.advance(by: .milliseconds(20))
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        #expect(calls.map(\.request) == ["Coloca o Terminal na esquerda"], "calls=\(calls.map(\.request))")
+        #expect(calls.first?.isStillBeingSaid == true)
+        controller.shutdown()
+        await controller.settleForTesting()
+        withExtendedLifetime(session) {}
+    }
+
     @Test func theShortcutPressedWhileTheSoundIsReadGoesFirst() async {
         await bench.turnOn()
         bench.whileReadingPlayback = { [controller] in controller.requestStarted(opensMicrophone: false) }

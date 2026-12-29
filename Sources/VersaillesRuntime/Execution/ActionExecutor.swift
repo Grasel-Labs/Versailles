@@ -68,6 +68,10 @@ public struct ActionExecutionResult: Hashable, Sendable {
     public var stoppedHalfway = false
     /// The screen went out of reach, so the step did not go on: the request ends with that reason.
     public var outOfReach: ScreenOutOfReach? = nil
+    /// A window placement confirmed the window is already in place, so reading the screen after it waits for nothing.
+    public var windowInPlace = false
+    /// Where the two windows of a swap were before it, kept to undo it.
+    public var swapUndo: [WindowRestore]? = nil
 
     /// Refused before anything reached the screen: it is as it was, and nothing on it is waited for.
     public var wasRefusedUntouched: Bool {
@@ -172,6 +176,8 @@ private enum TargetResolutionError: Error {
     case stoppedHalfway(String)
     /// The person's own text would get a line break where nothing tells that a key only breaks the line. No key was sent.
     case lineBreakMaySend
+    /// A swap of windows that could not be done, with the reason already written (`windowSwap...Reason`).
+    case windowSwap(String)
 }
 
 private extension ApprovedElementError {
@@ -205,6 +211,10 @@ private struct StepExecutionMetadata: Sendable {
     var foundItsText: Bool?
     var typedFrom: Int?
     var stoppedHalfway = false
+    /// A window placement that confirmed the window is in place: the next reading does not wait for it to settle.
+    var windowInPlace = false
+    /// Where the two windows of a swap were before it, to put them back.
+    var swapUndo: [WindowRestore]?
 }
 
 private actor StepMetadataTracker {
@@ -250,6 +260,14 @@ private actor StepMetadataTracker {
 
     func stopHalfway() {
         metadata.stoppedHalfway = true
+    }
+
+    func markWindowInPlace() {
+        metadata.windowInPlace = true
+    }
+
+    func setSwapUndo(_ undo: [WindowRestore]) {
+        metadata.swapUndo = undo
     }
 
     func hidden(behind windows: [Rect]) {
@@ -656,11 +674,17 @@ public struct ActionExecutor: Sendable {
 
     public func forgetWindows() async { await menuCommand?.forgetWindows() }
 
+    /// Puts the windows of an undone swap back where they were before it.
+    public func restoreWindows(_ restores: [WindowRestore]) async -> Bool {
+        guard !restores.isEmpty, let menuCommand else { return false }
+        return await menuCommand.restoreWindows(restores)
+    }
+
     /// Whether `action` may minimize, hide, close or fill the screen with a window. What opens or writes leaves it where it is.
     private static func mayBeOfAWindow(_ action: Action) -> Bool {
         switch action {
         case let .press(combo): WindowPlace(combo) == nil
-        case .click, .drag, .performElementAction: true
+        case .click, .drag, .performElementAction, .swapWindows: true
         default: false
         }
     }
@@ -904,6 +928,8 @@ public struct ActionExecutor: Sendable {
         result.typedFrom = metadata.typedFrom
         result.stoppedHalfway = metadata.stoppedHalfway
         result.openedApplicationWasRunning = metadata.openedApplicationWasRunning
+        result.windowInPlace = metadata.windowInPlace
+        result.swapUndo = outcome == .success ? metadata.swapUndo : nil
         return result
     }
 
@@ -1290,6 +1316,7 @@ public struct ActionExecutor: Sendable {
                 if await !menuCommand.mayPlaceWindow(of: app) { throw ScreenOutOfReach.systemWindow }
                 throw TargetResolutionError.noWindowCommand(place)
             }
+            await tracker.markWindowInPlace()
             await tracker.markEffectApplied()
 
         // No key does it on Windows: the application is told apart by its windows, and none has to come to the front first.
@@ -1315,6 +1342,7 @@ public struct ActionExecutor: Sendable {
                     throw TargetResolutionError.noWindowCommand(place)
                 }
             }
+            if combo.isFillOrPlace(on: system) { await tracker.markWindowInPlace() }
             await tracker.markEffectApplied()
 
         // One that deletes an item goes only to that item, whatever the key: on Windows it may be Ctrl+D.
@@ -1503,6 +1531,9 @@ public struct ActionExecutor: Sendable {
                     try await confirmWritten(written, into: element, before: element.value, typed: false))
             }
 
+        case let .swapWindows(swap):
+            try await swapWindows(swap, tracker: tracker)
+
         case let .wait(milliseconds):
             try await cooperativeWait(milliseconds: milliseconds)
         }
@@ -1513,7 +1544,7 @@ public struct ActionExecutor: Sendable {
     /// Whether the action is carried out on the application the approved element belongs to.
     private func actsOnTargetApplication(_ action: Action, target: ScreenElement?, application: AppRef?) -> Bool {
         switch action {
-        case .openApplication, .openURL, .activate, .wait: false
+        case .openApplication, .openURL, .activate, .wait, .swapWindows: false
         // A shortcut goes to the application that was in front, which brings itself forward if needed.
         case let .press(combo): !targetsFrontApplication(combo, target: target, application: application)
         default: true
@@ -3128,6 +3159,74 @@ public struct ActionExecutor: Sendable {
     static let windowTakenReason = "The person took the window on its way"
     private static func noWindowCommandReason(_ place: WindowPlace) -> String { "The window did not go to the place asked for on the screen: \(place.rawValue)" }
 
+    // MARK: - A swap of windows that could not be done
+
+    private static let windowSwapMissingPrefix = "The app has no visible window to swap: "
+    static func windowSwapMissingReason(_ name: String) -> String { windowSwapMissingPrefix + name }
+    static func windowSwapMissingApp(_ reason: String) -> String? {
+        reason.hasPrefix(windowSwapMissingPrefix) ? String(reason.dropFirst(windowSwapMissingPrefix.count)) : nil
+    }
+    private static let windowSwapBlockedPrefix = "A window cannot be moved for the swap: "
+    static func windowSwapBlockedReason(_ app: AppRef, _ why: WindowMoveBlock) -> String {
+        windowSwapBlockedPrefix + app.shownName(english: false) + "|" + why.rawValue
+    }
+    static func windowSwapBlocked(_ reason: String) -> (app: String, why: WindowMoveBlock)? {
+        guard reason.hasPrefix(windowSwapBlockedPrefix) else { return nil }
+        let parts = reason.dropFirst(windowSwapBlockedPrefix.count).split(separator: "|", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let why = WindowMoveBlock(rawValue: parts[1]) else { return nil }
+        return (parts[0], why)
+    }
+    static let windowSwapNotEnoughReason = "There are not two windows to swap"
+    private static let windowSwapRefusedPrefix = "A window refused the swap: "
+    static func windowSwapRefusedReason(_ app: AppRef) -> String { windowSwapRefusedPrefix + app.shownName(english: false) }
+    static func windowSwapRefusedApp(_ reason: String) -> String? {
+        reason.hasPrefix(windowSwapRefusedPrefix) ? String(reason.dropFirst(windowSwapRefusedPrefix.count)) : nil
+    }
+    static let windowSwapUnavailableReason = "The system cannot swap windows"
+
+    private func swapWindows(_ swap: WindowSwap, tracker: StepMetadataTracker) async throws {
+        var swap = swap
+        if let resolver = applicationResolver {
+            if let first = swap.first, let id = resolver.resolveApplication(named: first)?.bundleID { swap.firstBundleID = id }
+            if let second = swap.second, let id = resolver.resolveApplication(named: second)?.bundleID { swap.secondBundleID = id }
+        }
+        guard let menuCommand, let windows = await menuCommand.swappableWindows() else {
+            throw TargetResolutionError.windowSwap(Self.windowSwapUnavailableReason)
+        }
+        let recent = await menuCommand.recentlyPlacedWindows()
+        let moves: [WindowMove]
+        switch WindowSwapPlanner.plan(swap, windows: windows, recent: recent) {
+        case let .missing(name):
+            throw TargetResolutionError.windowSwap(Self.windowSwapMissingReason(name))
+        case let .cannotMove(app, why):
+            throw TargetResolutionError.windowSwap(Self.windowSwapBlockedReason(app, why))
+        case .notEnough:
+            throw TargetResolutionError.windowSwap(Self.windowSwapNotEnoughReason)
+        case let .swaps(list):
+            moves = list
+        case let .flips(move):
+            moves = [move]
+        }
+        try Task.checkCancellation()
+        await tracker.use(.accessibility)
+        switch await menuCommand.performWindowMoves(moves) {
+        case let .done(undo):
+            await tracker.setSwapUndo(undo)
+            await tracker.markWindowInPlace()
+            await tracker.markEffectApplied()
+        case let .blocked(app, why):
+            throw TargetResolutionError.windowSwap(Self.windowSwapBlockedReason(app, why))
+        case let .refused(app):
+            throw TargetResolutionError.windowSwap(Self.windowSwapRefusedReason(app))
+        case .taken:
+            throw TargetResolutionError.windowTaken
+        case .notEnoughWindows:
+            throw TargetResolutionError.windowSwap(Self.windowSwapNotEnoughReason)
+        case .unavailable:
+            throw TargetResolutionError.windowSwap(Self.windowSwapUnavailableReason)
+        }
+    }
+
     /// Reads the field once more right after writing into it (N3): the step fails when the text is not
     /// there. From a retest: a field that loses the focus and clears itself got "Pronto" with nothing in it.
     ///
@@ -3515,6 +3614,8 @@ public struct ActionExecutor: Sendable {
                 return "Stopped halfway through a change of text: \(reason)"
             case .lineBreakMaySend:
                 return ExistingTextProtection.lineBreakReason
+            case let .windowSwap(reason):
+                return reason
             }
         }
         if let versaillesError = error as? VersaillesError {

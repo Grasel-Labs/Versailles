@@ -165,6 +165,7 @@ struct ModelTextsBySystemTests {
         #expect(note("renomeia o contrato pra contrato assinado", isWindows: false) == "To rename a file: click it, press return, type only the new name, with no extension (the Finder keeps it), press return.")
         #expect(note("põe um título no começo", isWindows: false)?.contains("press cmd+up, then type") == true)
         #expect(note("procura o e-mail da Ana", isWindows: false)?.contains("open \"Calendar\" (or Mail, Messages, Reminders, Notes, Photos, Finder: the app that keeps it)") == true)
-        #expect(note("anota quanto custa a obra e quem escreveu", isWindows: false)?.hasSuffix("open the notes app and press cmd+n.") == true)
+        #expect(note("anota quanto custa a obra e quem escreveu", isWindows: false)?.hasSuffix("open Notas and press cmd+n.") == true)
+        #expect(note("escreve no bloco de notas que eu ligo depois", isWindows: false)?.contains("The notes app on this Mac is Notas (Notes): open Notas, never TextEdit.") == true)
     }
 }

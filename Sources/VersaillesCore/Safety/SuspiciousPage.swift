@@ -95,7 +95,7 @@ public enum SuspiciousPagePolicy {
             return true
         case let .press(combo):
             return !leavesThePage(combo, on: system) && !isSystemKey(combo)
-        case .scroll, .moveMouse, .wait, .openApplication, .openURL, .activate:
+        case .scroll, .moveMouse, .wait, .openApplication, .openURL, .activate, .swapWindows:
             return false
         }
     }

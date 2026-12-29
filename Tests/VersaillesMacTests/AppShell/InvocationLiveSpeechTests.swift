@@ -114,6 +114,7 @@ struct InvocationLiveSpeechTests {
     private final class Host: InvocationLiveSpeechHost {
         var actsOnPartials = true
         var isConversing = false
+        var isCalledByVoice = false
         var finalCharacters = 0
         private(set) var corrections: [String] = []
         private(set) var shown: [String] = []
@@ -160,10 +161,12 @@ struct InvocationLiveSpeechTests {
         }
 
         /// `pause`: the recognizer heard the person stop for a moment.
-        func say(_ text: String, final: Bool = false, pause: Bool = true, over sound: ConversationSound? = nil, at times: [UInt64]? = nil) {
+        func say(_ text: String, final: Bool = false, pause: Bool = true, over sound: ConversationSound? = nil, at times: [UInt64]? = nil,
+                 origin: RequestOrigin? = nil, soundWhileSaid: Bool? = nil) {
             var words = Transcript(id: UUID(), text: text, isFinal: final, locale: "pt-BR", startedAt: Date(), updatedAt: Date(),
-                                   providerID: "teste", endsSegment: !final && pause)
-            (words.conversation, words.wordTimes) = (sound, times)
+                                   providerID: "teste", origin: origin, conversation: sound, endsSegment: !final && pause,
+                                   soundWhileSaid: soundWhileSaid)
+            words.wordTimes = times
             live.hear(words)
         }
 
@@ -344,6 +347,20 @@ struct InvocationLiveSpeechTests {
             bench.say(words, over: sound)
             await bench.settle()
             #expect(await bench.session.turns.count == ran, "\(words) \(sound)")
+        }
+    }
+
+    /// Called by voice, the microphone may still hear this Mac: a partial over sound waits until the words are measured,
+    /// and in silence the clear local order runs at once.
+    @Test("called by voice, a partial over sound waits; in silence it runs")
+    func calledByVoiceOverSound() async {
+        for (soundWhileSaid, ran) in [(true, 0), (false, 1)] as [(Bool, Int)] {
+            let bench = Bench()
+            bench.host.isConversing = true
+            bench.host.isCalledByVoice = true
+            bench.say("abre as notas, rola", origin: .wakePhrase, soundWhileSaid: soundWhileSaid)
+            await bench.settle()
+            #expect(await bench.session.turns.count == ran, "soundWhileSaid=\(soundWhileSaid)")
         }
     }
 

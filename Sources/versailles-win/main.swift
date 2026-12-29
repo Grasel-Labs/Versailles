@@ -660,7 +660,7 @@ func transformed(_ action: Action, frame: ScreenFrame) -> Action {
         return .scroll(target: transformTarget(target), dx: dx, dy: dy)
     case let .typeText(text, into):
         return .typeText(text: text, into: into.map(transformTarget))
-    case .press, .openApplication, .openURL, .activate, .performElementAction, .setValue, .wait:
+    case .press, .openApplication, .openURL, .activate, .performElementAction, .setValue, .wait, .swapWindows:
         return action
     }
 }
@@ -760,7 +760,7 @@ func validateActionCoordinates(_ action: Action) throws {
         guard (0...60_000).contains(milliseconds) else {
             throw CLIError(description: "wait out of range: \(milliseconds)")
         }
-    case .press, .openApplication, .openURL, .activate, .performElementAction, .setValue:
+    case .press, .openApplication, .openURL, .activate, .performElementAction, .setValue, .swapWindows:
         break
     }
 }
@@ -914,6 +914,8 @@ func execute(
         let pinned = try await reader.pin(snapshotElement(id))
         try await reader.setValue(value, on: pinned.id)
         return "set value"
+    case .swapWindows:
+        throw CLIError(description: "swap-windows is not supported in the vision loop")
     }
 }
 

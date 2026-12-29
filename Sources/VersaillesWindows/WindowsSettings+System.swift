@@ -140,7 +140,7 @@ extension WindowsSettings {
         defer { versailles_win_free(raw) }
         let url = URL(fileURLWithPath: String(cString: raw))
         do {
-            try data.write(to: url, options: .atomic)
+            try FileReplacement.writeAtomically(data, to: url)
             return true
         } catch {
             return false

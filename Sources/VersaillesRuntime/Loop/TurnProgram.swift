@@ -104,7 +104,7 @@ struct TurnProgram: Sendable {
                 openedSomethingInside = true
                 return
             }
-        case .moveMouse, .drag, .scroll:
+        case .moveMouse, .drag, .scroll, .swapWindows:
             break
         }
         guard let target = resultApp ?? front else { mixed = true; return }

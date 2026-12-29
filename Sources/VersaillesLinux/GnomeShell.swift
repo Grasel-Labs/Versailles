@@ -23,8 +23,11 @@ struct ShellWindow: Decodable, Sendable, Equatable {
     /// Drawn by the layer for old programs, which counts in pixels.
     var x11: Bool
     var shown: Bool
+    /// Nil from an older extension.
+    var fullscreen: Bool?
+    var maximized: Bool?
 
-    enum CodingKeys: CodingKey { case id, pid, title, kind, app, wmClass, frame, surface, focused, x11, shown }
+    enum CodingKeys: CodingKey { case id, pid, title, kind, app, wmClass, frame, surface, focused, x11, shown, fullscreen, maximized }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -39,6 +42,8 @@ struct ShellWindow: Decodable, Sendable, Equatable {
         focused = try values.decode(Bool.self, forKey: .focused)
         x11 = try values.decode(Bool.self, forKey: .x11)
         shown = try values.decode(Bool.self, forKey: .shown)
+        fullscreen = try values.decodeIfPresent(Bool.self, forKey: .fullscreen)
+        maximized = try values.decodeIfPresent(Bool.self, forKey: .maximized)
     }
 
     /// A program's own window, not its menus nor the desktop.

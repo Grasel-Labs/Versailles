@@ -505,6 +505,8 @@ public actor ActionJournal {
             return .none(reason: "performElementAction is not automatically undoable")
         case .wait:
             return .none(reason: "wait has no side effects to undo")
+        case .swapWindows:
+            return .none(reason: "swapWindows is not automatically undoable")
         }
     }
 

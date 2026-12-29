@@ -3268,8 +3268,14 @@ public actor SessionCoordinator {
     }
 
     private func reobserveForLoop(
-        after action: Action, asking next: NextRoundAhead? = nil, picture: Bool = true, bringing brought: BroughtApplication? = nil
+        after action: Action, asking next: NextRoundAhead? = nil, picture: Bool = true, bringing brought: BroughtApplication? = nil,
+        windowInPlace: Bool = false
     ) async throws -> ObservationUpdate {
+        if windowInPlace, let observer = dependencies.observer as? any WindowInPlaceObserving {
+            let observation = try await observer.reobserveDetailed(after: action, picture: picture, windowAlreadyInPlace: true)
+            diagnose(SettleListening.logLine(action, observation.measurement))
+            return portableUpdate(from: observation)
+        }
         if let next, let observer = dependencies.observer as? any EarlyReadingObserver {
             let (readings, handOut) = AsyncStream<EarlyReading>.makeStream()
             async let asking: Void = askAhead(next, readings)
@@ -9790,7 +9796,8 @@ public actor SessionCoordinator {
                 updated = try await reobserveForLoop(
                     after: executionResult.wasRefusedUntouched ? .wait(milliseconds: 0) : step.action,
                     asking: executionResult.outcome == .success ? next?.opening(executionResult.openedApplication) : nil, picture: picture,
-                    bringing: BroughtApplication(by: step.action, result: executionResult, next: afterwards)
+                    bringing: BroughtApplication(by: step.action, result: executionResult, next: afterwards),
+                    windowInPlace: executionResult.outcome == .success && executionResult.windowInPlace
                 )
             }
             currentObservation = updated
@@ -9837,6 +9844,16 @@ public actor SessionCoordinator {
                     message = SpokenMessages.windowLeft()
                 } else if let half = ActionExecutor.windowNotPlaced(reason) {
                     message = SpokenMessages.windowNotPlaced(half)
+                } else if let name = ActionExecutor.windowSwapMissingApp(reason) {
+                    message = SpokenMessages.windowSwapMissing(name)
+                } else if let blocked = ActionExecutor.windowSwapBlocked(reason) {
+                    message = SpokenMessages.windowSwapBlocked(blocked.app, why: blocked.why)
+                } else if let app = ActionExecutor.windowSwapRefusedApp(reason) {
+                    message = SpokenMessages.windowSwapRefused(app)
+                } else if reason == ActionExecutor.windowSwapNotEnoughReason {
+                    message = SpokenMessages.windowSwapNotEnough()
+                } else if reason == ActionExecutor.windowSwapUnavailableReason {
+                    message = SpokenMessages.windowSwapUnavailable()
                 }
                 return .failure(reason: reason, userMessage: message)
             }
@@ -11686,6 +11703,7 @@ public actor SessionCoordinator {
         if WaysBack.otherTab(way.action) != nil, let before = way.context.snapshot {
             way.tabLeft = Task { [observer = dependencies.observer] in await WaysBack.tabLeft(after: before, seenBy: observer, clock: clock) }
         }
+        if let undo = result.swapUndo { way.swapUndo = undo }
         if result.outcome == .success, case let .openURL(url) = way.action, let bundle = WaysBack.application(of: url), let wasOpen = way.wasOpen {
             // By its process: one the person opens later is another.
             let app = try? await dependencies.applications?.runningApplications().first { $0.bundleID == bundle }
@@ -13943,7 +13961,7 @@ public actor SessionCoordinator {
             return [id]
         case let .setValue(id, _):
             return [id]
-        case .moveMouse, .drag, .press, .openApplication, .openURL, .activate, .wait:
+        case .moveMouse, .drag, .press, .openApplication, .openURL, .activate, .wait, .swapWindows:
             return []
         }
     }

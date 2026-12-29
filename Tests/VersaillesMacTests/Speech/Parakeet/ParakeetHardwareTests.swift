@@ -33,6 +33,15 @@ private func makeProvider(idleTimeout: Duration = .seconds(60)) -> ParakeetSpeec
 
 private let format16 = AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16)
 
+@available(macOS 26, *)
+private func openAppleSession(_ provider: AppleSpeechProvider) async throws -> any SpeechToTextSession {
+    do {
+        return try await provider.makeSession(locale: "pt-BR", format: format16)
+    } catch is FinalizeTimeout {
+        try Test.cancel("Apple speech service did not answer while opening a session (FinalizeTimeout).")
+    }
+}
+
 @Suite("Parakeet Ultra real model (requiresHardware)", .enabled(if: parakeetHardwareEnabled, "Set VERSAILLES_PARAKEET_REAL=1 and stage the verified model outside CI."), .serialized)
 struct ParakeetHardwareTests {
     /// Small, synthetic sample (macOS `say` voices, 9 phrases): not a product-level WER estimate.
@@ -80,7 +89,7 @@ struct ParakeetHardwareTests {
 
             if #available(macOS 26, *) {
                 let apple = AppleSpeechProvider()
-                let appleSession = try await apple.makeSession(locale: "pt-BR", format: format16)
+                let appleSession = try await openAppleSession(apple)
                 let appleCollector = Task { () throws -> Transcript? in
                     for try await transcript in appleSession.transcripts where transcript.isFinal { return transcript }
                     return nil

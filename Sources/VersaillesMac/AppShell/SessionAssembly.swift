@@ -26,8 +26,7 @@ public struct RoutingServices: Sendable {
             })
         }
         var config = FastPathConfig.default
-        config.appAliases["calculadora"] = "com.apple.calculator"
-        config.appAliases["calculator"] = "com.apple.calculator"
+        for (name, bundleID) in FastPathConfig.macAppAliases { config.appAliases[name] = bundleID }
         config.systemFolders = FastPathConfig.macSystemFolders(home: FileManager.default.homeDirectoryForCurrentUser)
         // "abre o X": a short name that is no installed app opens the site the browsers' history knows by it. The
         // index refreshes in the background, at most every few minutes; a lookup never waits for it. The first one starts

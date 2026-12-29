@@ -329,6 +329,139 @@ struct WindowRequestTests {
     ])
     func aPieceAlone(_ request: String) { #expect(lines(request, applications: Self.piecesFinder) == nil) }
 
+    // MARK: - Swapping two windows
+
+    @Test("Two windows are swapped, named or by what the screen settles", arguments: [
+        ("troca eles de posição", "swap-windows"), ("troca eles de lugar", "swap-windows"), ("troque as janelas de lugar", "swap-windows"),
+        ("troca eles de lado", "swap-windows"), ("inverte eles", "swap-windows"), ("inverte as janelas", "swap-windows"),
+        ("inverte as posições", "swap-windows"), ("troca um com o outro", "swap-windows"), ("põe um no lugar do outro", "swap-windows"),
+        ("Troque ele de lugar.", "swap-windows"), ("swap them", "swap-windows"), ("swap the windows", "swap-windows"),
+        ("switch sides", "swap-windows"), ("switch places", "swap-windows"), ("swap places", "swap-windows"),
+        ("troca a posição deles", "swap-windows"), ("troca a posição das janelas", "swap-windows"), ("troca as posições", "swap-windows"),
+        ("troca as janelas de lugar", "swap-windows"), ("troca a janela da esquerda com a da direita", "swap-windows"),
+        ("troca o da esquerda com o da direita", "swap-windows"), ("inverte a posição das duas", "swap-windows"),
+        ("swap their positions", "swap-windows"), ("swap the left and right windows", "swap-windows"),
+        ("troca o Lumora com o Cartas", "swap-windows \"Lumora\" \"Cartas\""),
+        ("troca o Notas e o Safari de lugar", "swap-windows \"Notas\" \"Safari\""),
+        ("swap Lumora and Cartas", "swap-windows \"Lumora\" \"Cartas\""), ("swap Lumora with Cartas", "swap-windows \"Lumora\" \"Cartas\""),
+    ])
+    func swaps(_ request: String, _ expected: String) {
+        let apps = InstalledAppsCatalog(initialApps: Self.installed.snapshot() + [
+            Self.app("Notas", "com.apple.Notes"), Self.app("Safari", "com.apple.Safari"), Self.app("Terminal", "com.apple.Terminal"),
+        ])
+        let finder = CitedApplicationFinder(applications: apps, openBundleIDs: { ["com.example.lumora", "com.example.letters", "com.apple.Notes", "com.apple.Safari"] })
+        #expect(lines(request, applications: finder) == [expected], "\(request)")
+    }
+
+    @Test("A swap named after the browser swaps the browser in front, or the default one", arguments: [
+        ("troca o Terminal com o navegador", "swap-windows \"Terminal\" \"Google Chrome\""),
+    ])
+    func browserSwap(_ request: String, _ expected: String) {
+        let apps = InstalledAppsCatalog(initialApps: [
+            Self.app("Lumora", "com.example.lumora"), Self.app("Terminal", "com.apple.Terminal"),
+            Self.app("Safari", "com.apple.Safari"), Self.app("Google Chrome", "com.google.Chrome"),
+        ])
+        let resolver = DefaultBrowserApplicationResolver(base: apps, defaultBrowser: { FastPathApplication(displayName: "Google Chrome", bundleID: "com.google.Chrome") })
+        let finder = CitedApplicationFinder(applications: resolver) { Set(["com.example.lumora", "com.apple.Terminal", "com.google.Chrome"]) }
+        #expect(WindowRequest.actions(for: request, front: Self.front, applications: finder, on: .mac)?.compactMap { try? $0.line(on: .mac) } == [expected])
+        #expect(WindowRequest.actions(for: request, front: Self.front, applications: finder, on: .windows)?.compactMap { try? $0.line(on: .windows) } == [expected])
+        #expect(WindowRequest.actions(for: request, front: Self.front, applications: finder, on: .linux)?.compactMap { try? $0.line(on: .linux) } == [expected])
+    }
+
+    @Test("A swap inside a request that placed windows comes after them", arguments: [
+        ("abre o Lumora na esquerda, o Cartas na direita e troca eles",
+         [left, "open \"Cartas\"", right, "swap-windows"]),
+        ("put Lumora on the left and Cartas on the right, then swap them",
+         [left, "open \"Cartas\"", right, "swap-windows"]),
+    ])
+    func swapInsideARequest(_ request: String, _ expected: [String]) { #expect(lines(request) == expected) }
+
+    @Test("What is not a swap of windows goes to whoever reads the screen or stays as it was", arguments: [
+        "troca de aba", "troca de app", "troca a música", "troca essa palavra por outra", "troca a imagem de lugar",
+        "switch to Lumora", "swap", "troca o texto com o título", "troca a nota", "inverte a ordem das palavras",
+        "troca isso", "troca ele", "troca ela", "inverte isso", "switch it", "switch window", "switch windows", "switch apps",
+        "troca janela", "troca o app", "troca o",
+    ])
+    func notASwap(_ request: String) { #expect(lines(request) == nil) }
+
+    @Test("The notes app of the Mac is Notas for bloco de notas, notepad, meu bloco de notas and app de notas", arguments: [
+        HostSystem.mac, .windows, .linux,
+    ])
+    func blocoDeNotas(_ system: HostSystem) {
+        let lumora = Self.app("Lumora", "com.example.lumora")
+        let resolver: any FastPathApplicationResolving
+        let expected: String
+        switch system {
+        case .mac:
+            resolver = InstalledAppsCatalog(initialApps: [lumora, Self.app("Notas", "com.apple.Notes"), Self.app("TextEdit", "com.apple.TextEdit"), Self.app("Safari", "com.apple.Safari")])
+            expected = "Notas"
+        case .windows:
+            resolver = InstalledAppsCatalog(initialApps: [lumora, Self.app("Notepad", "notepad.exe")], aliases: FastPathConfig.windowsAppAliases)
+            expected = "Notepad"
+        case .linux:
+            resolver = InstalledAppsCatalog(initialApps: [
+                lumora, Self.app("Editor de Texto", "org.gnome.texteditor", ["Bloco de notas", "Notepad", "meu bloco de notas", "app de notas"]),
+            ], aliases: LinuxAliases.test)
+            expected = "Editor de Texto"
+        }
+        let finder = CitedApplicationFinder(applications: resolver, openBundleIDs: { ["com.example.lumora"] })
+        let engine = FastPathEngine(appResolver: resolver, system: system)
+        let now = Date()
+        for phrase in ["bloco de notas", "notepad", "meu bloco de notas", "app de notas"] {
+            let placed = WindowRequest.actions(for: "abre o \(phrase) na esquerda", front: Self.front, applications: finder, on: system)?
+                .compactMap { try? $0.line(on: system) }
+            let expectedLines = ["open \"\(expected)\"", system == .windows ? Self.onWindows(Self.left) : Self.left]
+            #expect(placed == expectedLines, "\(phrase) on \(system)")
+            let transcript = Transcript(id: UUID(), text: "abre o \(phrase)", isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "test", origin: .shortcut)
+            let decision = engine.evaluate(transcript: transcript, sessionOpen: true, snapshot: nil, lastActionLine: nil)
+            #expect(decision.actions == [.openApplication(name: expected)], "\(phrase) on \(system)")
+        }
+    }
+
+    @Test("An application installed with the exact name Bloco de Notas wins over Notas on the Mac")
+    func exactAppWinsOverAlias() {
+        let apps = InstalledAppsCatalog(initialApps: [
+            Self.app("Lumora", "com.example.lumora"), Self.app("Notas", "com.apple.Notes"), Self.app("Bloco de Notas", "com.example.notes"),
+        ])
+        let finder = CitedApplicationFinder(applications: apps, openBundleIDs: { ["com.example.lumora"] })
+        #expect(WindowRequest.actions(for: "abre o bloco de notas na esquerda", front: Self.front, applications: finder, on: .mac)?
+            .compactMap { try? $0.line(on: .mac) } == ["open \"Bloco de Notas\"", Self.left])
+    }
+
+    @Test("The file manager and the calculator have their common names on the Mac")
+    func commonNamesOnTheMac() {
+        let apps = InstalledAppsCatalog(initialApps: [
+            Self.app("Lumora", "com.example.lumora"), Self.app("Finder", "com.apple.finder"), Self.app("Calculadora", "com.apple.calculator"),
+        ])
+        let finder = CitedApplicationFinder(applications: apps, openBundleIDs: { ["com.example.lumora"] })
+        for (phrase, name) in [("explorador de arquivos", "Finder"), ("explorador", "Finder"), ("calculadora", "Calculadora")] {
+            #expect(WindowRequest.actions(for: "abre o \(phrase) na esquerda", front: Self.front, applications: finder, on: .mac)?
+                .compactMap { try? $0.line(on: .mac) } == ["open \"\(name)\"", Self.left], "\(phrase)")
+        }
+    }
+
+    @Test("The new orders are local on the three systems and ask no model", arguments: [
+        ("Agora põe na esquerda.", [left]), ("agora coloca na direita", [right]), ("joga pra esquerda", [left]),
+        ("now put it on the left", [left]), ("Abre o Bloco Azul e coloco ele na direita.", ["open \"Bloco Azul\"", right]),
+        ("Coloca a calcu na direita", ["open \"Calculadora\"", right]), ("put the calcu on the right", ["open \"Calculadora\"", right]),
+    ] as [(String, [String])])
+    func newOrdersAskNoModel(_ request: String, _ expected: [String]) async throws {
+        let apps = InstalledAppsCatalog(initialApps: Self.installed.snapshot() + [Self.app("Calculadora", "com.example.calc")])
+        let generator = FakeGeneratorProvider(events: [.textDelta("done\n")])
+        for system in HostSystem.allCases {
+            var engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: apps, system: system), generator: generator,
+                                          plannerPromptBuilder: PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: system == .windows, isLinux: system == .linux)))
+            engine.citedApplications = CitedApplicationFinder(applications: apps, openBundleIDs: { ["com.example.lumora", "com.example.calc"] })
+            var transcript = RoutingFixtures.transcript(request)
+            transcript.origin = .typed
+            let decision = try await engine.route(transcript: transcript, snapshot: Self.screen(), screenImage: nil,
+                                                  context: RouterSessionContext(sessionOpen: true), speculated: nil)
+            guard case let .steps(steps, _, route) = decision else { Issue.record("not local on \(system): \(request)"); continue }
+            #expect(route == .local && steps.allSatisfy { $0.origin == .fastPath })
+            #expect(steps.compactMap { try? $0.action.line(on: system) } == (system == .windows ? expected.map(Self.onWindows) : expected), "\(request) on \(system)")
+        }
+        #expect(generator.recordedRequests().isEmpty)
+    }
 
     @Test("What names something else than a window stays for whoever reads the screen, in any system", arguments: [
         "coloco o texto na direita da tabela", "põe na esquerda do título", "põe na esquerda do texto", "coloco o texto na direita", "boto o texto na esquerda",

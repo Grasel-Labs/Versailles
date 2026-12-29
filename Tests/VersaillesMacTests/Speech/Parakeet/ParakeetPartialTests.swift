@@ -15,17 +15,25 @@ private actor CountingTranscriber: ParakeetTranscribing {
     private(set) var calls: [Int] = []
     let delays: [Duration]
     let clock: RecordingClock?
-    init(delays: [Duration] = [], clock: RecordingClock? = nil) {
+    /// Which calls found the model still unloaded (their time includes loading it).
+    let cold: Set<Int>
+    init(delays: [Duration] = [], clock: RecordingClock? = nil, cold: Set<Int> = []) {
         self.delays = delays
         self.clock = clock
+        self.cold = cold
     }
     func transcribe(_ samples: [Float]) async throws -> (text: String, confidence: Double?) {
-        let delay = calls.count < delays.count ? delays[calls.count] : .zero
+        let reading = try await read(samples)
+        return (reading.text, reading.confidence)
+    }
+    func read(_ samples: [Float]) async throws -> ParakeetReading {
+        let index = calls.count
+        let delay = index < delays.count ? delays[index] : .zero
         calls.append(samples.count)
         if delay > .zero {
             if let clock { try await clock.sleep(for: delay) } else { try? await Task.sleep(for: delay) }
         }
-        return ("texto de \(samples.count) amostras", 0.9)
+        return ParakeetReading(text: "texto de \(samples.count) amostras", confidence: 0.9, wasCold: cold.contains(index))
     }
 }
 
@@ -166,6 +174,22 @@ struct ParakeetPartialTests {
         try await append(1, to: session)
         _ = try #require(try await published.next())
         #expect(await transcriber.calls == [9_600, 9_600 + 43_200])
+        await session.cancel()
+    }
+
+    /// The load of a cold model is not the machine being slow: the first reading does not stretch the ones after it.
+    @Test(.timeLimit(.minutes(5))) func aColdFirstReadingDoesNotStretchTheNextPartial() async throws {
+        let clock = RecordingClock()
+        let transcriber = CountingTranscriber(delays: [.seconds(2)], clock: clock, cold: [0])
+        let session = session(transcriber, partials: .mac, clock: clock)
+        var published = session.transcripts.makeAsyncIterator()
+        try await room(to: session)
+        try await append(1, to: session)  // 600 ms, the room included
+        _ = try #require(try await published.next())
+        #expect(clock.sleeps == [.seconds(2)])
+        try await append(6, to: session)  // 600 ms of new audio: the normal pace of the Mac
+        await pollWhile { await transcriber.calls.count < 2 }
+        #expect(await transcriber.calls == [9_600, 9_600 + 9_600], "the cold load is not counted as a slow reading")
         await session.cancel()
     }
 

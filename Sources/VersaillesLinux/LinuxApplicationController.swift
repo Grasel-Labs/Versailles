@@ -27,7 +27,7 @@ public final class LinuxApplicationController: ApplicationController, @unchecked
     private static let otherNames: [String: [String]] = [
         "org.gnome.settings": ["System Settings", "Settings", "Ajustes", "Configurações", "Definições", "gnome-control-center"],
         "org.gnome.nautilus": ["Files", "Arquivos", "Ficheiros", "Gerenciador de arquivos", "File manager"],
-        "org.gnome.texteditor": ["Text Editor", "Editor de texto", "gedit", "Bloco de notas", "Notepad"],
+        "org.gnome.texteditor": ["Text Editor", "Editor de texto", "gedit", "Bloco de notas", "Notepad", "meu bloco de notas", "app de notas"],
         // In Portuguese too: a session in English knows them only by the English name, whatever language the person speaks.
         "org.gnome.calculator": ["Calculator", "Calculadora"], "org.gnome.calendar": ["Calendar", "Calendário"],
         "org.gnome.clocks": ["Clocks", "Relógios"], "org.gnome.contacts": ["Contacts", "Contatos"],
