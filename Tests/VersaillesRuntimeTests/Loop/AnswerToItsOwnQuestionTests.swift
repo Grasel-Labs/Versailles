@@ -453,8 +453,8 @@ struct AnswerToItsOwnQuestionTests {
     private func summary(_ word: String) -> String {
         switch word {
         case "Stop": "Excluir Stop"
-        case "Cancelar": "Excluir e cancelar"
-        default: "Excluir e parar"
+        case "Cancelar": "Excluir Stop cancelar"
+        default: "Excluir Stop parar"
         }
     }
 
@@ -535,11 +535,54 @@ struct AnswerToItsOwnQuestionTests {
         let bench = Bench(["Excluir Stop"])
         let turn = await bench.ask()
         #expect(await questionOpen(bench))
-        #expect(await waitUntil(timeout: .seconds(2)) { await bench.voice.spokenTexts.count > 0 })
+        #expect(await waitUntil(timeout: .seconds(5)) {
+            bench.time.advance(by: .seconds(1))
+            await bench.listener.hearStop(words: "clicar no botão stop stop", began: bench.time.source.now())
+            return await bench.coordinator.state == .interrupted
+        })
+        await bench.end(turn)
+    }
+
+    @Test("a person's 'para' while sending to Ana is obeyed, never the preposition", arguments: [true, false])
+    func paraWhileSending(timed: Bool) async {
+        let bench = Bench(["Enviar para Ana"], speakDelay: .seconds(10))
+        let turn = await bench.ask()
+        #expect(await questionOpen(bench))
+        await bench.listener.hearStop(words: "para", began: timed ? bench.time.source.now() : nil)
+        #expect(await waitUntil(timeout: .seconds(2)) { await bench.coordinator.state == .interrupted })
+        await bench.end(turn)
+    }
+
+    @Test("a person's 'para' after the question reading of 'Enviar para Ana' is obeyed, with or without a word time", arguments: [true, false])
+    func paraAfterSending(timed: Bool) async {
+        let bench = Bench(["Enviar para Ana"])
+        let turn = await bench.ask()
+        #expect(await questionOpen(bench))
         bench.time.advance(by: .seconds(1))
-        for _ in 0..<20 { await Task.yield() }
-        bench.time.advance(by: .seconds(1))
-        await bench.listener.hearStop(words: "clicar no botão stop stop", began: bench.time.source.now())
+        await bench.listener.hearStop(words: "para", began: timed ? bench.time.source.now() : nil)
+        #expect(await waitUntil(timeout: .seconds(2)) { await bench.coordinator.state == .interrupted })
+        await bench.end(turn)
+    }
+
+    @Test("a person's stop word alone is obeyed when a message in the summary has it", arguments: [
+        ("Enviar 'ela chega amanhã' para Ana", "chega"),
+        ("Enviar 'ela espera amanhã' para Ana", "espera"),
+    ])
+    func stopWordInMessage(label: String, heard: String) async {
+        let bench = Bench([label], speakDelay: .seconds(10))
+        let turn = await bench.ask()
+        #expect(await questionOpen(bench))
+        await bench.listener.hearStop(words: heard, began: bench.time.source.now())
+        #expect(await waitUntil(timeout: .seconds(2)) { await bench.coordinator.state == .interrupted })
+        await bench.end(turn)
+    }
+
+    @Test("a person's 'para' while the summary has 'Stop para Ana' is obeyed")
+    func paraWithStopInSummary() async {
+        let bench = Bench(["Excluir Stop para Ana"], speakDelay: .seconds(10))
+        let turn = await bench.ask()
+        #expect(await questionOpen(bench))
+        await bench.listener.hearStop(words: "para", began: bench.time.source.now())
         #expect(await waitUntil(timeout: .seconds(2)) { await bench.coordinator.state == .interrupted })
         await bench.end(turn)
     }

@@ -10138,6 +10138,8 @@ public actor SessionCoordinator {
             (aloud, ends) = (speakingNow, nil)
         }
         guard let aloud, !aloud.isEmpty else { return false }
+        // The assistant is only saying a stop phrase when it would be one without a question.
+        guard RequestStopSpotter.reading(of: aloud, isFinal: true) != .nothing else { return false }
         if let ends {
             guard let began = heard.began else { return false }
             if began >= ends + QuietWatch.echoTail { return false }
@@ -10146,9 +10148,16 @@ public actor SessionCoordinator {
         func tokens(_ text: String) -> [String] {
             WakeText.tokens(in: text).map { StopPhrases.recognizerSpellings[$0.normalized] ?? $0.normalized }
         }
-        let spoken = Set(tokens(aloud))
+        let spokenTokens = tokens(aloud)
+        let spoken = Set(spokenTokens)
         let heardStopWords = tokens(words).filter { StopPhrases.stopVerbs.contains($0) }
-        if !heardStopWords.isEmpty { return heardStopWords.allSatisfy { spoken.contains($0) } }
+        if !heardStopWords.isEmpty {
+            // "para" is a verb only as the last word of what is spoken; elsewhere it is a preposition.
+            return heardStopWords.allSatisfy { word in
+                if word == "para" { return spokenTokens.last == "para" }
+                return spoken.contains(word)
+            }
+        }
         func spaced(_ text: String) -> String { " " + WakeText.tokens(in: text).map(\.normalized).joined(separator: " ") + " " }
         return spaced(aloud).contains(spaced(words))
     }
