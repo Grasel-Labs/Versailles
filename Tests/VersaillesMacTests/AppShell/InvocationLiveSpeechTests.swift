@@ -365,6 +365,23 @@ struct InvocationLiveSpeechTests {
         #expect(await bench.session.turns == ["Abre o Safari."])
     }
 
+    /// Said before a stop the speech saw, and still suspended outside the queue when it comes: it never runs.
+    @Test func aRequestSuspendedBeforeASeenStopNeverRuns() async {
+        let bench = Bench()
+        let moment = Date()
+        let before = Transcript(id: UUID(), text: "Abre o Safari.", isFinal: true, locale: "pt-BR",
+                                startedAt: moment.addingTimeInterval(-1), updatedAt: moment.addingTimeInterval(-1), providerID: "teste")
+        let after = Transcript(id: UUID(), text: "Abre as notas.", isFinal: true, locale: "pt-BR",
+                               startedAt: moment.addingTimeInterval(1), updatedAt: moment.addingTimeInterval(1), providerID: "teste")
+        bench.live.stopSeen(at: moment)
+        bench.live.enqueue([LiveSpeechRequest(kind: .finalTurn(before), detail: before.text, clause: .other)])
+        await bench.settle()
+        #expect(await bench.session.turns.isEmpty, "what was said before the stop never runs")
+        bench.live.enqueue([LiveSpeechRequest(kind: .finalTurn(after), detail: after.text, clause: .other)])
+        await bench.settle()
+        #expect(await bench.session.turns == ["Abre as notas."], "what was said after the stop still runs")
+    }
+
     /// Said before the stop, even when the queue only sees it after the stop: it never runs.
     @Test func aRequestSaidBeforeASeenStopNeverRuns() async {
         let bench = Bench()
