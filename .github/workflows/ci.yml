@@ -250,7 +250,7 @@ jobs:
 
   # The tests that open windows need a graphical session. Run them alongside Runtime, never behind it.
   windows:
-    name: Windows build and tests (desktop)
+    name: Windows build and tests (${{ matrix.part }})
     needs: windows-instabox
     strategy:
       matrix:
@@ -400,7 +400,7 @@ jobs:
   # No first step means no minutes or no attempt. Otherwise require success, including for a failed build,
   # which leaves the test step skipped. A desktop verdict already covers both groups.
   windows-runtime:
-    name: Windows build and tests (runtime)
+    name: Windows build and tests (${{ matrix.part }})
     needs: [windows-instabox, windows-blacksmith]
     if: ${{ !cancelled() && !needs.windows-instabox.outputs.verdict }}
     runs-on: ${{ needs.windows-blacksmith.outputs.started && 'ubuntu-latest' || 'windows-2022' }}
