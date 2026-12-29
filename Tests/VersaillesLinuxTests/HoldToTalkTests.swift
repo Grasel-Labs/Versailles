@@ -114,6 +114,37 @@ final class SpokenMicrophone: @unchecked Sendable {
     }
 }
 
+/// The voice of a session whose first opening waits at `gate`, to tell apart an opening that came after its time.
+private final class DelayedStartVoice: VoiceIO, @unchecked Sendable {
+    private let base: any VoiceIO
+    private let gate: Gate
+    private let lock = NSLock()
+    private var starts = 0, isAtTheGate = false, hasReturned = false
+
+    init(_ base: any VoiceIO, gate: Gate) { (self.base, self.gate) = (base, gate) }
+    var isWaitingAtTheGate: Bool { lock.withLock { isAtTheGate } }
+    var didReturn: Bool { lock.withLock { hasReturned } }
+    var events: AsyncStream<VoiceEvent> { base.events }
+    var errors: AsyncStream<VersaillesError> { base.errors }
+    var isListening: Bool { base.isListening }
+
+    func startListening(locale: String, format: AudioFormat) async throws {
+        let isFirst = lock.withLock { starts += 1; if starts == 1 { isAtTheGate = true }; return starts == 1 }
+        if isFirst {
+            gate.waits()
+            // The wait may have ended meanwhile: what opens after it is still to be closed by whoever asked.
+            let base = base
+            try await Task { try await base.startListening(locale: locale, format: format) }.value
+        } else {
+            try await base.startListening(locale: locale, format: format)
+        }
+        lock.withLock { hasReturned = true }
+    }
+    func stopListening() async { await base.stopListening() }
+    func speak(_ text: String, voice: String?, locale: String) async throws { try await base.speak(text, voice: voice, locale: locale) }
+    func stopSpeaking() async { await base.stopSpeaking() }
+}
+
 actor CountingHands: StepExecutor {
     private(set) var actions: [Action] = []
     /// What they began takes this long.
@@ -157,7 +188,8 @@ actor CountingHands: StepExecutor {
 
         /// `ago`: how long before now the shortcut goes down. `allows`: what the person says to any question.
         init(hears said: String, shell: GnomeShell = GnomeShell(), reading: SilentReading? = nil, ago: UInt64 = 5,
-             allows: Bool = true, router: (any TurnRouter)? = nil) async throws {
+             allows: Bool = true, router: (any TurnRouter)? = nil,
+             hooks: (@Sendable (WindowsSessionAssembly) -> Void)? = nil) async throws {
             overlay = FakeOverlay(defaultConfirmationResponse: allows)
             pressedAt = OSAllocatedUnfairLock(initialState: WindowsAudioInput.hostTimeNanos() - ago * 1_000_000_000)
             host = LinuxUIHost(shell: shell)
@@ -177,6 +209,7 @@ actor CountingHands: StepExecutor {
             assembly.test.reading = reading
             assembly.test.observer = EditorInFront()
             assembly.test.executor = hands
+            hooks?(assembly)
             await assembly.setSilentMode(reading == nil)
             await assembly.start()
             await assembly.hasOnly([InstalledApp(displayName: "Calculadora", bundleID: "org.example.Calculator", path: "/usr/bin/true")])
@@ -344,6 +377,32 @@ actor CountingHands: StepExecutor {
         try await app.rests()
         #expect(app.transport.recordedRequests().count == 1)
         #expect(await app.hands.actions.count == 1)
+        await app.end()
+    }
+
+    /// Its wait for the opening ran out and the opening came back later: what it opened is closed, not left hearing.
+    @Test func anOpeningThatCameAfterItsTimeLeavesNothingListening() async throws {
+        let gate = Gate()
+        gate.shut()
+        defer { gate.open() }
+        let delayed = OSAllocatedUnfairLock<DelayedStartVoice?>(initialState: nil)
+        let app = try await App(hears: "abra a calculadora", hooks: { [gate] assembly in
+            assembly.test.coordinator = { dependencies, configuration, resolver in
+                var dependencies = dependencies
+                let voice = DelayedStartVoice(dependencies.voice, gate: gate)
+                delayed.withLock { $0 = voice }
+                dependencies.voice = voice
+                return SessionCoordinator(dependencies: dependencies, configuration: configuration, applicationResolver: resolver)
+            }
+        })
+        app.assembly.voiceSession.opensWithin(.milliseconds(300))
+        app.keys(.pressed, at: 0)
+        try await eventually("the opening waits at the voice") { delayed.withLock { $0?.isWaitingAtTheGate == true } }
+        try await eventually("nobody waits for it") { !app.assembly.voiceSession.isOpening }
+        gate.open()
+        try await eventually("the opening came back") { delayed.withLock { $0?.didReturn == true } }
+        try await eventually("the microphone of the opening that came late closes") { !app.microphone.isOpen }
+        #expect(app.assembly.voiceOfTheSession?.isOpen != true)
         await app.end()
     }
 

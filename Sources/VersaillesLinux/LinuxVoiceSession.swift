@@ -517,9 +517,14 @@ extension WindowsSessionAssembly {
             // outside of it could be overtaken by the next one, and then close the microphone of that.
             await requests.begins(opensMicrophone: true)
             if !Task.isCancelled { voiceSession.pressIsTaken() }
+            let pressesWhenAsked = voiceSession.presses
             let start = await open(press, held: held, conversation: conversation, answersOpenQuestion: answersOpenQuestion)
             if case .inTheWay = start, !Task.isCancelled { isInTheWay.withLock { $0 = true } }
-            guard !Task.isCancelled else { return false }
+            guard !Task.isCancelled else {
+                // The wait for it was left behind while what it opened came up: close that, unless another press came after.
+                if case .listens = start, voiceSession.presses == pressesWhenAsked { await endWhatListens(ignoringCancellation: true) }
+                return false
+            }
             if case .listens = start, held, isCalledOff { await requests.cameBack(goesOn: false) }
             if case .listens = start { return true }
             // It waits in line for the request before, and what was said with the press still counts: it listens once that one ends.
@@ -533,16 +538,14 @@ extension WindowsSessionAssembly {
         return listens ? .listens : isInTheWay.withLock { $0 } ? .inTheWay : .failed
     }
 
-    /// It took too long, and what it began ends here, unless that takes too long as well. The person is told, if they still wait for it.
+    /// It took too long, and what it began ends here. The person is told, if they still wait for it.
     private func didNotOpen(_ closings: Int) async {
         WindowsTrace.log("voice: the microphone took too long to open")
         let isAsked = voiceSession.isStillAsked(closings)
-        _ = await isDone(within: .seconds(2)) { [self] in
-            await endWhatListens()
-            // Also from a reply that never ends: at rest, the next press listens.
-            if isAsked { await interrupt() }
-            return true
-        }
+        // Waited for, not left behind: a cancelled cleanup would leave the microphone that opened late to nobody.
+        await endWhatListens(ignoringCancellation: true)
+        // Also from a reply that never ends: at rest, the next press listens.
+        if isAsked { _ = await isDone(within: .seconds(2)) { [self] in await interrupt(); return true } }
         if isAsked { Task { await say(appText("Não consegui iniciar a escuta.", "I couldn't start listening.")) } }
     }
 
@@ -554,6 +557,7 @@ extension WindowsSessionAssembly {
         // Another key joined, and the keys close it themselves: nothing said since is for the app.
         // `listens` keeps what the bar does with it: the hold is cancelled and the bar goes.
         if held, isCalledOff { return .listens }
+        let pressesWhenOpened = voiceSession.presses
         var isInTheWay = false
         if let session = currentSession(), !voiceSession.isAway, voiceSession.isStillAsked(press.closings) {
             let state = await session.state, isReadingAloud = await session.isReadingAloud
@@ -562,6 +566,11 @@ extension WindowsSessionAssembly {
             if !isInTheWay || conversation {
                 isInTheWay = await !LinuxVoiceSession.$asked.withValue(press.locks) {
                     await startListening(held: held, conversation: conversation, answersOpenQuestion: answersOpenQuestion)
+                }
+                // Called off while it opened: what came up is closed here, not left listening with the hold already closed.
+                if Task.isCancelled {
+                    if voiceSession.presses == pressesWhenOpened { await endWhatListens(ignoringCancellation: true) }
+                    return .failed
                 }
                 if !isInTheWay, voiceSession.isStillAsked(press.closings), await session.state == .listening { return .listens }
             }
@@ -598,15 +607,16 @@ extension WindowsSessionAssembly {
         await endWhatListens()
     }
 
-    private func endWhatListens() async {
+    /// `ignoringCancellation`: for who times out: the microphone its opening left behind is still theirs to close.
+    private func endWhatListens(ignoringCancellation: Bool = false) async {
         // Left behind for taking too long, here and below: what listens by now is not its to close.
-        guard !Task.isCancelled else { return }
+        guard ignoringCancellation || !Task.isCancelled else { return }
         // Before the session is asked: with a part of a sentence running it does not listen, and would once the part is done.
         let voice = voiceOfTheSession
         voice?.endConversation()
         guard let session = currentSession() else { return }
         let state = await session.state
-        guard !Task.isCancelled else { return }
+        guard ignoringCancellation || !Task.isCancelled else { return }
         switch state {
         case .listening: await session.endListening()
         // It opens before the session says so.
