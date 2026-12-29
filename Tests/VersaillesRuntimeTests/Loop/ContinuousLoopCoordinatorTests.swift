@@ -40,13 +40,17 @@ actor FakeStopListener: StopOnlyListening {
         case let .answer(answer): detail = HeardVoiceCommand(command: command, words: answer.words, began: answer.began)
         default: detail = HeardVoiceCommand(command: command)
         }
+        give(detail)
+    }
+
+    private func give(_ detail: HeardVoiceCommand) {
         guard let handingOver else {
             if let heardContinuation { return _ = heardContinuation.yield(detail) }
-            return _ = continuation?.yield(command)
+            return _ = continuation?.yield(detail.command)
         }
         Task { [heardContinuation, continuation] in
             await handingOver.enterAndWait()
-            if let heardContinuation { heardContinuation.yield(detail) } else { continuation?.yield(command) }
+            if let heardContinuation { heardContinuation.yield(detail) } else { continuation?.yield(detail.command) }
         }
     }
 
@@ -101,13 +105,7 @@ actor FakeStopListener: StopOnlyListening {
     /// The person says "pare".
     func hearStop(words: String? = nil, began: ContinuousClock.Instant? = nil) {
         onTheirWay?.aStopCame()
-        let moment = began ?? now()
-        if let heardContinuation {
-            heardContinuation.yield(HeardVoiceCommand(command: .stop, words: words, began: moment))
-        }
-        if let continuation {
-            continuation.yield(.stop)
-        }
+        give(HeardVoiceCommand(command: .stop, words: words, began: began))
     }
 
     /// The person answers, by name unless told otherwise. `since`: when they began; by default, now. `question`: the one on the screen then.
