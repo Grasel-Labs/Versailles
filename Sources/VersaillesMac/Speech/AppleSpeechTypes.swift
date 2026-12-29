@@ -21,11 +21,6 @@ public enum AppleSpeechLocales {
         locale.replacingOccurrences(of: "-", with: "_")
     }
 
-    /// Converts a Speech locale identifier (`pt_BR`) back to BCP-47 (`pt-BR`).
-    public static func bcp47Identifier(forSpeech identifier: String) -> String {
-        identifier.replacingOccurrences(of: "_", with: "-")
-    }
-
     /// Normalizes a BCP-47 locale for comparison (`PT_br` -> `pt-BR`).
     public static func normalized(_ locale: String) -> String {
         let parts = locale.split(whereSeparator: { $0 == "-" || $0 == "_" })

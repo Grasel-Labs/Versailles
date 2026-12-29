@@ -5,14 +5,6 @@ import VersaillesPlatform
 
 /// Pure helpers for validating and sorting application references without touching `NSWorkspace`.
 public enum ApplicationResolutionHelper: Sendable {
-    /// Returns whether an input string looks like a reverse-DNS bundle identifier.
-    public static func looksLikeBundleID(_ identifier: String) -> Bool {
-        let trimmed = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.contains("/"), !trimmed.contains(" ") else { return false }
-        let parts = trimmed.split(separator: ".", omittingEmptySubsequences: false)
-        return parts.count >= 2 && parts.allSatisfy { !$0.isEmpty }
-    }
-
     /// Validates that a URL has a non-empty scheme before opening it via `NSWorkspace`.
     public static func validateURL(_ url: URL) throws {
         guard let scheme = url.scheme, !scheme.isEmpty else {
