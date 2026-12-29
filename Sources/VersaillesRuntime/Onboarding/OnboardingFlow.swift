@@ -566,12 +566,7 @@ public struct OnboardingStateStore: Sendable {
 
     public func loadIfPresent() throws -> OnboardingState? {
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
-        let data: Data
-        do {
-            data = try Data(contentsOf: fileURL)
-        } catch {
-            throw VersaillesError.decoding("Failed to read onboarding state")
-        }
+        let data = try SecureFileStorage.readData(at: fileURL, errorLabel: "onboarding state")
         return try Self.decode(data)
     }
 

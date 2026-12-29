@@ -21,13 +21,31 @@ public struct FailureLogEntry: Hashable, Codable, Sendable {
     public let area: FailureArea
     public let code: String
     public let message: String
+    /// The settings file step that failed, when known: read, write, replace, or attributes.
+    public let step: String?
+    /// The numeric error code, when known.
+    public let errorCode: Int?
 
-    public init(occurredAt: Date, appVersion: String, area: FailureArea, code: String, message: String) {
+    public init(
+        occurredAt: Date,
+        appVersion: String,
+        area: FailureArea,
+        code: String,
+        message: String,
+        step: String? = nil,
+        errorCode: Int? = nil
+    ) {
         self.occurredAt = occurredAt
         self.appVersion = FailureReportRedaction.label(appVersion, limit: 40)
         self.area = area
         self.code = FailureReportRedaction.label(code)
         self.message = FailureReportRedaction.message(message)
+        self.step = step.map { FailureReportRedaction.label($0, limit: 20) }
+        self.errorCode = errorCode
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case occurredAt, appVersion, area, code, message, step, errorCode
     }
 
     public init(from decoder: any Decoder) throws {
@@ -37,7 +55,9 @@ public struct FailureLogEntry: Hashable, Codable, Sendable {
             appVersion: try container.decode(String.self, forKey: .appVersion),
             area: try container.decode(FailureArea.self, forKey: .area),
             code: try container.decode(String.self, forKey: .code),
-            message: try container.decode(String.self, forKey: .message)
+            message: try container.decode(String.self, forKey: .message),
+            step: try container.decodeIfPresent(String.self, forKey: .step),
+            errorCode: try container.decodeIfPresent(Int.self, forKey: .errorCode)
         )
     }
 }
@@ -118,14 +138,22 @@ public actor FailureLogStore {
 
     /// Appends one redacted entry, rotating before a write would exceed the file limit.
     /// Does nothing when logging is disabled.
-    public func record(area: FailureArea, code: String, message: String) throws {
+    public func record(
+        area: FailureArea,
+        code: String,
+        message: String,
+        step: String? = nil,
+        errorCode: Int? = nil
+    ) throws {
         guard isEnabled else { return }
         let entry = FailureLogEntry(
             occurredAt: now(),
             appVersion: appVersion,
             area: area,
             code: code,
-            message: message
+            message: message,
+            step: step,
+            errorCode: errorCode
         )
         try append(entry)
     }

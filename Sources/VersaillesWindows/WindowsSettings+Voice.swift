@@ -498,7 +498,7 @@ extension WindowsSettings {
         do {
             before = try store.load()
         } catch {
-            await recordSettingsFailure(code: "settings.load")
+            await recordSettingsFailure(code: "settings.load", error: error)
             return
         }
         do {
@@ -506,7 +506,7 @@ extension WindowsSettings {
             hearing.refused = nil
             _ = outside.sessionPartsChanged()
         } catch {
-            if !(error is WindowsProviderForm.Problem) { await recordSettingsFailure(code: "settings.save") }
+            if !(error is WindowsProviderForm.Problem) { await recordSettingsFailure(code: "settings.save", error: error) }
             hearing.refused = (model, error is WindowsProviderForm.Problem ? badModel : notSaved)
         }
         await readProvider()
@@ -519,7 +519,7 @@ extension WindowsSettings {
         do {
             before = try store.load()
         } catch {
-            await recordSettingsFailure(code: "settings.load")
+            await recordSettingsFailure(code: "settings.load", error: error)
             return
         }
         do {
@@ -533,7 +533,7 @@ extension WindowsSettings {
                 : badModel
             hearing.refusedReply = (model, voice, why)
         } catch {
-            await recordSettingsFailure(code: "settings.save")
+            await recordSettingsFailure(code: "settings.save", error: error)
             hearing.refusedReply = (model, voice, notSaved)
         }
         await readProvider()

@@ -123,6 +123,27 @@ struct FailureLogStoreTests {
         #expect(entries.contains { $0.message == "<redacted-content>" })
     }
 
+    @Test func settingsFailureKeepsStepAndNumericCodeWithoutFileDetails() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FailureLogStore(directoryURL: directory, appVersion: "1", isEnabled: true)
+        try await store.record(
+            area: .configuration,
+            code: "settings.save",
+            message: "Settings operation failed",
+            step: "replace",
+            errorCode: 32
+        )
+        let entries = try await store.recentEntries()
+        #expect(entries.count == 1)
+        #expect(entries[0].step == "replace")
+        #expect(entries[0].errorCode == 32)
+        let persisted = try readAllLogs(from: directory)
+        #expect(persisted.contains("\"step\":\"replace\""))
+        #expect(persisted.contains("\"errorCode\":32"))
+        #expect(!persisted.contains("/Users/") && !persisted.contains("providers.json"))
+    }
+
     @Test func disablingAlsoRemovesGenerationsFromOlderConfiguration() async throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

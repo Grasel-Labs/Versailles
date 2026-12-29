@@ -259,7 +259,7 @@ extension WindowsSettings {
             provider.configuration = loaded ?? .defaults(on: .current)
         } catch {
             provider.isUnreadable = true
-            await recordSettingsFailure(code: "settings.load")
+            await recordSettingsFailure(code: "settings.load", error: error)
             return
         }
         hearing.online = provider.hasSavedFile ? WindowsProviderForm.speech(in: provider.configuration) : nil
@@ -990,14 +990,14 @@ extension WindowsSettings {
             hadBefore = before != nil
         } catch {
             provider.isUnreadable = true
-            await recordSettingsFailure(code: "settings.load")
+            await recordSettingsFailure(code: "settings.load", error: error)
             return unreadableMessage
         }
 
         do {
             try store.save(proposed)
         } catch {
-            await recordSettingsFailure(code: "settings.save")
+            await recordSettingsFailure(code: "settings.save", error: error)
             return notSaved
         }
 
@@ -1013,7 +1013,7 @@ extension WindowsSettings {
                 } else {
                     try? FileManager.default.removeItem(at: store.fileURL)
                 }
-                await recordSettingsFailure(code: "settings.save")
+                await recordSettingsFailure(code: "settings.save", error: error)
                 // The key may be in the vault by now: only the settings were put back.
                 return keyNotConfirmed
             }
@@ -1030,7 +1030,7 @@ extension WindowsSettings {
                 } else {
                     try? FileManager.default.removeItem(at: store.fileURL)
                 }
-                await recordSettingsFailure(code: "settings.save")
+                await recordSettingsFailure(code: "settings.save", error: error)
                 return keyNotConfirmed
             }
         }

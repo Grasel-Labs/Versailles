@@ -213,9 +213,16 @@ public actor WindowsSettings {
     }
 
     /// Records the same technical settings failures as the Mac (`FailureReportingModel.recordSettingsFailure`).
-    func recordSettingsFailure(code: String) async {
+    func recordSettingsFailure(code: String, error: (any Error)? = nil) async {
         guard let log: FailureLogStore = outside.failureLog, privacy.logEnabled || defaults.bool(forKey: FailureLogStore.defaultsKey) else { return }
-        try? await log.record(area: .configuration, code: code, message: "Settings operation failed")
+        let details = SettingsFileFailure.logDetails(for: error, code: code)
+        try? await log.record(
+            area: .configuration,
+            code: code,
+            message: "Settings operation failed",
+            step: details.step,
+            errorCode: details.code
+        )
         privacy.revision += 1
     }
 

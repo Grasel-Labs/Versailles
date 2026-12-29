@@ -357,6 +357,9 @@ enum StrictDecoding {
     }
 
     static func errorCategory(_ error: any Error) -> String {
+        if let failure = error as? SettingsFileFailure {
+            return failure.step == .read ? "decoding" : "error"
+        }
         if let versaillesError = error as? VersaillesError {
             switch versaillesError {
             case .permissionDenied: return "permissionDenied"
@@ -673,6 +676,67 @@ enum PortableStorageDirectory {
 
 // MARK: - Secure Atomic Storage (0700 dir + owner check + 0600 file)
 
+/// A settings file operation that failed: which step failed and its numeric error code.
+/// It never carries the file path, the user name, or the file contents.
+public struct SettingsFileFailure: Error, Hashable, LocalizedError, Sendable {
+    public enum Step: String, Hashable, Codable, Sendable {
+        case read, write, replace, attributes
+    }
+
+    public let step: Step
+    public let code: Int
+    public let message: String
+
+    public init(step: Step, code: Int, message: String) {
+        self.step = step
+        self.code = code
+        self.message = message
+    }
+
+    public var errorDescription: String? { message }
+
+    /// The step and numeric code for the settings failure log; never includes a path, user name, or contents.
+    public static func logDetails(for error: (any Error)?, code: String) -> (step: String?, code: Int?) {
+        if let failure = error as? SettingsFileFailure {
+            return (failure.step.rawValue, failure.code)
+        }
+        let step = code.hasSuffix(".load") ? Step.read.rawValue : nil
+        return (step, error.map { numericCode(of: $0) })
+    }
+
+    /// The most specific numeric code in `error`: a Win32 or POSIX code under it when present, else its NSError code.
+    static func numericCode(of error: any Error) -> Int {
+        if let failure = error as? SettingsFileFailure { return failure.code }
+        if let versailles = error as? VersaillesError, case let .system(_, code) = versailles {
+            return Int(code)
+        }
+        var fallback: Int?
+        var pending: [Any] = [error]
+        var checked = 0
+        while checked < 8, let value = pending.popLast() {
+            checked += 1
+            if let nsError = value as? NSError {
+                if fallback == nil { fallback = nsError.code }
+                if nsError.domain == "NSWin32ErrorDomain" || nsError.domain == "NSPOSIXErrorDomain" {
+                    return nsError.code
+                }
+                if let underlying = nsError.userInfo[NSUnderlyingErrorKey] {
+                    pending.append(underlying)
+                }
+            }
+            let typeName = String(reflecting: type(of: value))
+            guard typeName == "Win32Error" || typeName.hasSuffix(".Win32Error") else { continue }
+            for child in Mirror(reflecting: value).children where child.label == "code" {
+                if let code = child.value as? Int { return code }
+                if let code = child.value as? UInt32 { return Int(code) }
+                if let code = child.value as? UInt { return Int(code) }
+                if let code = child.value as? Int32 { return Int(code) }
+            }
+        }
+        return fallback ?? 0
+    }
+}
+
 enum SecureFileStorage {
     /// The waits before each new try when Windows briefly holds a file another program opened.
     static let busyFileWaits: [Int] = [10, 20, 40, 80, 160, 320]
@@ -703,6 +767,26 @@ enum SecureFileStorage {
         try retryingBusyFile { try data.write(to: url, options: .atomic) }
     }
 
+    /// Reads `url`, trying again while Windows briefly holds the file in another program.
+    /// Missing or corrupt files fail at once, without waiting.
+    static func readData(
+        at url: URL,
+        errorLabel: String,
+        waits: [Int] = busyFileWaits,
+        sleep: (Int) -> Void = { Thread.sleep(forTimeInterval: Double($0) / 1000) },
+        read: (URL) throws -> Data = { try Data(contentsOf: $0) }
+    ) throws -> Data {
+        do {
+            return try retryingBusyFile(waits: waits, sleep: sleep) { try read(url) }
+        } catch {
+            throw SettingsFileFailure(
+                step: .read,
+                code: SettingsFileFailure.numericCode(of: error),
+                message: "Failed to read \(errorLabel)"
+            )
+        }
+    }
+
     /// True when Foundation's error hides a Win32 busy code in `NSUnderlyingErrorKey`.
     /// Foundation keeps its internal `Win32Error` there; once bridged to `NSError` it loses
     /// the Win32 code, so the value's `code` is read with reflection.
@@ -731,12 +815,27 @@ enum SecureFileStorage {
         return false
     }
 
-    static func writeAtomically(_ data: Data, to fileURL: URL, errorLabel: String) throws {
+    static func writeAtomically(
+        _ data: Data,
+        to fileURL: URL,
+        errorLabel: String,
+        waits: [Int] = busyFileWaits,
+        sleep: (Int) -> Void = { Thread.sleep(forTimeInterval: Double($0) / 1000) },
+        setAttributes: (FileManager, [FileAttributeKey: Any], String) throws -> Void = { fileManager, attributes, path in
+            try fileManager.setAttributes(attributes, ofItemAtPath: path)
+        }
+    ) throws {
         let fileManager = FileManager.default
         let directory = fileURL.deletingLastPathComponent()
 
         if fileManager.fileExists(atPath: directory.path) {
-            let attrs = try fileManager.attributesOfItem(atPath: directory.path)
+            let attrs = try attributesOfItem(
+                fileManager,
+                atPath: directory.path,
+                errorLabel: "\(errorLabel) directory",
+                waits: waits,
+                sleep: sleep
+            )
             if let fileType = attrs[.type] as? FileAttributeType {
                 guard fileType != .typeSymbolicLink else {
                     throw VersaillesError.invalidInput("\(errorLabel) directory must not be a symbolic link")
@@ -746,22 +845,61 @@ enum SecureFileStorage {
                 }
             }
             try verifyOwnedByCurrentUser(attrs, errorLabel: "\(errorLabel) directory")
+#if !os(Windows)
+            // POSIX modes are meaningless on Windows: the folder already belongs to the user.
             let mode = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0
             if (mode & 0o777) != 0o700 {
-                try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+                try setPermissions(
+                    fileManager,
+                    [.posixPermissions: 0o700],
+                    atPath: directory.path,
+                    waits: waits,
+                    sleep: sleep,
+                    setAttributes: setAttributes
+                )
             }
+#endif
         } else {
-            try fileManager.createDirectory(
-                at: directory,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
-            )
+            do {
+                try retryingBusyFile(waits: waits, sleep: sleep) {
+#if os(Windows)
+                    try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+#else
+                    try fileManager.createDirectory(
+                        at: directory,
+                        withIntermediateDirectories: true,
+                        attributes: [.posixPermissions: 0o700]
+                    )
+#endif
+                }
+            } catch {
+                throw SettingsFileFailure(
+                    step: .write,
+                    code: SettingsFileFailure.numericCode(of: error),
+                    message: "Failed to create \(errorLabel) directory"
+                )
+            }
+#if !os(Windows)
             // Re-apply explicitly in case process umask affected directory mode.
-            try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+            try setPermissions(
+                fileManager,
+                [.posixPermissions: 0o700],
+                atPath: directory.path,
+                waits: waits,
+                sleep: sleep,
+                setAttributes: setAttributes
+            )
+#endif
         }
 
         if fileManager.fileExists(atPath: fileURL.path) {
-            let existingAttrs = try fileManager.attributesOfItem(atPath: fileURL.path)
+            let existingAttrs = try attributesOfItem(
+                fileManager,
+                atPath: fileURL.path,
+                errorLabel: "\(errorLabel) file",
+                waits: waits,
+                sleep: sleep
+            )
             if let fileType = existingAttrs[.type] as? FileAttributeType, fileType == .typeSymbolicLink {
                 throw VersaillesError.invalidInput("\(errorLabel) file must not be a symbolic link")
             }
@@ -775,21 +913,95 @@ enum SecureFileStorage {
             }
         }
 
-        guard fileManager.createFile(
+#if os(Windows)
+        let created = fileManager.createFile(atPath: tempURL.path, contents: data)
+#else
+        let created = fileManager.createFile(
             atPath: tempURL.path,
             contents: data,
             attributes: [.posixPermissions: 0o600]
-        ) else {
-            throw VersaillesError.invalidInput("Failed to create temporary \(errorLabel) file")
+        )
+#endif
+        guard created else {
+#if os(Windows)
+            let code = -1
+#else
+            let code = errno != 0 ? Int(errno) : -1
+#endif
+            throw SettingsFileFailure(
+                step: .write,
+                code: code,
+                message: "Failed to create temporary \(errorLabel) file"
+            )
         }
-        try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tempURL.path)
+#if !os(Windows)
+        try setPermissions(
+            fileManager,
+            [.posixPermissions: 0o600],
+            atPath: tempURL.path,
+            waits: waits,
+            sleep: sleep,
+            setAttributes: setAttributes
+        )
+#endif
 
         // Portable atomic replacement: rename(2) over the destination.
         // FileManager.replaceItemAt is absent/unreliable in
         // swift-corelibs-foundation, and remove+move would open a window
         // where the destination does not exist.
-        try Self.renameAtomically(tempURL, to: fileURL, errorLabel: errorLabel)
-        try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+        try Self.renameAtomically(tempURL, to: fileURL, errorLabel: errorLabel, waits: waits, sleep: sleep)
+#if !os(Windows)
+        // The swap already happened: a permission refresh that fails must not turn a saved file into "not saved".
+        try? setPermissions(
+            fileManager,
+            [.posixPermissions: 0o600],
+            atPath: fileURL.path,
+            waits: waits,
+            sleep: sleep,
+            setAttributes: setAttributes
+        )
+#endif
+    }
+
+    private static func attributesOfItem(
+        _ fileManager: FileManager,
+        atPath path: String,
+        errorLabel: String,
+        waits: [Int],
+        sleep: (Int) -> Void
+    ) throws -> [FileAttributeKey: Any] {
+        do {
+            return try retryingBusyFile(waits: waits, sleep: sleep) {
+                try fileManager.attributesOfItem(atPath: path)
+            }
+        } catch {
+            throw SettingsFileFailure(
+                step: .attributes,
+                code: SettingsFileFailure.numericCode(of: error),
+                message: "Failed to read \(errorLabel) attributes"
+            )
+        }
+    }
+
+    private static func setPermissions(
+        _ fileManager: FileManager,
+        _ attributes: [FileAttributeKey: Any],
+        atPath path: String,
+        waits: [Int],
+        sleep: (Int) -> Void,
+        setAttributes: (FileManager, [FileAttributeKey: Any], String) throws -> Void
+    ) throws {
+        do {
+            try retryingBusyFile(waits: waits, sleep: sleep) {
+                try setAttributes(fileManager, attributes, path)
+            }
+        } catch {
+            throw SettingsFileFailure(
+                step: .attributes,
+                code: SettingsFileFailure.numericCode(of: error),
+                message: "Failed to set settings file permissions"
+            )
+        }
     }
 
     /// Atomically replaces `destination` with `source` via rename(2) in the
@@ -798,7 +1010,13 @@ enum SecureFileStorage {
     /// re-export of the platform C library (Darwin on macOS, Glibc on
     /// Linux); scripts/check-portable.sh forbids importing Glibc/Darwin
     /// directly in portable targets.
-    static func renameAtomically(_ source: URL, to destination: URL, errorLabel: String) throws {
+    static func renameAtomically(
+        _ source: URL,
+        to destination: URL,
+        errorLabel: String,
+        waits: [Int] = busyFileWaits,
+        sleep: (Int) -> Void = { Thread.sleep(forTimeInterval: Double($0) / 1000) }
+    ) throws {
 #if os(Windows)
         // The MSVC CRT `rename` refuses to replace an existing destination, portable targets
         // may not import WinSDK for MoveFileExW, and corelibs-foundation's replaceItemAt traps
@@ -806,9 +1024,17 @@ enum SecureFileStorage {
         // temp-file + MoveFileExW(REPLACE_EXISTING) path that corelibs does implement.
         // Antivirus, indexers and backups may hold the new temp file or the destination for
         // a few milliseconds, so both the read and the replacement try again while busy.
-        try Self.retryingBusyFile {
-            let data = try Data(contentsOf: source)
-            try data.write(to: destination, options: .atomic)
+        do {
+            try Self.retryingBusyFile(waits: waits, sleep: sleep) {
+                let data = try Data(contentsOf: source)
+                try data.write(to: destination, options: .atomic)
+            }
+        } catch {
+            throw SettingsFileFailure(
+                step: .replace,
+                code: SettingsFileFailure.numericCode(of: error),
+                message: "Failed to replace \(errorLabel)"
+            )
         }
         try? FileManager.default.removeItem(at: source)
 #else
@@ -818,7 +1044,11 @@ enum SecureFileStorage {
             }
         }
         guard result == 0 else {
-            throw VersaillesError.system(operation: "\(errorLabel).atomicWrite", code: errno)
+            throw SettingsFileFailure(
+                step: .replace,
+                code: Int(errno),
+                message: "\(errorLabel).atomicWrite"
+            )
         }
 #endif
     }
@@ -1404,12 +1634,7 @@ public struct ConfigurationStore: Sendable {
 
     /// Reads, scans for plaintext secrets, strictly decodes, and validates `ProvidersConfiguration`.
     public func load() throws -> ProvidersConfiguration {
-        let data: Data
-        do {
-            data = try Data(contentsOf: fileURL)
-        } catch {
-            throw VersaillesError.decoding("Failed to read providers configuration")
-        }
+        let data = try SecureFileStorage.readData(at: fileURL, errorLabel: "providers configuration")
         return try Self.decode(data)
     }
 
