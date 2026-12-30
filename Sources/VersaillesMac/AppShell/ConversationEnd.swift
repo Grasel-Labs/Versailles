@@ -15,9 +15,12 @@ public final class ConversationEnd {
     private var settings: (any NSObjectProtocol)?
     private var quitting: (any NSObjectProtocol)?
 
-    /// `personLeft`: what was asked for goes too.
-    public convenience init(of conversation: RecentConversation, personLeft: @escaping @MainActor () -> Void = {}) {
-        self.init(of: conversation, presence: SessionPresence(), defaults: .standard, personLeft: personLeft)
+    /// `personLeft`: what was asked for goes too. `filter`: the one that kept the sound of the words (the recording test's own).
+    public convenience init(of conversation: RecentConversation, personLeft: @escaping @MainActor () -> Void = {},
+                            using filter: MusicFilter = .shared) {
+        self.init(of: conversation, presence: SessionPresence(), defaults: .standard,
+                  forgetSound: { VoiceInTheRoom.forgetSound(sparingARequest: $0, using: filter) },
+                  personLeft: personLeft)
     }
 
     init(of conversation: RecentConversation, presence: SessionPresence, defaults: UserDefaults, app: NotificationCenter = .default,

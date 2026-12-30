@@ -45,6 +45,9 @@ public final class AgentTestRoom: @unchecked Sendable {
 
     public var hasStarted: Bool { lock.withLock { start != nil } }
 
+    /// When the recording started, on the clock of `AudioChunk.hostTimeNanos`; nil before the first microphone opens.
+    public var startHostNanos: UInt64? { lock.withLock { start?.host } }
+
     /// Where the recording is now; zero before the first microphone opens.
     public var position: Duration { lock.withLock { start.map { clock.now - $0.time } ?? .zero } }
     public var positionMs: Int { Self.milliseconds(position) }

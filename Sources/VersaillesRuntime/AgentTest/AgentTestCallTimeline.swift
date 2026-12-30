@@ -77,11 +77,18 @@ public struct AgentTestCallTimeline: Sendable {
     }
 
     /// One entry per utterance of the recording. `journal`: where the action's line, already without what was typed, is.
-    public func utterances(of spans: [AgentTestSpeechSpan], journal: [JournalEntry]) -> [AgentTestAudioReport.Utterance] {
+    public func utterances(of spans: [AgentTestSpeechSpan], journal: [JournalEntry],
+                          measurements: [AgentTestVoiceMeasurement] = []) -> [AgentTestAudioReport.Utterance] {
         spans.enumerated().map { index, span in
             let from = index == 0 ? Int.min : span.startMs
-            let window = from..<(index + 1 < spans.count ? spans[index + 1].startMs : Int.max)
-            return Self.utterance(span, notes.filter { window.contains($0.saidMs) }, journal)
+            let to = index + 1 < spans.count ? spans[index + 1].startMs : Int.max
+            let window = from..<to
+            var result = Self.utterance(span, notes.filter { window.contains($0.saidMs) }, journal)
+            let measured = AgentTestVoiceMeasurement.last(in: measurements, from: from, to: to)
+            result.measured = measured?.measured
+            result.margin = measured?.margin
+            result.rhythm = measured?.rhythm
+            return result
         }
     }
 

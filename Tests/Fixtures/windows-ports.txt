@@ -41,6 +41,10 @@ FailureReportVoice.appleModel: Windows has no Apple speech model; the report omi
 
 [does not apply]
 AccessibilityQuery.unlimited: UI Automation goes on from where it stopped, so no part of a page starts from its first element again.
+AgentTestAudioInput.lane: Only the Mac's recorded test with a played file uses a lane; Windows and Linux take no played file.
+AgentTestAudioLane: Only the Mac's recorded test with a played file uses a lane; Windows and Linux take no played file.
+AgentTestAudioTime: Only the Mac's recorded test with a played file shares one clock; Windows and Linux take no played file.
+AgentTestRoom.clock: Only the Mac's recorded test with a played file sets the room's clock; Windows and Linux use its default.
 AgentTestRecorder.finish(paidCallLimitExceeded:): The Mac writes the default in full.
 AgentTestRecorder.finish(paidCalls:): The Mac writes the default in full.
 HardwareInfo.efficiencyCores: Only a line of the command tool reads it.
@@ -64,6 +68,7 @@ MenuCommandPressing.moveWindow(of:to:): No menu places a window there: `WindowsA
 MenuCommandPressing.movesWindowsFirst(of:): The order of the two ways of a Mac, and Windows has one.
 MenuCommandPressing.watchWindow(of:goingTo:): `WindowsWindowPlacement.place` comes back with the window in its place.
 MenuCommandPressing.windowRests(at:of:): `WindowsWindowPlacement.place` comes back with the window in its place.
+MusicFilter.Environment: Only the Mac's recorded test with a played file gives the filter its own output and reference; Windows and Linux take no played file.
 NetworkLoss.isUp: No look at the network first: a request to the cloud that does not get there is what tells, for the reply and for what is heard.
 OnboardingFlow.connectionStatuses(): The Providers page reads them from `onboarding.json` by itself.
 OnboardingFlow.decisionKeyReadProblem(): The Providers page reads the key, and what stopped it, by itself.
@@ -87,6 +92,7 @@ ScreenSource.isCaptureAllowed: There is no permission to take a picture. A scree
 ScreenSource.prepareCapture(_:): There is no permission to ask for, and nothing that is slow to start.
 SessionCoordinator.isUnanswered(): A final said over a question puts nothing back in the queue there.
 SpeechToTextSession.another(): The local recognizer marks the pauses itself, and the others are paid by what they hear.
+SystemAudioReference.Driver: Only the Mac's recorded test with a played file gives the reference its own driver; Windows and Linux take no played file.
 TaintTracker: Each gate makes its own, and each session has its own gate, as on the Mac.
 WakeController.callReading: The Mac's pill leaves after 5 s without news (`EarlyCallPill.patience`), so the reading extends it. Windows and Linux have no such timer: the listening pill stays until `callEnded` (win_ui.cpp:1729 sets a timer only for a hold above zero, and WindowsSessionAssembly+Wake.swift:265 passes none; ui.js:402 cancels the pill's timer when listening).
 WakeListener.settle(): Test-only helper already called through WakeController.settleForTesting() in Windows tests.

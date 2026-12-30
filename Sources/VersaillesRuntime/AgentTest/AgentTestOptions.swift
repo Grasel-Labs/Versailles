@@ -17,6 +17,7 @@ public struct AgentTestOptions: Hashable, Sendable {
     public static let keysFlag = "--agent-test-keys"
     public static let audioFlag = "--agent-test-audio"
     public static let audioModeFlag = "--agent-test-audio-mode"
+    public static let playedFlag = "--agent-test-played"
     public static let releaseAfterFlag = "--agent-test-release-after"
     public static let voiceFlag = "--agent-test-voice"
     static let voices: [String: SpeechEngineOption] = ["apple": .appleSpeech, "parakeet": .parakeetLocal]
@@ -65,7 +66,7 @@ public struct AgentTestOptions: Hashable, Sendable {
         var report: String?
         var loadKeys = false
         var audioValues: [String: String] = [:]
-        let audioFlags = [audioFlag, audioModeFlag, releaseAfterFlag, voiceFlag]
+        let audioFlags = [audioFlag, audioModeFlag, playedFlag, releaseAfterFlag, voiceFlag]
         var index = 1
         while index < arguments.count {
             let argument = arguments[index]
@@ -99,7 +100,7 @@ public struct AgentTestOptions: Hashable, Sendable {
             return .invalid("give \(commandFlag) or \(audioFlag), not both")
         }
         guard audioPath != nil || audioValues.isEmpty else {
-            return .invalid("\(audioModeFlag), \(releaseAfterFlag) and \(voiceFlag) need \(audioFlag)")
+            return .invalid("\(audioModeFlag), \(playedFlag), \(releaseAfterFlag) and \(voiceFlag) need \(audioFlag)")
         }
 
         let trimmed = (command ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -123,8 +124,14 @@ public struct AgentTestOptions: Hashable, Sendable {
             let rawVoice = audioValues[voiceFlag]
             let voice = rawVoice.flatMap { voices[$0] }
             guard rawVoice == nil || voice != nil else { return .invalid("\(voiceFlag) must be apple or parakeet") }
+            var played: URL?
+            if let rawPlayed = audioValues[playedFlag] {
+                guard system == .mac else { return .invalid("\(playedFlag) is only for the Mac") }
+                guard isAbsolutePath(rawPlayed, on: system) else { return .invalid("\(playedFlag) must be an absolute path") }
+                played = URL(fileURLWithPath: rawPlayed)
+            }
             audio = AgentTestAudioOptions(file: URL(fileURLWithPath: audioPath), mode: mode,
-                                          releaseAfter: .milliseconds(releaseAfter), voice: voice)
+                                          releaseAfter: .milliseconds(releaseAfter), voice: voice, played: played)
         }
         let reportURL: URL
         do {

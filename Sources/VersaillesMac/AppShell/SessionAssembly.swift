@@ -243,7 +243,8 @@ public struct SessionAssembly: Sendable {
                             synthesis: (any TextToSpeechProvider)?, silent: Bool,
                             events: EventBus, reopenListeningOnAsk: Bool = false,
                             answerShortcut: String? = nil,
-                            mayTakeWordsInDoubt: (@Sendable () async -> Bool)? = nil) throws -> SessionCoordinator {
+                            mayTakeWordsInDoubt: (@Sendable () async -> Bool)? = nil,
+                            voiceFilter: MusicFilter = .shared) throws -> SessionCoordinator {
         let filtered = try filteredActivity()
         VoiceInTheRoom.compareWords(with: speech)
         let executor = ActionExecutor(input: input, applications: applications,
@@ -275,8 +276,8 @@ public struct SessionAssembly: Sendable {
             diagnostics: { ShortcutTrace.log($0) }, frontWaiter: WorkspaceFrontApplicationWaiter(),
             newItemMenuProbe: AXNewItemMenuProbe(), stopListener: stopListener,
             mediaPlayback: mediaPlayback, soundSilencer: soundSilencer, sound: sound, recentRequest: recentRequest,
-            measureVoice: { await VoiceInTheRoom.measure($0, at: $1, from: $2) },
-            peekVoice: { await VoiceInTheRoom.peek($0, at: $1, from: $2) }, hostTime: { EngineAudioInput.hostTimeNanos() }, mayTakeWordsInDoubt: mayTakeWordsInDoubt,
+            measureVoice: { await VoiceInTheRoom.measure($0, at: $1, from: $2, using: voiceFilter) },
+            peekVoice: { await VoiceInTheRoom.peek($0, at: $1, from: $2, using: voiceFilter) }, hostTime: { EngineAudioInput.hostTimeNanos() }, mayTakeWordsInDoubt: mayTakeWordsInDoubt,
             openApplications: WorkspaceOpenApplications(), applications: applications,
             clipboardChanges: { NSPasteboard.general.changeCount }, confirmPresent: { [isLocked] in !isLocked() }, onTheirWay: onTheirWay)
         dependencies.claudeIsHere = { [claudeOnThisComputer] in await claudeOnThisComputer.isHere }

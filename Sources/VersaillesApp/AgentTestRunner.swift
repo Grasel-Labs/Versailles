@@ -268,9 +268,12 @@ private final class AppAgentTestHost: AgentTestHost, AgentTestVoiceSurface {
 
     func audioReport() async -> AgentTestAudioReport? {
         guard let audio = options.audio, let recording else { return nil }
-        var report = timeline.report(options: audio, recording: recording.recording, microphone: recording.openedSpans)
+        let measurements = app.testVoiceMeasurements
+        var report = timeline.report(options: audio, recording: recording.recording, microphone: recording.openedSpans,
+                                     measurements: measurements)
         if audio.mode == .wake {
-            report.utterances = calls.utterances(of: recording.recording.speechSpans(), journal: await app.journalEntries())
+            report.utterances = calls.utterances(of: recording.recording.speechSpans(), journal: await app.journalEntries(),
+                                                 measurements: measurements)
         }
         return report
     }

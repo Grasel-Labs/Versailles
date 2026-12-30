@@ -70,8 +70,8 @@ private func wav(rate: Int, channels: Int, bits: Int, code: Int, frames: [Double
 @Suite("Agent test with a recording", .timeLimit(.minutes(5)))
 struct AgentTestAudioTests {
     private let env = ["VERSAILLES_AGENT_TEST": "1"]
-    private func parse(_ extra: [String]) -> AgentTestOptions.Parsed {
-        AgentTestOptions.parse(arguments: ["app", "--agent-test-report", "/tmp/r"] + extra, environment: env)
+    private func parse(_ extra: [String], on system: HostSystem = .current) -> AgentTestOptions.Parsed {
+        AgentTestOptions.parse(arguments: ["app", "--agent-test-report", "/tmp/r"] + extra, environment: env, on: system)
     }
 
     @Test func optionsTakeARecordingInPlaceOfTheCommand() {
@@ -95,6 +95,30 @@ struct AgentTestAudioTests {
     ])
     func optionsThatAreRefused(extra: [String]) {
         guard case .invalid = parse(extra) else { Issue.record("expected invalid: \(extra)"); return }
+    }
+
+    @Test func thePlayedSoundIsASecondFileOnTheMac() {
+        guard case let .enabled(options) = parse(["--agent-test-audio", "/tmp/a.wav", "--agent-test-played", "/tmp/p.wav"], on: .mac) else {
+            Issue.record("expected enabled"); return
+        }
+        #expect(options.audio?.played?.path == "/tmp/p.wav")
+        guard case let .enabled(plain) = parse(["--agent-test-audio", "/tmp/a.wav"], on: .mac) else { Issue.record("expected enabled"); return }
+        #expect(plain.audio?.played == nil)
+        for extra in [
+            ["--agent-test-command", "abre", "--agent-test-played", "/tmp/p.wav"],
+            ["--agent-test-audio", "/tmp/a.wav", "--agent-test-played", "p.wav"],
+            ["--agent-test-audio", "/tmp/a.wav", "--agent-test-played", "/tmp/p.wav", "--agent-test-played", "/tmp/q.wav"],
+        ] {
+            guard case .invalid = parse(extra, on: .mac) else { Issue.record("expected invalid: \(extra)"); return }
+        }
+        // Only the Mac has separate sound for the recording.
+        for system in [HostSystem.windows, .linux] {
+            let arguments = ["app", "--agent-test-report", "/tmp/r", "--agent-test-audio", "/tmp/a.wav",
+                             "--agent-test-played", "/tmp/p.wav"]
+            guard case .invalid = AgentTestOptions.parse(arguments: arguments, environment: env, on: system) else {
+                Issue.record("expected invalid on \(system)"); continue
+            }
+        }
     }
 
     @Test func aRecordingIsNamedAsItsSystemNamesFiles() {
@@ -365,6 +389,103 @@ struct AgentTestAudioTests {
         let report = heldRun(background: background, after: 1_000)
         #expect(report.summary.contains { $0.contains("may hide it") } == hidden)
         #expect(report.utterances.last?.endMs == (hidden ? 2_100 : 1_100))
+    }
+
+    @Test func theReportTellsTheMeasureOfEachUtteranceAndItsMargins() {
+        let file = recording([(200, false), (400, true), (900, false), (300, true), (500, false)])
+        var timeline = AgentTestVoiceTimeline()
+        timeline.heard("abre", isFinal: false, atMs: 500)
+        timeline.heard("abre o Notas", isFinal: true, atMs: 900)
+        let readings = [
+            AgentTestVoiceMeasurement(startMs: 220, endMs: 580, measured: "loudspeaker", margin: -3.5, rhythm: 0.42),
+            AgentTestVoiceMeasurement(startMs: 1_520, endMs: 1_790, measured: "room", margin: 6.2, rhythm: 0.08),
+        ]
+        let report = timeline.report(options: .init(file: URL(fileURLWithPath: "/tmp/a.wav"), mode: .open),
+                                     recording: file, microphone: [], measurements: readings)
+        #expect(report.utterances.map(\.measured) == ["loudspeaker", "room"])
+        #expect(report.utterances.first?.margin == -3.5)
+        #expect(report.utterances.first?.rhythm == 0.42)
+        let summary = report.summary.joined(separator: "\n")
+        #expect(summary.contains("measured=loudspeaker margin=-3.5 dB rhythm=0.42"))
+        #expect(summary.contains("measured=room margin=6.2 dB rhythm=0.08"))
+    }
+
+    @Test func theCalledRunPutsTheMeasureInItsUtterance() {
+        var calls = AgentTestCallTimeline()
+        calls.called(phrase: "Versailles", request: "abre o Notas", opened: true, lastWordMs: 2_480, atMs: 3_100)
+        let spans = [AgentTestSpeechSpan(startMs: 1_000, endMs: 2_500)]
+        let without = calls.utterances(of: spans, journal: [])
+        #expect(without.first?.measured == nil)
+        let measured = calls.utterances(of: spans, journal: [], measurements: [
+            AgentTestVoiceMeasurement(startMs: 1_050, endMs: 2_450, measured: "loudspeaker", margin: -2.0, rhythm: 0.5),
+        ])
+        #expect(measured.first?.measured == "loudspeaker")
+        #expect(measured.first?.margin == -2.0)
+        #expect(measured.first?.rhythm == 0.5)
+    }
+
+    private final class HeldLane: AgentTestAudioLane, @unchecked Sendable {
+        struct Taken { var chunk: AudioChunk; var level: Float; var time: Double? }
+        private let lock = NSLock()
+        private let emit: @Sendable (AudioChunk, Float) -> Void
+        private var held: [AudioChunk] = []
+        private(set) var voiceProcessing = false
+        private(set) var taken: [Taken] = []
+        private(set) var closed = 0
+
+        init(voiceProcessing: Bool, emit: @escaping @Sendable (AudioChunk, Float) -> Void) {
+            self.voiceProcessing = voiceProcessing
+            self.emit = emit
+        }
+
+        func take(_ chunk: AudioChunk, level: Float, at time: Double?) {
+            lock.withLock {
+                taken.append(Taken(chunk: chunk, level: level, time: time))
+                held.append(chunk)
+            }
+        }
+
+        func close() {
+            let chunks: [AudioChunk] = lock.withLock {
+                closed += 1
+                defer { held = [] }
+                return held
+            }
+            for chunk in chunks { emit(chunk, 0.5) }
+        }
+    }
+
+    private final class LaneBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var lane: HeldLane?
+        func set(_ lane: HeldLane) { lock.withLock { self.lane = lane } }
+        func get() -> HeldLane? { lock.withLock { lane } }
+    }
+
+    @Test func aRecordingGoesThroughTheAppLaneAndFlushesWhenItCloses() async throws {
+        let clock = ManualClock()
+        let samples = (0..<16_000).map { Int16($0 / 1360 + 1) }
+        let box = LaneBox()
+        let room = AgentTestRoom(recording: AgentTestWAV(samples: samples), clock: clock, hostTime: { 7_000_000_000 })
+        let input = AgentTestAudioInput(room: room) { voiceProcessing, emit in
+            let lane = HeldLane(voiceProcessing: voiceProcessing, emit: emit)
+            box.set(lane)
+            return lane
+        }
+        var chunks = try await input.start(.init(format: AgentTestAudioInput.format, voiceProcessing: true)).makeAsyncIterator()
+        let lane = try #require(box.get())
+        #expect(lane.voiceProcessing)
+        clock.advance(by: .milliseconds(85))
+        for _ in 0..<200 where lane.taken.isEmpty { await Task.yield() }
+        let taken = try #require(lane.taken.first)
+        #expect(taken.chunk.data.count == 2_720)
+        #expect(abs((taken.time ?? -1) - 7.0) < 1e-6, "the moment of the first sample")
+        #expect(taken.level > 0)
+        await input.stop()
+        #expect(lane.closed == 1)
+        let flushed = try #require(try await chunks.next())
+        #expect(flushed == taken.chunk)
+        #expect(try await chunks.next() == nil)
     }
 
     @Test func aReportFromBeforeTheReleaseWasNotedStillOpens() throws {

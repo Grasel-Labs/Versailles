@@ -40,6 +40,8 @@ final class AppComposition {
     private let recordedMicrophone: Bool
     /// Set only while the agent test mode runs a recording through the shortcut and the pill.
     private var voiceTest: AgentTestHooks?
+    /// The played file of an agent test run with `--agent-test-played`: its filter, lanes and measurements.
+    private let voiceTestAudio: AgentTestAudioSetup?
     private var voiceTestObservers: [Task<Void, Never>] = []
     private let permissions = MacPermissionsProvider()
     private let stateChanged: @MainActor (AgentState) -> Void
@@ -82,7 +84,7 @@ final class AppComposition {
         assembly.listening.dropTheHold()
         invocation?.personLeft()
         if running { stop() }
-    })
+    }, using: voiceFilter)
     /// The open invocation was called by voice, and whether a request came of it.
     private var calledByVoice = false
     /// For the rest of a sentence whose start ran at a pause.
@@ -160,8 +162,24 @@ final class AppComposition {
         acceptsInput: { [weak overlay] event, point in
             overlay?.shouldInterrupt(for: event, mouseDown: point) ?? true
         },
-        mayOpenStopMicrophone: Self.stopMicrophoneRule(recorded: recordedMicrophone), soundSilencer: listeningVolume,
-        sound: listeningVolume)
+        mayOpenStopMicrophone: Self.stopMicrophoneRule(recorded: recordedMicrophone),
+        mediaPlayback: voiceTestAudio?.mediaPlayback ?? (CoreAudioPlaybackProbe() as any MediaPlaybackProbing),
+        soundSilencer: listeningVolume, sound: listeningVolume)
+
+    /// The filter of the app's measure: the played file's on an agent test with one, the Mac's own otherwise.
+    private var voiceFilter: MusicFilter { voiceTestAudio?.filter ?? .shared }
+
+    /// Whether this Mac is playing sound, as the wake controller and the conversation ask it.
+    private var testSoundPlaying: @Sendable () async -> Bool? {
+        if let setup = voiceTestAudio { return { @Sendable in setup.isPlayingNow() } }
+        return { @Sendable in CoreAudioPlaybackProbe.anotherProcessIsAudible() }
+    }
+
+    /// The same for a synchronous question, such as the one of `CalledVoice`.
+    private var currentSoundPlaying: () -> Bool? {
+        if let setup = voiceTestAudio { return { setup.isPlayingNow() } }
+        return { CoreAudioPlaybackProbe.anotherProcessIsAudible() }
+    }
 
     private func systemControls() -> SystemControls {
         var controls = SystemControls.mac(volume: listeningVolume)
@@ -233,9 +251,11 @@ final class AppComposition {
          secrets: any SecretStore = KeychainSecretStore(),
          transport: any HTTPTransport = URLSessionTransport(),
          usesTestKeys: Bool = false,
-         recording: (any AudioInput)? = nil) {
+         recording: (any AudioInput)? = nil,
+         voiceTestAudio: AgentTestAudioSetup? = nil) {
         self.microphone = recording ?? EngineAudioInput(filtersMusic: true)
         self.recordedMicrophone = recording != nil
+        self.voiceTestAudio = voiceTestAudio
         self.stateChanged = stateChanged
         self.activated = activated
         self.secretStore = secrets
@@ -434,15 +454,17 @@ final class AppComposition {
         conversationEnd.start()
         guard wake == nil else { return }
         let test = voiceTest, room = test?.room
+        let filter = voiceFilter
         let controller = WakeController(status: model.wake, environment: .init(
-            makeAudio: { [tail = assembly.tail] in
-                room.map { WakeEngineAudioSource(room: $0, tail: tail) } ?? WakeEngineAudioSource(tail: tail)
+            makeAudio: { [tail = assembly.tail, setup = voiceTestAudio] in
+                room.map { WakeEngineAudioSource(room: $0, tail: tail, musicFilter: setup?.filter) }
+                    ?? WakeEngineAudioSource(tail: tail)
             },
             unavailability: { await AppleWakeRecognizer.unavailability(locale: $0, opensMicrophone: room == nil) },
             // The level arrives with every buffer of the request's microphone, and only with it open.
             requestMicrophoneOpened: { [microphone] in for await _ in microphone.level { return } },
             assistantIsSpeaking: { [speakers = assembly.speakers] in await speakers.isPlaying },
-            soundPlaying: { CoreAudioPlaybackProbe.anotherProcessIsAudible() },
+            soundPlaying: testSoundPlaying,
             isOrder: isAnOrderHeardWrong,
             actsAtOnce: isDoneAtOnce,
             nameSound: SoundOfTheName.inTheApp(),
@@ -481,15 +503,15 @@ final class AppComposition {
         controller.isItsTargetHere = isItsTargetHere
         controller.isAnswerToTheLastRequest = { [weak self] in self?.lastTurnDid?.isAnswered(by: $0) == true }
         controller.takeBackTheLastRequest = { [weak self] in await self?.lastTurnDid?.takeBack() ?? false }
-        controller.measure = { await VoiceInTheRoom.measure(inTheWindow: $0) }
-        controller.measureBySound = { VoiceInTheRoom.measureBySound(inTheWindow: $0) }
-        controller.decided = { VoiceInTheRoom.decided($0) }
+        controller.measure = { [filter] in await VoiceInTheRoom.measure(inTheWindow: $0, using: filter) }
+        controller.measureBySound = { [filter] in VoiceInTheRoom.measureBySound(inTheWindow: $0, using: filter) }
+        controller.decided = { [filter] in VoiceInTheRoom.decided($0, using: filter) }
         // Measured: only the local model writes the whole request then. Apple's writes half of it, and half a request done is
         // worse than one said again.
         controller.hearsCallsAgain = { [weak self] in self?.model.state.selectedSpeechEngine == .parakeetLocal }
         controller.secondReader = SecondReader(
             prepare: { [weak model] in await model?.prewarmVoice() }, read: { [weak model] in await model?.readAgain($0) },
-            measure: { [weak model] in await model?.measureAgain($0) },
+            measure: { [weak model, filter] in await model?.measureAgain($0, using: filter) },
             actsAtOnce: { [installedApplications, recent = assembly.recentRequest] request, calledByName in
                 let local = RoutingServices(registry: ProviderRegistry(), applications: installedApplications).fastPath
                 return recent.accepts {
@@ -514,9 +536,10 @@ final class AppComposition {
             guard let self, calledByVoice, !requestMade else { return }
             invocation?.cancel()
         }
-        controller.windowChanged = { [weak self] until in
+        controller.windowChanged = { [weak self, setup = voiceTestAudio] until in
             // Listening without the name, the music must never count as the person.
-            if room == nil { WakeEngineAudioSource.openWindowChanged(isOpen: until != nil) }
+            if let setup { setup.setWindowOpen(until != nil) }
+            else if room == nil { WakeEngineAudioSource.openWindowChanged(isOpen: until != nil) }
             guard let self else { return }
             // It also closes for each request, which may go on with the one before; only its end takes that away.
             if until == nil, let windowEnds, windowEnds <= .now { assembly.recentRequest.forgetLine() }
@@ -702,7 +725,7 @@ final class AppComposition {
                 let current = try assembly.makeSession(
                     router: router, speech: speech, listener: listener,
                     synthesis: synthesis ?? AppleTextToSpeechProvider(), silent: model.silent || voiceTest != nil,
-                    events: events, answerShortcut: answerShortcut)
+                    events: events, answerShortcut: answerShortcut, voiceFilter: voiceFilter)
                 currentToStop = current
                 if activation?.goesOnWith != nil, let lastTurnDid { await current.goesOn(with: lastTurnDid) }
                 if let voiceTest { await observe(current, events: events, for: voiceTest) }
@@ -725,8 +748,9 @@ final class AppComposition {
                     let isByTheSound = activation?.isByTheSound == true
                     let origin: RequestOrigin = activation == nil ? .shortcut : isByTheSound ? .openMicrophone : .wakePhrase
                     let called = CalledVoice(await InvocationVoiceAdapter(pipeline: pipeline), origin: origin,
-                                             soundPlaying: activation == nil ? nil : { @Sendable in CoreAudioPlaybackProbe.anotherProcessIsAudible() },
-                                             soundBefore: activation?.soundWhileSaid, measure: { await VoiceInTheRoom.measure($0) },
+                                             soundPlaying: activation == nil ? nil : testSoundPlaying,
+                                             soundBefore: activation?.soundWhileSaid,
+                                             measure: { [filter = voiceFilter] in await VoiceInTheRoom.measure($0, using: filter) },
                                              call: call, isJudged: isByTheSound, isItsTargetHere: isItsTargetHere,
                                              onTheirWay: assembly.onTheirWay, heard: { [current] in await current.heard($0) })
                     secondHearing.follow(called)
@@ -785,13 +809,15 @@ final class AppComposition {
                     }, recentLine: { recent.line() })
                     invocationWindow.isConversing = { [weak self] in self?.invocation?.isConversing == true }
                     // The first reading connects to the audio server: done now, away from the main thread.
-                    Task.detached(priority: .userInitiated) { _ = CoreAudioPlaybackProbe.anotherProcessIsAudible() }
+                    if voiceTestAudio == nil {
+                        Task.detached(priority: .userInitiated) { _ = CoreAudioPlaybackProbe.anotherProcessIsAudible() }
+                    }
                     // "Ativar escuta" asks to be listened to until told otherwise, whatever the open window after
                     // a call by name is set to. A held shortcut never becomes a conversation.
                     if activation == nil, said == nil {
                         let settings = WakeSettings.load(), names = WakePhraseDetector(settings: settings, isOrder: isAnOrderHeardWrong)
                         controller.configureConversation(
-                            window: settings.listeningDuration, soundPlaying: { CoreAudioPlaybackProbe.anotherProcessIsAudible() },
+                            window: settings.listeningDuration, soundPlaying: currentSoundPlaying,
                             isRequest: { words, playing in
                                 recent.accepts {
                                     HeardVoice.isForTheConversation(words, fastPath: invoked.invocationFastPath,
@@ -810,8 +836,8 @@ final class AppComposition {
                                 HeardVoice.opensOrClosesByName($0, fastPath: invoked.invocationFastPath,
                                                                locale: WakeSettings.recognizerLocale(), lastActionLine: recent.line())
                             },
-                            measure: { await VoiceInTheRoom.measure($0) },
-                            measureBySound: { VoiceInTheRoom.measureBySound($0) },
+                            measure: { [filter = voiceFilter] in await VoiceInTheRoom.measure($0, using: filter) },
+                            measureBySound: { [filter = voiceFilter] in VoiceInTheRoom.measureBySound($0, using: filter) },
                             isItsTargetHere: isItsTargetHere)
                     }
                 }
@@ -900,7 +926,8 @@ final class AppComposition {
                 let current = try assembly.makeSession(
                     router: router, speech: providers.speech, synthesis: providers.synthesis ?? AppleTextToSpeechProvider(),
                     silent: model.silent || voiceTest != nil, events: events, answerShortcut: answerShortcut,
-                    mayTakeWordsInDoubt: { [weak self] in await self?.mayTake(ticket) == true })
+                    mayTakeWordsInDoubt: { [weak self] in await self?.mayTake(ticket) == true },
+                    voiceFilter: voiceFilter)
                 if let voiceTest { await observe(current, events: events, for: voiceTest) }
                 let voice = HeardVoice(request: request, origin: activation.origin, locale: WakeSettings.recognizerLocale(),
                                        soundWhileSaid: activation.soundWhileSaid, isJudgedRequest: activation.isJudgedRequest,
@@ -1171,7 +1198,7 @@ final class AppComposition {
         // Loaded before the recording starts, as in an app that has been open for a while.
         await model.prewarmVoice()
         voiceTest = hooks
-        VoiceInTheRoom.hearsARecording(true)
+        VoiceInTheRoom.hearsARecording(true, on: voiceFilter)
         return nil
     }
 
@@ -1220,8 +1247,11 @@ final class AppComposition {
         for task in voiceTestObservers { task.cancel() }
         voiceTestObservers = []
         voiceTest = nil
-        VoiceInTheRoom.hearsARecording(false)
+        VoiceInTheRoom.hearsARecording(false, on: voiceFilter)
     }
+
+    /// What the filter measured of who said the phrases of a recorded run with a played file.
+    var testVoiceMeasurements: [AgentTestVoiceMeasurement] { voiceTestAudio?.measurements ?? [] }
 
     private func observe(_ current: SessionCoordinator, events: EventBus, for test: AgentTestHooks) async {
         let observed = await events.subscribe()

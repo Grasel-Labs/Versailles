@@ -34,6 +34,8 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var agentTestRunner: AgentTestRunner?
     /// Agent test mode with `--agent-test-audio`: the recording in the microphone's place.
     private var recording: AgentTestAudioInput?
+    /// The same run with `--agent-test-played`: the filter and the played file that go with the recording.
+    private var voiceSetup: AgentTestAudioSetup?
     private var testing: Bool { agentTest != .disabled }
     /// Opened from outside Applications: only the alert runs, and nothing of the app is made.
     private var mustMove = false
@@ -56,14 +58,21 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Before anything touches `app`: with a recording, no app instance may hold the real microphone.
         if case let .enabled(options) = agentTest, let audio = options.audio {
             do {
-                recording = AgentTestAudioInput(recording: try AgentTestWAV.load(audio.file))
+                let microphone = try AgentTestWAV.load(audio.file)
+                if let played = audio.played {
+                    let setup = AgentTestAudioSetup(recording: microphone, played: try AgentTestWAV.load(played))
+                    voiceSetup = setup
+                    recording = setup.input
+                } else {
+                    recording = AgentTestAudioInput(recording: microphone)
+                }
             } catch {
                 AgentTestRunner.reportError("\(error)", options: options)
                 return
             }
             appOverride = AppComposition(
                 stateChanged: { [weak self] state in self?.updateIcon(state) },
-                activated: {}, recording: recording)
+                activated: {}, recording: recording, voiceTestAudio: voiceSetup)
         }
         Task { await app.startInstalledApplications() }
         Task(priority: .utility) { await app.warmSpeechCacheIfNeeded() }
@@ -128,7 +137,8 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         secrets: secrets,
                         transport: limited,
                         usesTestKeys: true,
-                        recording: recording)
+                        recording: recording,
+                        voiceTestAudio: voiceSetup)
                 } catch {
                     AgentTestRunner.reportError("keys file: \(error)", options: options)
                     return

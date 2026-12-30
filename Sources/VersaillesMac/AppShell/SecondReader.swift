@@ -269,9 +269,9 @@ extension ShellModel {
     public func readAgain(_ sound: [AudioChunk]) async -> SecondReader.Reading? { await secondRecognizer()?.read(sound) }
 
     /// Who said it, over what this Mac played, which the same model reads.
-    public func measureAgain(_ reading: SecondReader.Reading) async -> MeasuredVoice? {
+    public func measureAgain(_ reading: SecondReader.Reading, using filter: MusicFilter = .shared) async -> MeasuredVoice? {
         guard let provider = await secondRecognizer() else { return nil }
-        return await MusicFilter.shared.whoSaid(reading.text, at: reading.wordTimes, from: .wake, comparingWith: .parakeet(provider))
+        return await filter.whoSaid(reading.text, at: reading.wordTimes, from: .wake, comparingWith: .parakeet(provider))
     }
 
     private func secondRecognizer() async -> ParakeetSpeechToTextProvider? {

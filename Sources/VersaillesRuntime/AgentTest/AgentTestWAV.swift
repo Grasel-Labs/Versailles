@@ -19,12 +19,16 @@ public struct AgentTestAudioOptions: Hashable, Sendable {
     public var releaseAfter: Duration
     /// The voice that writes the requests, for this run; nil is the one chosen in the settings.
     public var voice: SpeechEngineOption?
+    /// What the Mac played, as a second file on the same clock as `file`; nil measures nothing (the Mac only).
+    public var played: URL?
 
-    public init(file: URL, mode: AgentTestAudioMode, releaseAfter: Duration = .zero, voice: SpeechEngineOption? = nil) {
+    public init(file: URL, mode: AgentTestAudioMode, releaseAfter: Duration = .zero, voice: SpeechEngineOption? = nil,
+                played: URL? = nil) {
         self.voice = voice
         self.file = file
         self.mode = mode
         self.releaseAfter = releaseAfter
+        self.played = played
     }
 }
 

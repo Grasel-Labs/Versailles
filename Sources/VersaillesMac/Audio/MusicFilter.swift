@@ -21,7 +21,7 @@ import VersaillesRuntime
 ///   and words said meanwhile are of somebody there (``PlayedSilence``).
 ///
 /// The log (category `music`) has numbers only.
-final class MusicFilter: @unchecked Sendable {
+public final class MusicFilter: @unchecked Sendable {
     enum Microphone: Sendable {
         /// Open for a request: always worth cleaning.
         case request
@@ -59,6 +59,8 @@ final class MusicFilter: @unchecked Sendable {
         /// The capture is of all that plays, and not of the usual output alone.
         var hearsEveryOutput = true
         var log: @Sendable (String, LogLevel) -> Void
+        /// Told of every measurement of who said the words, with the times it judged on the clock of `Transcript.wordTimes`.
+        var measured: @Sendable (VoiceEvidence.Reading, MeasuredVoice?, [UInt64]?) -> Void = { _, _, _ in }
 
         #if canImport(AVFoundation)
         static let live = Environment(
@@ -111,7 +113,7 @@ final class MusicFilter: @unchecked Sendable {
     /// A capture that starts this soon after the sound lost no word of it.
     static let shortestWord = 0.25
 
-    static let shared = MusicFilter(environment: .live)
+    public static let shared = MusicFilter(environment: .live)
 
     private enum Phase { case off, starting(since: Double), on(since: Double) }
     /// The way from the loudspeaker to the microphone, which is what the canceller learns.
@@ -233,6 +235,7 @@ final class MusicFilter: @unchecked Sendable {
     func voiceOrigin(ofWordsAt times: [UInt64]?, since began: UInt64? = nil, from microphone: Microphone) -> VoiceOrigin {
         let reading = soundReading(ofWordsAt: times, since: began, from: microphone, playsElsewhere: environment.playsElsewhere())
         log(reading, origin: reading.origin.rawValue, by: "sound", timed: times?.isEmpty == false)
+        environment.measured(reading, reading.origin == .loudspeaker ? .loudspeaker : reading.origin.measured, times)
         return reading.origin
     }
 
@@ -279,6 +282,7 @@ final class MusicFilter: @unchecked Sendable {
         var reading = soundReading(ofWordsAt: times, since: began, from: microphone, playsElsewhere: elsewhere)
         if let measured = reading.origin.measured {
             log(reading, origin: reading.origin.rawValue, by: "sound", timed: timed)
+            environment.measured(reading, measured, times)
             return measured
         }
         let evidence = evidence(of: microphone), former = self.evidence(of: microphone == .request ? .wake : .request)
@@ -301,6 +305,7 @@ final class MusicFilter: @unchecked Sendable {
               var comparison = PlayedWords.compare(heard, played: spoken, before: before)
         else {
             log(reading, origin: reading.origin.rawValue, by: "sound", timed: timed)
+            environment.measured(reading, nil, times)
             return nil
         }
         // A recognizer may skip a sentence whole. That nothing was read of the moment of the words does not mean that nothing was said
@@ -311,6 +316,7 @@ final class MusicFilter: @unchecked Sendable {
                   let again = PlayedWords.compare(heard, played: (spoken + more).sorted { $0.at.lowerBound < $1.at.lowerBound }, before: before)
             else {
                 log(reading, origin: reading.origin.rawValue, by: "sound", timed: timed)
+                environment.measured(reading, nil, times)
                 return nil
             }
             (spoken, comparison) = (spoken + more, again)
@@ -332,7 +338,9 @@ final class MusicFilter: @unchecked Sendable {
         let delay = knowsTheDelay ? "known" : late.map { String(format: "%.1f", $0) } ?? "unknown"
         log(reading, origin: measured.rawValue, by: "words compared=\(comparison.compared) found=\(comparison.found)/\(comparison.content) delay=\(delay)", timed: timed)
         // The words may be of what the capture does not have.
-        return measured == .room && elsewhere && !environment.hearsEveryOutput ? nil : measured
+        let result = measured == .room && elsewhere && !environment.hearsEveryOutput ? nil : measured
+        environment.measured(reading, result, times)
+        return result
     }
 
     /// The sound proves somebody near only where the canceller follows the loudspeaker: `playsElsewhere`, another one plays too.

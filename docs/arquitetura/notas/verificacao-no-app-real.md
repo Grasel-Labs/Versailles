@@ -12,6 +12,21 @@ As opções e os códigos de saída estão no cabeçalho de [`scripts/verify-app
 
 Direto no app, uma gravação WAV ocupa o lugar do microfone (`--agent-test-audio`), sem som e sem abrir microfone. Com `--agent-test-audio-mode wake`, ela toca uma vez, em tempo real, para a escuta do nome e para a do pedido, e pode trazer vários pedidos separados por uns 4 s de silêncio (comece com 1 s). O nome ligado, a janela aberta e a voz (`--agent-test-voice apple|parakeet`) valem só nessa execução. O `result.json` diz, por fala, o que foi ouvido, se a pílula abriu, as ações e o motivo quando nada aconteceu. Com a tela bloqueada ou apagada o app não escuta o nome, e o relatório diz isso.
 
+No Mac, `--agent-test-played <arquivo.wav>` dá o som que o computador tocou, como um segundo arquivo alinhado ao começo do da gravação (os dois começam juntos, quando o microfone abre): o do microfone passa pelo mesmo `MicrophoneLane`, `MusicFilter` e `VoiceEvidence` do app, e o do computador é a referência do filtro, sem tocar som nem gravar a tela. Cada fala do relatório ganha `measured`, `margin` e `rhythm` (no `result.json` e nas linhas `audio utterance` do `log.txt`). Sem esse argumento, nada muda. Só o Mac tem esse modo; no Windows e no Linux a opção é recusada.
+
+```sh
+mkdir -p ~/.versailles-build/verify
+cat > ~/.versailles-build/verify/run-97.sh <<'EOF'
+#!/bin/sh
+export VERSAILLES_AGENT_TEST=1
+exec "$HOME/.versailles-build/app-local/Versailles.app/Contents/MacOS/Versailles" \
+  --agent-test-audio /caminho/microfone.wav --agent-test-played /caminho/computador.wav \
+  --agent-test-audio-mode wake --agent-test-voice apple --agent-test-report /caminho/relatorio
+EOF
+chmod 700 ~/.versailles-build/verify/run-97.sh
+~/.local/bin/versailles-testhost run --timeout 180 -- ~/.versailles-build/verify/run-97.sh
+```
+
 ### No Windows
 
 O `VersaillesWinApp.exe` aceita as mesmas opções e as mesmas variáveis, com caminhos como `C:\testes\fala.wav`, e sai com os mesmos códigos (73: não havia onde escrever o relatório). Rode na área de trabalho: sem ela não há capturas, e o resultado sai como `error`. Feche antes o Versailles que estiver aberto.

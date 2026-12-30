@@ -1,6 +1,36 @@
 import Foundation
 import VersaillesCore
 
+/// One measurement of who said words, as the app's filter left it: the words' time in the recording and the numbers
+/// behind the verdict.
+public struct AgentTestVoiceMeasurement: Hashable, Codable, Sendable {
+    /// Milliseconds into the recording where the measured words began.
+    public var startMs: Int
+    /// Milliseconds into the recording where the measured words ended.
+    public var endMs: Int
+    /// `room`, `silence`, `loudspeaker`, `mixed`, `partly` or `unknown`.
+    public var measured: String
+    /// How far the weakest stretch was from the limit of the loudness and copy tests, in decibels.
+    public var margin: Float?
+    /// How much the words follow what was played, at their worst: 1 is the reference's own rhythm.
+    public var rhythm: Float?
+
+    public init(startMs: Int, endMs: Int, measured: String, margin: Float? = nil, rhythm: Float? = nil) {
+        self.startMs = startMs
+        self.endMs = endMs
+        self.measured = measured
+        self.margin = margin
+        self.rhythm = rhythm
+    }
+}
+
+extension AgentTestVoiceMeasurement {
+    /// The last measurement whose words fall in this stretch of the recording, for an utterance between `first` and `last` ms.
+    static func last(in readings: [AgentTestVoiceMeasurement], from first: Int, to last: Int) -> AgentTestVoiceMeasurement? {
+        readings.last { $0.startMs < last && $0.endMs >= first }
+    }
+}
+
 /// What a recorded-audio run measured. All instants are milliseconds into the recording.
 public struct AgentTestAudioReport: Hashable, Codable, Sendable {
     public struct Heard: Hashable, Codable, Sendable {
@@ -31,6 +61,13 @@ public struct AgentTestAudioReport: Hashable, Codable, Sendable {
         public var question: String?
         /// Why nothing was done, or why the action failed.
         public var reason: String?
+        /// Who said the words, when the run had what the Mac played (`--agent-test-played`): `room`, `silence`,
+        /// `loudspeaker`, `mixed`, `partly` or `unknown`.
+        public var measured: String? = nil
+        /// How far the weakest stretch was from the limit of the loudness and copy tests, in decibels.
+        public var margin: Float? = nil
+        /// How much the words follow what was played, at their worst: 1 is the reference's own rhythm.
+        public var rhythm: Float? = nil
 
         /// ``action`` when the pill answered and nothing had to be done.
         public static let answer = "answer"
@@ -89,6 +126,7 @@ public struct AgentTestAudioReport: Hashable, Codable, Sendable {
     /// One line per utterance, and one for the release, for `log.txt`.
     public var summary: [String] {
         func text(_ value: Int?) -> String { value.map { "\($0)" } ?? "-" }
+        func number(_ value: Float?, _ format: String) -> String { value.map { String(format: format, $0) } ?? "unknown" }
         var lines = utterances.enumerated().map { index, item in
             "audio utterance \(index + 1): \(item.startMs)-\(item.endMs) ms"
                 + " firstPartial=+\(text(item.firstPartialMs))(from start)"
@@ -97,6 +135,9 @@ public struct AgentTestAudioReport: Hashable, Codable, Sendable {
                 + (item.openedPill.map { " pill=\($0 ? "opened" : "-")"
                     // The verb alone: the rest may repeat what was said.
                     + " action=\(item.action?.split(separator: " ").first ?? "-") asked=\(item.question != nil)" } ?? "")
+                + (item.measured.map {
+                    " measured=\($0) margin=\(number(item.margin, "%.1f")) dB rhythm=\(number(item.rhythm, "%.2f"))"
+                } ?? "")
         }
         if let release {
             lines.append("audio release: \(release.atMs) ms final=\(text(release.finalMs)) route=\(text(release.routeMs))"
@@ -157,18 +198,24 @@ public struct AgentTestVoiceTimeline: Sendable {
     }
 
     public func report(options: AgentTestAudioOptions, recording: AgentTestWAV,
-                       microphone: [AgentTestSpeechSpan]) -> AgentTestAudioReport {
+                       microphone: [AgentTestSpeechSpan],
+                       measurements: [AgentTestVoiceMeasurement] = []) -> AgentTestAudioReport {
         let spans = recording.speechSpans()
         let utterances = spans.enumerated().map { index, span in
             let next = index + 1 < spans.count ? spans[index + 1].startMs : Int.max
             let window = span.startMs..<next
             let heard = transcripts.filter { window.contains($0.atMs) }
-            return AgentTestAudioReport.Utterance(
+            var utterance = AgentTestAudioReport.Utterance(
                 startMs: span.startMs, endMs: span.endMs,
                 firstPartialMs: heard.first { !$0.isFinal }.map { $0.atMs - span.startMs },
                 finalMs: heard.first { $0.isFinal }.map { $0.atMs - span.endMs },
                 routeMs: routes.first { window.contains($0) }.map { $0 - span.endMs },
                 firstActionMs: actions.first { window.contains($0) }.map { $0 - span.endMs })
+            let measured = AgentTestVoiceMeasurement.last(in: measurements, from: index == 0 ? Int.min : span.startMs, to: next)
+            utterance.measured = measured?.measured
+            utterance.margin = measured?.margin
+            utterance.rhythm = measured?.rhythm
+            return utterance
         }
         let stops = interruptions.map { stop in
             AgentTestAudioReport.Stop(atMs: stop.atMs, source: stop.source,
