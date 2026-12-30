@@ -143,10 +143,9 @@ extension WindowsVoiceModels {
             }) else { throw Failure.engine }
             for (name, digest) in parts {
                 let final = folder.appendingPathComponent(name)
-                if sha256(final) != digest {
-                    try replace(at: final, sleep: sleep)
-                    try await moveItem(at: staging.appendingPathComponent(name), to: final, sleep: sleep)
-                }
+                guard try await pinnedFileState(final, sha: digest, sleep: sleep) != .matches else { continue }
+                try replace(at: final, sleep: sleep)
+                try await moveItem(at: staging.appendingPathComponent(name), to: final, sleep: sleep)
             }
         } catch {
             await removeItem(at: staging, sleep: sleep)

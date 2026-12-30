@@ -324,6 +324,65 @@ private struct Downloaded: Sendable {
         #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("sherpa-onnx-c-api.dll").path))
     }
 
+    private func hold(_ file: URL) throws -> HeldFile {
+        let handle = CreateFileW(wideString(file.path), DWORD(GENERIC_READ), 0, nil, DWORD(OPEN_EXISTING), DWORD(FILE_ATTRIBUTE_NORMAL), nil)
+        try #require(handle != INVALID_HANDLE_VALUE)
+        return HeldFile(handle)
+    }
+
+    @Test func aGoodModelFileHeldWhileItIsReadIsNotDeleted() async throws {
+        let good = Data("good-model-content".utf8)
+        let sha = try #require(WindowsVoiceModels.sha256(writeTemp(good)))
+        let model = WindowsVoiceModel(id: "tiny", name: "Tiny", folderName: "tiny", files: [
+            .init(name: "good.onnx", url: "https://example.invalid/good", bytes: Int64(good.count), sha256: sha),
+        ])
+        let models = try models(of: [model])
+        let folder = try #require(models.folder(of: model))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("good.onnx")
+        try good.write(to: file)
+        let heldFile = try hold(file)
+        defer { heldFile.close() }
+        let waits = Locked<[Int]>([])
+
+        try await WindowsVoiceModels.removeMismatchedFiles(of: model, in: folder, sleep: { milliseconds in
+            waits.update { $0.append(milliseconds) }
+            heldFile.close()
+        })
+
+        #expect(waits.value == [10])
+        #expect(WindowsVoiceModels.isPresent(file))
+        #expect(try Data(contentsOf: file) == good)
+    }
+
+    @Test func aGoodEngineLibraryHeldWhileItIsReadIsNotDeleted() async throws {
+        let good = Data("good-engine-library".utf8)
+        let sha = try #require(WindowsVoiceModels.sha256(writeTemp(good)))
+        let model = WindowsVoiceModel(id: "tiny", name: "Tiny", folderName: "tiny", files: [])
+        let models = try models(of: [model])
+        let folder = try #require(models.folder(of: model))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let library = folder.appendingPathComponent("onnxruntime.dll")
+        try good.write(to: library)
+        let heldFile = try hold(library)
+        defer { heldFile.close() }
+        let waits = Locked<[Int]>([])
+
+        try await WindowsVoiceModels.removeMismatchedFiles(
+            of: model,
+            in: folder,
+            parts: ["onnxruntime.dll": sha],
+            sleep: { milliseconds in
+                waits.update { $0.append(milliseconds) }
+                heldFile.close()
+            }
+        )
+
+        #expect(waits.value == [10])
+        #expect(WindowsVoiceModels.isPresent(library))
+        #expect(try Data(contentsOf: library) == good)
+    }
+
     @Test func hasValidFilesRefusesTruncatedAndSwappedBeforeCallingTheEngine() async throws {
         let good = Data("good-model-content".utf8)
         let swapped = Data("swap-model-content".utf8)

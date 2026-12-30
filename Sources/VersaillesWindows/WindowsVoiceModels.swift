@@ -104,6 +104,8 @@ actor WindowsVoiceModels {
 
     enum Failure: Error { case download, space, engine, removal, removalLater, damaged, inUse }
 
+    enum PinnedFileState: Sendable { case absent, matches, differs }
+
     enum Command: Equatable {
         case use(String), download(String), remove(String), cancel, off
 
@@ -340,24 +342,55 @@ actor WindowsVoiceModels {
         return versailles_win_file_stamp(file.path, &stamp) == 1 ? stamp : nil
     }
 
+    private static func readableSize(at file: URL) -> Int64? {
+        ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value
+    }
+
+    /// Reads `url` against the pinned size and hash. An unreadable file is not a mismatch:
+    /// wait and read it again, and if it is still held throw `Failure.inUse`.
+    @concurrent static func pinnedFileState(
+        _ url: URL,
+        bytes: Int64? = nil,
+        sha expected: String,
+        sleep: @Sendable (Int) -> Void = { Thread.sleep(forTimeInterval: Double($0) / 1000) }
+    ) async throws -> PinnedFileState {
+        let waits = SecureFileStorage.busyFileWaits
+        for attempt in 0...waits.count {
+            if attempt > 0 { sleep(waits[attempt - 1]) }
+            guard Self.isPresent(url) else { return .absent }
+            if let bytes {
+                guard let actual = Self.readableSize(at: url) else { continue }
+                if actual != bytes { return .differs }
+            }
+            guard let digest = Self.sha256(url) else { continue }
+            return digest == expected ? .matches : .differs
+        }
+        throw Failure.inUse
+    }
+
     /// Deletes any engine or model file in `folder` whose size or SHA-256 does not match the manifest, so a damaged
     /// model is really downloaded again instead of skipped as "already exists".
-    static func removeMismatchedFiles(of model: WindowsVoiceModel, in folder: URL) async throws {
+    static func removeMismatchedFiles(
+        of model: WindowsVoiceModel,
+        in folder: URL,
+        parts: [String: String] = WindowsVoiceModel.engineParts,
+        sleep: @Sendable (Int) -> Void = { Thread.sleep(forTimeInterval: Double($0) / 1000) }
+    ) async throws {
         let files = FileManager.default
         await WindowsParakeet.beginRemoval(of: folder)
         defer { WindowsParakeet.endRemoval(of: folder) }
         try? files.removeItem(at: folder.appendingPathComponent(removalMarker))
         for name in VoiceModelIndex.files { try? files.removeItem(at: folder.appendingPathComponent(name)) }
-        for (name, sha) in WindowsVoiceModel.engineParts {
+        for (name, sha) in parts {
             let url = folder.appendingPathComponent(name)
-            if Self.isPresent(url), Self.sha256(url) != sha {
+            if try await Self.pinnedFileState(url, sha: sha, sleep: sleep) == .differs {
                 try? files.removeItem(at: url)
             }
         }
         for file in model.files {
             let url = folder.appendingPathComponent(file.name)
-            guard Self.isPresent(url),
-                  Self.bytes(at: url) != file.bytes || Self.sha256(url) != file.sha256 else { continue }
+            let state = try await Self.pinnedFileState(url, bytes: file.bytes, sha: file.sha256, sleep: sleep)
+            guard state == .differs else { continue }
             for _ in 0..<10 where Self.isPresent(url) {
                 if (try? files.removeItem(at: url)) != nil { break }
                 try? await Task.sleep(for: .milliseconds(300))
@@ -379,7 +412,12 @@ actor WindowsVoiceModels {
            free.int64Value < needed + 200_000_000 {
             throw Failure.space
         }
-        if !WindowsVoiceModel.engineParts.allSatisfy({ Self.sha256(folder.appendingPathComponent($0)) == $1 }) {
+        var engineReady = true
+        for (name, digest) in WindowsVoiceModel.engineParts {
+            let final = folder.appendingPathComponent(name)
+            if try await Self.pinnedFileState(final, sha: digest) != .matches { engineReady = false }
+        }
+        if !engineReady {
             let packed = try await fetch(WindowsVoiceModel.engine, into: folder, done: done, of: model)
             do {
                 try await Self.installEngine(packed, in: folder)
@@ -417,8 +455,11 @@ actor WindowsVoiceModels {
                 }
             }
             guard Self.bytes(at: part) == file.bytes else { continue }
-            if Self.sha256(part) == file.sha256 { return part }
-            await Self.removeItem(at: part)
+            switch try await Self.pinnedFileState(part, bytes: file.bytes, sha: file.sha256) {
+            case .matches: return part
+            case .absent: continue
+            case .differs: await Self.removeItem(at: part)
+            }
         }
         throw Failure.download
     }
