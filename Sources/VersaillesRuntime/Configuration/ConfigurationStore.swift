@@ -750,8 +750,13 @@ package enum SecureFileStorage {
     }
 
     /// Writes `data` to `url` atomically, trying again while Windows briefly holds the file.
-    static func writeReplacing(_ data: Data, to url: URL) throws {
-        try retryingBusyFile { try data.write(to: url, options: .atomic) }
+    static func writeReplacing(
+        _ data: Data,
+        to url: URL,
+        waits: [Int] = busyFileWaits,
+        sleep: (Int) -> Void = { Thread.sleep(forTimeInterval: Double($0) / 1000) }
+    ) throws {
+        try retryingBusyFile(waits: waits, sleep: sleep) { try data.write(to: url, options: .atomic) }
     }
 
     /// Reads `url`, trying again while Windows briefly holds the file in another program.
@@ -917,6 +922,19 @@ package enum SecureFileStorage {
             try verifyOwnedByCurrentUser(existingAttrs, errorLabel: "\(errorLabel) file")
         }
 
+#if os(Windows)
+        // Data.write(.atomic) already writes its own temporary and swaps it in; a
+        // second temporary file would only add one more way to fail.
+        do {
+            try Self.writeReplacing(data, to: fileURL, waits: waits, sleep: sleep)
+        } catch {
+            throw SettingsFileFailure(
+                step: .replace,
+                code: SettingsFileFailure.numericCode(of: error),
+                message: "Failed to replace \(errorLabel)"
+            )
+        }
+#else
         let tempURL = directory.appendingPathComponent(".\(fileURL.lastPathComponent).\(UUID().uuidString).tmp")
         defer {
             if fileManager.fileExists(atPath: tempURL.path) {
@@ -924,28 +942,19 @@ package enum SecureFileStorage {
             }
         }
 
-#if os(Windows)
-        let created = fileManager.createFile(atPath: tempURL.path, contents: data)
-#else
         let created = fileManager.createFile(
             atPath: tempURL.path,
             contents: data,
             attributes: [.posixPermissions: 0o600]
         )
-#endif
         guard created else {
-#if os(Windows)
-            let code = -1
-#else
             let code = errno != 0 ? Int(errno) : -1
-#endif
             throw SettingsFileFailure(
                 step: .write,
                 code: code,
                 message: "Failed to create temporary \(errorLabel) file"
             )
         }
-#if !os(Windows)
         try setPermissions(
             fileManager,
             [.posixPermissions: 0o600],
@@ -954,14 +963,12 @@ package enum SecureFileStorage {
             sleep: sleep,
             setAttributes: setAttributes
         )
-#endif
 
         // Portable atomic replacement: rename(2) over the destination.
         // FileManager.replaceItemAt is absent/unreliable in
         // swift-corelibs-foundation, and remove+move would open a window
         // where the destination does not exist.
         try Self.renameAtomically(tempURL, to: fileURL, errorLabel: errorLabel, waits: waits, sleep: sleep)
-#if !os(Windows)
         // The swap already happened: a permission refresh that fails must not turn a saved file into "not saved".
         try? setPermissions(
             fileManager,
@@ -1021,6 +1028,7 @@ package enum SecureFileStorage {
     /// re-export of the platform C library (Darwin on macOS, Glibc on
     /// Linux); scripts/check-portable.sh forbids importing Glibc/Darwin
     /// directly in portable targets.
+#if !os(Windows)
     static func renameAtomically(
         _ source: URL,
         to destination: URL,
@@ -1028,27 +1036,6 @@ package enum SecureFileStorage {
         waits: [Int] = busyFileWaits,
         sleep: (Int) -> Void = { Thread.sleep(forTimeInterval: Double($0) / 1000) }
     ) throws {
-#if os(Windows)
-        // The MSVC CRT `rename` refuses to replace an existing destination, portable targets
-        // may not import WinSDK for MoveFileExW, and corelibs-foundation's replaceItemAt traps
-        // ("not yet implemented") on Windows. Data.write(.atomic) goes through the
-        // temp-file + MoveFileExW(REPLACE_EXISTING) path that corelibs does implement.
-        // Antivirus, indexers and backups may hold the new temp file or the destination for
-        // a few milliseconds, so both the read and the replacement try again while busy.
-        do {
-            try Self.retryingBusyFile(waits: waits, sleep: sleep) {
-                let data = try Data(contentsOf: source)
-                try data.write(to: destination, options: .atomic)
-            }
-        } catch {
-            throw SettingsFileFailure(
-                step: .replace,
-                code: SettingsFileFailure.numericCode(of: error),
-                message: "Failed to replace \(errorLabel)"
-            )
-        }
-        try? FileManager.default.removeItem(at: source)
-#else
         let result = source.path.withCString { oldPath in
             destination.path.withCString { newPath in
                 rename(oldPath, newPath)
@@ -1061,8 +1048,8 @@ package enum SecureFileStorage {
                 message: "\(errorLabel).atomicWrite"
             )
         }
-#endif
     }
+#endif
 
     static func verifyOwnedByCurrentUser(_ attrs: [FileAttributeKey: Any], errorLabel: String) throws {
 #if os(Windows)
