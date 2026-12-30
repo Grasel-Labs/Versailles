@@ -36,6 +36,53 @@ struct InvocationFieldGeometryTests {
                 "\(label): clip scrolled sideways by \(clip.bounds.origin.x)")
     }
 
+    private struct FieldReadiness {
+        var visible = false
+        var hasField = false
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+        var clipX: CGFloat = 0
+        var clipY: CGFloat = 0
+        var clipWidth: CGFloat = 0
+        var scrollWidth: CGFloat = 0
+        var textWidth: CGFloat = 0
+
+        var ready: Bool {
+            visible && hasField && width >= 367.5 && height >= 25.5
+                && abs(clipX) <= 0.5 && abs(clipY) <= 0.5
+        }
+
+        var description: String {
+            "visible=\(visible) field=\(hasField) size=\(width)x\(height) clipOrigin=\(clipX),\(clipY) clipWidth=\(clipWidth) scrollWidth=\(scrollWidth) textWidth=\(textWidth)"
+        }
+    }
+
+    /// The panel opens with a scale animation that transforms the field's AppKit views; wait for the
+    /// field to be at full size and its clip at the cut before checking it. A fixed number of turns
+    /// always ends; under load each turn is longer, never shorter, and the failure says what was missing.
+    private func waitUntilFieldIsVisible(_ panel: NSWindow, sourceLocation: SourceLocation = #_sourceLocation) async {
+        var last = FieldReadiness()
+        for _ in 0..<300 {
+            var state = FieldReadiness(visible: panel.isVisible)
+            if let text = textView(in: panel.contentView), let scroll = text.enclosingScrollView {
+                let size = scroll.convert(scroll.bounds, to: nil).size
+                let clipBounds = scroll.contentView.bounds
+                state.hasField = true
+                state.width = size.width
+                state.height = size.height
+                state.clipX = clipBounds.origin.x
+                state.clipY = clipBounds.origin.y
+                state.clipWidth = clipBounds.width
+                state.scrollWidth = scroll.frame.width
+                state.textWidth = text.frame.width
+            }
+            last = state
+            if state.ready { return }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        Issue.record("the field never became ready in 300 turns: \(last.description)", sourceLocation: sourceLocation)
+    }
+
     @Test(arguments: ["aqua", "darkAqua"])
     func fieldNeverScrollsSideways(look: String) async throws {
         let model = InvocationPanelModel(installedApplications: catalog())
@@ -43,7 +90,7 @@ struct InvocationFieldGeometryTests {
         window.panelForTesting.appearance = NSAppearance(named: look == "darkAqua" ? .darkAqua : .aqua)
         model.update(phase: .typing, mode: .textOnly, announcement: nil, audioLevel: 0)
         window.show(onKey: {}, onCancel: {})
-        try? await Task.sleep(for: .milliseconds(900))
+        await waitUntilFieldIsVisible(window.panelForTesting)
         let text = try #require(textView(in: window.panelForTesting.contentView))
         expectNoSidewaysScroll("empty", text)
 
@@ -67,6 +114,7 @@ struct InvocationFieldGeometryTests {
         text.insertText(" abre o @saf", replacementRange: text.selectedRange())
         try? await Task.sleep(for: .milliseconds(200))
         #expect(model.isMentionPickerOpen, "the @ list opens")
+        _ = window.panelForTesting.makeFirstResponder(text)
         text.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         try? await Task.sleep(for: .milliseconds(300))
         #expect(model.mentionedApplications.map(\.displayName) == ["Safari"], "the @ pill is tagged")

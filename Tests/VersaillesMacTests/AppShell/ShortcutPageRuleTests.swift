@@ -122,7 +122,12 @@ struct ShortcutPageRuleTests {
         let held = try pixels(ShortcutKeyRow(keys: keys, pressed: true, reduced: true))
         let recording = try pixels(ShortcutKeyRow(keys: keys, live: true, reduced: true))
         #expect(resting != held)
-        #expect(recording == held)
+        #expect(recording.count == held.count)
+        // Measured on the Mac mini: two renders of the same row differed by 1/255 in at most 478 of 118560
+        // channel samples while the renderer warms up; a resting key differs from a held one by up to 235/255
+        // in 52321 samples. One level is raster rounding, not a different drawing.
+        let deepestDifference = zip(recording, held).map { abs(Int($0) - Int($1)) }.max() ?? 0
+        #expect(deepestDifference <= 1, "recording differs from a held key by \(deepestDifference)/255")
     }
 
     @Test func withReduceMotionAPressedKeyChangesColorWhereItIs() throws {

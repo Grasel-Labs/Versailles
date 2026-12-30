@@ -635,18 +635,66 @@ enum MentionPillImageRenderer {
 
 /// Never scrolls sideways: the field wraps its text, so a horizontal offset can only crop the first glyph.
 private final class MentionClipView: NSClipView {
+    private var pinsVertically: Bool {
+        guard let scroll = enclosingScrollView else { return true }
+        return !scroll.hasVerticalScroller
+    }
+
+    private func pinned(_ origin: NSPoint) -> NSPoint {
+        var point = origin
+        point.x = 0
+        if pinsVertically { point.y = 0 }
+        return point
+    }
+
+    override var bounds: NSRect {
+        get { super.bounds }
+        set {
+            var rect = newValue
+            rect.origin = pinned(rect.origin)
+            super.bounds = rect
+        }
+    }
+
+    override func setBoundsOrigin(_ point: NSPoint) {
+        super.setBoundsOrigin(pinned(point))
+    }
+
     override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
         var rect = super.constrainBoundsRect(proposedBounds)
-        rect.origin.x = 0
+        rect.origin = pinned(rect.origin)
         return rect
+    }
+
+    override func layout() {
+        super.layout()
+        pinBounds()
+    }
+
+    func pinBounds() {
+        let current = super.bounds
+        let origin = pinned(current.origin)
+        guard origin != current.origin else { return }
+        super.bounds = NSRect(origin: origin, size: current.size)
     }
 }
 
 final class MentionNSTextView: NSTextView {
+    private var fittedWidth: CGFloat {
+        if let width = enclosingScrollView?.contentSize.width, width > 1 { return width }
+        return fieldWidth
+    }
+
     // Born 375 pt wide in a 368 pt field; clamp so the overflow is never centered.
     override func setFrameSize(_ newSize: NSSize) {
         var size = newSize
-        if size.width > fieldWidth { size.width = fieldWidth }
+        if size.width > fittedWidth { size.width = fittedWidth }
+        // Before the first layout AppKit gives the empty document a taller-than-field frame;
+        // that makes the clip view scroll it up by a couple of points. Keep it to the field height.
+        if string.isEmpty, let clipHeight = enclosingScrollView?.contentView.bounds.height,
+           clipHeight > 0, size.height != clipHeight {
+            size.height = clipHeight
+        }
         super.setFrameSize(size)
     }
 
@@ -657,6 +705,8 @@ final class MentionNSTextView: NSTextView {
         set {
             var rect = newValue
             rect.origin.x = 0
+            rect.origin.y = 0
+            if rect.size.width > fittedWidth { rect.size.width = fittedWidth }
             super.frame = rect
         }
     }
@@ -669,6 +719,7 @@ final class MentionNSTextView: NSTextView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        (enclosingScrollView?.contentView as? MentionClipView)?.pinBounds()
         super.draw(dirtyRect)
         guard string.isEmpty, !placeholderText.isEmpty else { return }
         let attrs: [NSAttributedString.Key: Any] = [
@@ -777,8 +828,9 @@ private struct MentionTextEditor: NSViewRepresentable {
         context.coordinator.parent = self
         guard let textView = context.coordinator.textView else { return }
 
-        if abs(textView.frame.width - fieldWidth) > 0.5 {
-            textView.setFrameSize(NSSize(width: fieldWidth, height: textView.frame.height))
+        let fieldVisibleWidth = scrollView.contentSize.width > 1 ? scrollView.contentSize.width : fieldWidth
+        if abs(textView.frame.width - fieldVisibleWidth) > 0.5 {
+            textView.setFrameSize(NSSize(width: fieldVisibleWidth, height: textView.frame.height))
         }
         let targetWidth = min(fieldWidth, max(1, scrollView.contentSize.width < 1 ? fieldWidth : scrollView.contentSize.width))
         if let container = textView.textContainer, abs(container.containerSize.width - targetWidth) > 0.5 {
@@ -789,6 +841,11 @@ private struct MentionTextEditor: NSViewRepresentable {
         context.coordinator.syncFromModelIfNeeded(model: model, palette: palette, colorScheme: colorScheme, force: false)
         context.coordinator.focusIfNeeded(textView)
         context.coordinator.updateMeasuredHeight(textView)
+        // The opening animation can leave the clip view centered off the field's left edge; keep it at the cut.
+        if let scrollView = textView.enclosingScrollView, !scrollView.hasVerticalScroller {
+            scrollView.contentView.scroll(to: .zero)
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+        }
     }
 
     @MainActor

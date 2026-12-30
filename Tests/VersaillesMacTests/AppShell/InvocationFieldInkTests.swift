@@ -119,6 +119,53 @@ struct InvocationFieldInkTests {
         return ink
     }
 
+    private struct FieldReadiness {
+        var visible = false
+        var hasField = false
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+        var clipX: CGFloat = 0
+        var clipY: CGFloat = 0
+        var clipWidth: CGFloat = 0
+        var scrollWidth: CGFloat = 0
+        var textWidth: CGFloat = 0
+
+        var ready: Bool {
+            visible && hasField && width >= 367.5 && height >= 25.5
+                && abs(clipX) <= 0.5 && abs(clipY) <= 0.5
+        }
+
+        var description: String {
+            "visible=\(visible) field=\(hasField) size=\(width)x\(height) clipOrigin=\(clipX),\(clipY) clipWidth=\(clipWidth) scrollWidth=\(scrollWidth) textWidth=\(textWidth)"
+        }
+    }
+
+    /// The panel opens with a scale animation that transforms the field's AppKit views; wait for the
+    /// field to be at full size and its clip at the cut before checking it. A fixed number of turns
+    /// always ends; under load each turn is longer, never shorter, and the failure says what was missing.
+    private func waitUntilFieldIsVisible(_ panel: NSWindow, sourceLocation: SourceLocation = #_sourceLocation) async {
+        var last = FieldReadiness()
+        for _ in 0..<300 {
+            var state = FieldReadiness(visible: panel.isVisible)
+            if let text = textView(in: panel.contentView), let scroll = text.enclosingScrollView {
+                let size = scroll.convert(scroll.bounds, to: nil).size
+                let clipBounds = scroll.contentView.bounds
+                state.hasField = true
+                state.width = size.width
+                state.height = size.height
+                state.clipX = clipBounds.origin.x
+                state.clipY = clipBounds.origin.y
+                state.clipWidth = clipBounds.width
+                state.scrollWidth = scroll.frame.width
+                state.textWidth = text.frame.width
+            }
+            last = state
+            if state.ready { return }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        Issue.record("the field never became ready in 300 turns: \(last.description)", sourceLocation: sourceLocation)
+    }
+
     @Test(arguments: ["aqua", "darkAqua"])
     func firstLetterClearOfTheCutAndOnTheSameLine(look: String) async throws {
         _ = NSApplication.shared
@@ -131,7 +178,7 @@ struct InvocationFieldInkTests {
         model.update(phase: .typing, mode: .unified, announcement: nil, audioLevel: 0)
         model.offerTalk(hint: TalkHint.line(shortcut: ShortcutRules.written("Option+Space")), talk: {})
         window.show(focus: true, onKey: {}, onCancel: {})
-        try? await Task.sleep(for: .milliseconds(2000))
+        await waitUntilFieldIsVisible(window.panelForTesting)
         let text = try #require(textView(in: window.panelForTesting.contentView))
         let scroll = try #require(text.enclosingScrollView)
         let field = scroll.convert(scroll.bounds, to: nil)
