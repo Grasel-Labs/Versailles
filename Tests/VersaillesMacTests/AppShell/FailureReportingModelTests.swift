@@ -44,7 +44,7 @@ struct FailureReportingModelTests {
         #expect(((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []).isEmpty)
     }
 
-    @Test func settingsFailureRecordsStepAndNumericCodeWithoutFileDetails() async throws {
+    @Test func settingsFailureMessageCarriesStepAndNumericCodeWithoutFileDetails() async throws {
         let id = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: id))
         let directory = FileManager.default.temporaryDirectory.appending(path: id)
@@ -56,11 +56,12 @@ struct FailureReportingModelTests {
         await model.update(enabled: true)
         let failure = SettingsFileFailure(step: .replace, code: 32, message: "Failed to replace providers configuration")
         await model.recordSettingsFailure(code: "settings.save", error: failure)
+        await model.recordSettingsFailure(code: "settings.save")
         let entries = try await model.store.recentEntries()
-        #expect(entries.count == 1)
-        #expect(entries[0].step == "replace")
-        #expect(entries[0].errorCode == 32)
-        #expect(entries[0].message == "Settings operation failed")
+        #expect(entries.count == 2)
+        #expect(entries[0].code == "settings.save")
+        #expect(entries[0].message == "Settings operation failed (replace, 32)")
+        #expect(entries[1].message == "Settings operation failed")
         let logs = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         for url in logs {
             let text = try String(contentsOf: url, encoding: .utf8)

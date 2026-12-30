@@ -59,6 +59,33 @@ struct FailureReportTests {
         #expect(abs(decoded.createdAt.timeIntervalSince(package.createdAt)) < 1)
     }
 
+    @Test func settingsFailurePackageKeepsTheExactEntryKeys() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FailureLogStore(directoryURL: directory, appVersion: "2.0.0", isEnabled: true)
+        let failure = SettingsFileFailure(step: .replace, code: 32, message: "Failed to replace providers configuration")
+        let message = SettingsFileFailure.logMessage(for: failure, code: "settings.save")
+        #expect(message == "Settings operation failed (replace, 32)")
+        #expect(SettingsFileFailure.logMessage(for: nil, code: "settings.save") == "Settings operation failed")
+        try await store.record(area: .configuration, code: "settings.save", message: message)
+        let package = try await FailureReportBuilder(store: store, environment: environment()).makePackage()
+
+        let expectedKeys: Set<String> = ["occurredAt", "appVersion", "area", "code", "message"]
+        let encoded = try package.encoded()
+        let object = try #require(try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        let errors = try #require(object["errors"] as? [[String: Any]])
+        #expect(errors.count == 1)
+        #expect(Set(errors[0].keys) == expectedKeys)
+        #expect(errors[0]["message"] as? String == "Settings operation failed (replace, 32)")
+
+        let attachmentText = try #require(package.logAttachment?.text)
+        let lines = attachmentText.split(whereSeparator: \.isNewline).map(String.init)
+        #expect(lines.count == 1)
+        let attached = try #require(try JSONSerialization.jsonObject(with: Data(lines[0].utf8)) as? [String: Any])
+        #expect(Set(attached.keys) == expectedKeys)
+        #expect(attached["message"] as? String == "Settings operation failed (replace, 32)")
+    }
+
     @Test func sendingWorksWithRealLoopbackHTTPServer() async throws {
         let server = try LocalHTTPServer { _ in
             LocalHTTPServer.StubResponse(

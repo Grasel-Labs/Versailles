@@ -130,7 +130,6 @@ struct WindowsReportSettingsTests {
         #expect(entries[0].area == .configuration)
         #expect(entries[0].code == "settings.load")
         #expect(entries[0].message == "Settings operation failed")
-        #expect(entries[0].step == "read")
     }
 
     @Test func voiceLoadFailureIsRecordedInsteadOfLeavingSilently() async throws {

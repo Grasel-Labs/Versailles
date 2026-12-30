@@ -695,20 +695,35 @@ public struct SettingsFileFailure: Error, Hashable, LocalizedError, Sendable {
 
     public var errorDescription: String? { message }
 
+    /// The message for the settings failure log: today's text, plus the step and numeric code when both are known.
+    /// It never includes the file path, the user name, or the contents.
+    public static func logMessage(for error: (any Error)?, code: String) -> String {
+        let details = logDetails(for: error, code: code)
+        guard let step = details.step, let errorCode = details.code else {
+            return "Settings operation failed"
+        }
+        return "Settings operation failed (\(step), \(errorCode))"
+    }
+
     /// The step and numeric code for the settings failure log; never includes a path, user name, or contents.
-    public static func logDetails(for error: (any Error)?, code: String) -> (step: String?, code: Int?) {
+    static func logDetails(for error: (any Error)?, code: String) -> (step: String?, code: Int?) {
         if let failure = error as? SettingsFileFailure {
             return (failure.step.rawValue, failure.code)
         }
+        guard let error else { return (nil, nil) }
         let step = code.hasSuffix(".load") ? Step.read.rawValue : nil
-        return (step, error.map { numericCode(of: $0) })
+        let numeric = numericCode(of: error)
+        return (step, numeric == 0 ? nil : numeric)
     }
 
-    /// The most specific numeric code in `error`: a Win32 or POSIX code under it when present, else its NSError code.
+    /// The most specific numeric code in `error`: its Win32 code, a POSIX code under it, or its NSError code.
     static func numericCode(of error: any Error) -> Int {
         if let failure = error as? SettingsFileFailure { return failure.code }
         if let versailles = error as? VersaillesError, case let .system(_, code) = versailles {
             return Int(code)
+        }
+        if let windowsCode = SecureFileStorage.windowsErrorCode(of: error) {
+            return windowsCode
         }
         var fallback: Int?
         var pending: [Any] = [error]
@@ -717,20 +732,10 @@ public struct SettingsFileFailure: Error, Hashable, LocalizedError, Sendable {
             checked += 1
             if let nsError = value as? NSError {
                 if fallback == nil { fallback = nsError.code }
-                if nsError.domain == "NSWin32ErrorDomain" || nsError.domain == "NSPOSIXErrorDomain" {
-                    return nsError.code
-                }
+                if nsError.domain == "NSPOSIXErrorDomain" { return nsError.code }
                 if let underlying = nsError.userInfo[NSUnderlyingErrorKey] {
                     pending.append(underlying)
                 }
-            }
-            let typeName = String(reflecting: type(of: value))
-            guard typeName == "Win32Error" || typeName.hasSuffix(".Win32Error") else { continue }
-            for child in Mirror(reflecting: value).children where child.label == "code" {
-                if let code = child.value as? Int { return code }
-                if let code = child.value as? UInt32 { return Int(code) }
-                if let code = child.value as? UInt { return Int(code) }
-                if let code = child.value as? Int32 { return Int(code) }
             }
         }
         return fallback ?? 0
@@ -787,18 +792,15 @@ enum SecureFileStorage {
         }
     }
 
-    /// True when Foundation's error hides a Win32 busy code in `NSUnderlyingErrorKey`.
-    /// Foundation keeps its internal `Win32Error` there; once bridged to `NSError` it loses
-    /// the Win32 code, so the value's `code` is read with reflection.
-    private static func isBusyFileError(_ error: Error) -> Bool {
+    /// The numeric Win32 code Foundation hides under `NSUnderlyingErrorKey`, found through its internal `Win32Error`.
+    /// Once bridged to `NSError` the value loses the Win32 code, so `code` is read with reflection.
+    static func windowsErrorCode(of error: any Error) -> Int? {
         var pending: [Any] = [error]
         var checked = 0
         while checked < 8, let value = pending.popLast() {
             checked += 1
             if let nsError = value as? NSError {
-                if nsError.domain == "NSWin32ErrorDomain" && busyFileCodes.contains(nsError.code) {
-                    return true
-                }
+                if nsError.domain == "NSWin32ErrorDomain" { return nsError.code }
                 if let underlying = nsError.userInfo[NSUnderlyingErrorKey] {
                     pending.append(underlying)
                 }
@@ -806,13 +808,19 @@ enum SecureFileStorage {
             let typeName = String(reflecting: type(of: value))
             guard typeName == "Win32Error" || typeName.hasSuffix(".Win32Error") else { continue }
             for child in Mirror(reflecting: value).children where child.label == "code" {
-                if let code = child.value as? Int, busyFileCodes.contains(code) { return true }
-                if let code = child.value as? UInt32, busyFileCodes.contains(Int(code)) { return true }
-                if let code = child.value as? UInt, busyFileCodes.contains(Int(code)) { return true }
-                if let code = child.value as? Int32, busyFileCodes.contains(Int(code)) { return true }
+                if let code = child.value as? Int { return code }
+                if let code = child.value as? UInt32 { return Int(code) }
+                if let code = child.value as? UInt { return Int(code) }
+                if let code = child.value as? Int32 { return Int(code) }
             }
         }
-        return false
+        return nil
+    }
+
+    /// True when Foundation's error hides a Win32 busy code in `NSUnderlyingErrorKey`.
+    private static func isBusyFileError(_ error: Error) -> Bool {
+        guard let code = windowsErrorCode(of: error) else { return false }
+        return busyFileCodes.contains(code)
     }
 
     static func writeAtomically(
