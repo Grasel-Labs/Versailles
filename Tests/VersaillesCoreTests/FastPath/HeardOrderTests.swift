@@ -8,12 +8,15 @@ import Testing
 struct HeardOrderTests {
     /// As the catalog of a Mac answers: whole names, and near ones by ear.
     private struct Apps: FastPathApplicationResolving {
-        static let names = ["safari": "Safari", "notas": "Notas", "mail": "Mail", "tempo": "Tempo", "casa": "Casa", "loja": "Loja", "google chrome": "Google Chrome"]
+        static let names = ["safari": "Safari", "notas": "Notas", "mail": "Mail", "tempo": "Tempo", "casa": "Casa", "loja": "Loja", "google chrome": "Google Chrome",
+                            "terminal": "Terminal", "musica": "Música", "calculadora": "Calculadora"]
         static let near = ["meio": "Mail", "app": "Mail", "gmail": "Mail", "aula": "Mail", "notchas": "Notas"]
         private static func app(_ name: String?) -> FastPathApplication? { name.map { FastPathApplication(displayName: $0, bundleID: "com.example.\($0)") } }
         func resolveApplication(named name: String) -> FastPathApplication? { application(wholeNamed: name) ?? Self.app(Self.near[name]) }
         func resolveExactApplication(named name: String) -> FastPathApplication? { Self.app(Self.names[name.lowercased()]) }
-        func application(wholeNamed name: String) -> FastPathApplication? { Self.app(Self.names[name == "chrome" ? "google chrome" : name]) }
+        func application(wholeNamed name: String) -> FastPathApplication? {
+            Self.app(Self.names[name == "chrome" ? "google chrome" : name == "bloco de notas" ? "notas" : name])
+        }
         func isApplicationRunning(bundleID: String) -> Bool? { true }
     }
     private let engine = FastPathEngine(appResolver: Apps())
@@ -172,6 +175,56 @@ struct HeardOrderTests {
         "me lembra de familiar distante", "me lembra de particular dele", "me lembra de regular a dez", "me lembra de escolar antigo",
         "fechou o Safari", "fechou o Mail", "fechou o YouTube", "fechou o Gmail", "será a legenda?", "rifas", "rifas para a formatura",
         "abre a casa", "abrir a casa", "fechar a janela da sala", "tirar o som da casa",
+        "abriu o Safari sozinho aqui", "o João abriu o portão", "abriu uma padaria na esquina", "abriu o Notas de novo, que estranho", "abriu?",
+        "abriu o terminal na direita?", "abriu o terminal na direita ontem", "abriu o terminal na direita sozinho",
+        "abriu o terminal na direita, que estranho", "abriu o terminal na direita, eu pedi na esquerda",
+        "abriu o terminal na direita e travou", "abriu o terminal na direita e abriu a porta", "abriu o terminal na direita e abriu a porta na esquerda",
+        "abriu a porta da direita", "abriu a loja do lado direito", "abriu o terminal da direita", "abriu a casa na direita",
+        "abriu a loja na direita", "abriu uma loja na direita", "abriu a música na esquerda", "abriu um terminal na direita",
+        "abriu o terminal na direita e a loja na esquerda",
+        "abriu o Notas na direita e abre o Safari", "abriu o terminal na direita, tá.", "abriu o Notas em cima do Safari",
     ])
     func talkIsStillIgnored(text: String) { #expect(!passes(text), "\(text)") }
+
+    @Test(arguments: [
+        ("Abriu o terminal na direita e abre o bloco de notas na esquerda.", "Abre o terminal na direita e abre o bloco de notas na esquerda."),
+        ("Abriu o Terminal na direita.", "Abre o Terminal na direita."),
+        ("Abriu o terminal na direita.", "Abre o terminal na direita."),
+        ("Abriu a Loja na direita", "Abre a Loja na direita"),
+        ("abriu o terminal na direita e abre a calculadora na esquerda", "abre o terminal na direita e abre a calculadora na esquerda"),
+        ("Abreu o terminal na direita.", "Abre o terminal na direita."),
+        ("Abri o terminal na direita.", "Abre o terminal na direita."),
+        ("Abriu o terminal na esquerda e o bloco de notas na direita.", "Abre o terminal na esquerda e o bloco de notas na direita."),
+        ("Abriu o terminal na direita e abriu o bloco de notas na esquerda.", "Abre o terminal na direita e abre o bloco de notas na esquerda."),
+        ("Abriu o terminal em cima.", "Abre o terminal em cima."),
+        ("Abriu o terminal embaixo.", "Abre o terminal embaixo."),
+        ("Abriu o terminal no canto superior direito.", "Abre o terminal no canto superior direito."),
+        ("Abriu o terminal na direita, por favor.", "Abre o terminal na direita, por favor."),
+        ("Abriu o Notas na direita, e abre o Safari na esquerda.", "Abre o Notas na direita, e abre o Safari na esquerda."),
+    ])
+    func aMisheardOpeningWithAWindowPlaceIsRestored(heard: String, expected: String) {
+        for origin in [RequestOrigin.shortcut, .wakePhrase, .openMicrophone] {
+            #expect(engine.restored(said(heard, origin)).text == expected, "\(heard) \(origin)")
+        }
+        #expect(passes(heard), "\(heard)")
+        #expect(engine.isAnOrderHeardWrong(heard), "\(heard)")
+        #expect(engine.restored(said(heard, .openMicrophone, sound: true)).text == heard, "\(heard)")
+    }
+
+    @Test(arguments: [
+        "abriu o Safari sozinho aqui", "o João abriu o portão", "abriu uma padaria na esquina", "abriu o Notas de novo, que estranho", "abriu?",
+        "abriu o terminal na direita?", "abriu o terminal na direita ontem", "abriu o terminal na direita sozinho",
+        "abriu o terminal na direita, que estranho", "abriu o terminal na direita e travou", "abriu o terminal na direita e abriu a porta",
+        "abriu o terminal na direita e abriu a porta na esquerda", "abriu a porta da direita", "abriu a loja do lado direito",
+        "abriu o terminal da direita", "abriu a casa na direita", "abriu a loja na direita", "abriu uma loja na direita",
+        "abriu a música na esquerda", "abriu um terminal na direita", "abriu o terminal na direita e a loja na esquerda",
+        "abriu o Notas na direita e abre o Safari",
+        "abriu o terminal na direita, tá.", "abriu o Notas em cima do Safari",
+    ])
+    func aPastPlacementIsNeverProposed(text: String) {
+        for origin in [RequestOrigin.shortcut, .wakePhrase, .openMicrophone] {
+            #expect(engine.restored(said(text, origin)).text == text, "\(text) \(origin)")
+        }
+        #expect(!engine.isAnOrderHeardWrong(text), "\(text)")
+    }
 }

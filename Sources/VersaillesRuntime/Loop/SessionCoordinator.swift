@@ -2311,7 +2311,7 @@ public actor SessionCoordinator {
         let goesOn = isUnaddressed || continuedQuestion == nil && !pausesPlayer && whichOne == nil
             && dependencies.recentRequest.conversation.mayAnswer(transcript.text, locale: transcript.locale, now: timeSource.now())
         let heard = continuedQuestion == nil && !goesOn && whichOne == nil
-            ? FastPathEngine().restored(said, inABrowser: applicationResolver?.isBrowserInFront()) : said
+            ? FastPathEngine(appResolver: applicationResolver).restored(said, inABrowser: applicationResolver?.isBrowserInFront()) : said
         // "mais 10" right after a skip: from here on, the request is the whole one it stands for. "Por gentileza" is no part of an order that
         // this Mac does by itself; anything else goes on as it was said.
         // What takes back an app that is open already has to say so to the turn, which closes it.

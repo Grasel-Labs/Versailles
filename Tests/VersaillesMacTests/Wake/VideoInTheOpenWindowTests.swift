@@ -145,4 +145,85 @@ struct VideoInTheOpenWindowTests {
         let late = await said("assinar o plano pessoal", playing: false, front: front, advancing: WakeController.limitForTheScreen)
         #expect(late.opened.isEmpty && late.hearing == .setAside("assinar o plano pessoal", .notARequest))
     }
+
+    // MARK: Misheard opening verbs in the open window
+
+    private func openWindowFastPath() -> FastPathEngine {
+        wakeFastPath(applications: InstalledAppsCatalog(initialApps: [
+            InstalledApp(displayName: "Terminal", bundleID: "com.apple.Terminal", path: "/System/Applications/Utilities/Terminal.app"),
+            InstalledApp(displayName: "Notas", bundleID: "com.apple.Notes", path: "/System/Applications/Notes.app",
+                         alternateNames: ["Notes", "Bloco de notas"]),
+            InstalledApp(displayName: "Safari", bundleID: "com.apple.Safari", path: "/System/Applications/Safari.app"),
+            InstalledApp(displayName: "Casa", bundleID: "com.apple.Home", path: "/System/Applications/Home.app"),
+            InstalledApp(displayName: "Loja", bundleID: "com.example.Loja", path: "/Applications/Loja.app"),
+            InstalledApp(displayName: "Música", bundleID: "com.apple.Music", path: "/System/Applications/Music.app"),
+            InstalledApp(displayName: "Calculadora", bundleID: "com.apple.calculator", path: "/System/Applications/Calculator.app"),
+        ]))
+    }
+
+    private func openFollowUp(_ words: String, playing: Bool?, fast: FastPathEngine) async -> [WakeActivation] {
+        let clock = SteppedClock(), audio = ScriptedWakeAudio(), session = ScriptedPresence()
+        var opened: [WakeActivation] = []
+        let controller = WakeController(status: WakeStatusModel(), environment: .init(
+            makeAudio: { audio }, makeRecognizer: { ScriptedWakeRecognizer() }, unavailability: { _ in nil },
+            requestMicrophoneOpened: {}, assistantIsSpeaking: { false }, soundPlaying: { playing }, clock: clock), presence: session.presence)
+        controller.open = { opened.append($0); return true }
+        controller.isForTheAssistant = { request, sound in
+            HeardVoice.isForTheAssistant(request, fastPath: fast, locale: "pt-BR", soundPlaying: sound)
+        }
+        controller.apply(WakeSettings(isEnabled: true, phrases: ["Versailles"], followUpEnabled: true, followUpSeconds: 60, preferredLanguages: ["pt-BR"]))
+        await controller.settleForTesting()
+        var call = WakeActivation(source: .followUp, phrase: nil, request: words, soundWhileSaid: playing)
+        call.written = words
+        await controller.called(call)
+        controller.shutdown()
+        await controller.settleForTesting()
+        return opened
+    }
+
+    @Test("misheard opening with window placement passes in silence and never over sound", arguments: [
+        "Abriu o terminal na direita e abre o bloco de notas na esquerda.",
+        "Abriu o terminal na direita.",
+        "Abreu o terminal na direita.",
+        "Abri o terminal na direita.",
+        "Abriu o terminal na esquerda e o bloco de notas na direita.",
+        "Abriu o terminal na direita e abriu o bloco de notas na esquerda.",
+        "Abriu a Loja na direita",
+        "abriu o terminal na direita e abre a calculadora na esquerda",
+    ])
+    func misheardOpeningWithPlacementInOpenWindow(words: String) async {
+        let fast = openWindowFastPath()
+        #expect(HeardVoice.isForTheAssistant(words, fastPath: fast, locale: "pt-BR", soundPlaying: false), "\(words)")
+        #expect(!HeardVoice.isForTheAssistant(words, fastPath: fast, locale: "pt-BR", soundPlaying: true), "\(words)")
+        #expect(!HeardVoice.isForTheAssistant(words, fastPath: fast, locale: "pt-BR", soundPlaying: nil), "\(words)")
+
+        let silent = await openFollowUp(words, playing: false, fast: fast)
+        #expect(silent.count == 1 && silent.first?.isJudgedRequest == true, "\(words)")
+        #expect(await openFollowUp(words, playing: true, fast: fast).isEmpty, "\(words)")
+        #expect(await openFollowUp(words, playing: nil, fast: fast).isEmpty, "\(words)")
+    }
+
+    @Test("past narration and questions stay refused in the open window", arguments: [
+        "abriu o Safari sozinho aqui",
+        "o João abriu o portão",
+        "abriu uma padaria na esquina",
+        "abriu o Notas de novo, que estranho",
+        "abriu?",
+        "abriu o terminal na direita?",
+        "abriu o terminal na direita e travou",
+        "abriu o terminal da direita",
+        "abriu a casa na direita",
+        "abriu a loja na direita",
+        "abriu uma loja na direita",
+        "abriu a música na esquerda",
+        "abriu o terminal na direita e a loja na esquerda",
+    ])
+    func pastNarrationAndQuestionsStayRefusedInOpenWindow(words: String) async {
+        let fast = openWindowFastPath()
+        for playing in [false, true, nil] as [Bool?] {
+            #expect(!HeardVoice.isForTheAssistant(words, fastPath: fast, locale: "pt-BR", soundPlaying: playing), "\(words) \(String(describing: playing))")
+        }
+        #expect(await openFollowUp(words, playing: false, fast: fast).isEmpty, "\(words)")
+        #expect(await openFollowUp(words, playing: true, fast: fast).isEmpty, "\(words)")
+    }
 }

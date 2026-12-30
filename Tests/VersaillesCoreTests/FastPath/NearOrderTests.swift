@@ -50,6 +50,7 @@ struct NearOrderTests {
 
     @Test(arguments: [("Diminuiu o zoom.", "diminui o zoom"), ("Aumento o zoom", "aumenta o zoom"), ("Volto 10 segundos.", "volta 10 segundos"),
                       ("Avanço 30 segundos", "avança 30 segundos"), ("Reabri a aba fechada.", "reabre a aba fechada"),
+                      ("Reabreu a aba fechada.", "reabre a aba fechada"),
                       ("Reabri a ava fechada.", "reabre a aba fechada"), ("Atualizo a página.", "atualiza a página"), ("Rolo para baixo", "rola para baixo")])
     func anotherFormOfTheVerbIsTheOrder(heard: String, command: String) { expect(heard, isDoneAs: command, by: anywhere) }
 

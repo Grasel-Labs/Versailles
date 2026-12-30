@@ -53,7 +53,7 @@ enum NearOrder {
     /// "Diminuo" for each, and "diminuiu", "reabri" for the verbs in "-ir", whose past is a weak vowel away. "Aumentou" and
     /// "atualizou" are not: they tell.
     private static let forms: [String: String] = {
-        var forms = ["diminuo": "diminui", "diminuiu": "diminui", "reabro": "reabre", "reabri": "reabre", "reabriu": "reabre"]
+        var forms = ["diminuo": "diminui", "diminuiu": "diminui", "reabro": "reabre", "reabri": "reabre", "reabriu": "reabre", "reabreu": "reabre"]
         for verb in ["aumenta", "atualiza", "recarrega", "rola", "minimiza"] { forms[verb.dropLast() + "o"] = verb }
         return forms
     }()

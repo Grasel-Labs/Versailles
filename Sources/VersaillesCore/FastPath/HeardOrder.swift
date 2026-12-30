@@ -12,6 +12,8 @@ enum HeardOrder {
         enum Condition: Hashable {
             /// These words are, whole, the name of an installed app or of a known site.
             case names([String])
+            /// Each of these names is, whole, that of an installed app or of a known site.
+            case namesAll([[String]])
             /// The same, of an app that is open.
             case namesAnOpenApp([String])
             /// The grammar reads all of it as one command.
@@ -43,7 +45,9 @@ enum HeardOrder {
     private static func soundsTheSame(_ text: String) -> Reading? {
         guard mayBeOne(text) else { return nil }
         let tokens = LiveSpeechTokens(text).tokens
-        guard let first = tokens.first, tokens.count <= longest else { return nil }
+        guard let first = tokens.first else { return nil }
+        if let placed = placedOpening(tokens, in: text) { return placed }
+        guard tokens.count <= longest else { return nil }
         if let opening = opening(tokens, in: text) { return opening }
         guard !text.contains("?") else { return nil }
         if let sound = sameSound(tokens, in: text) { return sound }
@@ -75,6 +79,88 @@ enum HeardOrder {
     /// "Abre o" and "fecha o" said fast end like another form of the verb. Not "fechou": people tell what they closed, and a
     /// wrong guess closes something.
     private static let openings: [String: String] = ["abriu": "abre", "abri": "abre", "abreu": "abre", "fecham": "fecha", "fecho": "fecha"]
+    private static let placedOpeningVerbs: Set<String> = ["abre", "abra", "abrir", "open"]
+    /// Prepositions that place a window ("na direita", "em cima", "no canto"). Genitive leads ("da direita", "do lado direito",
+    /// "de cima") describe an object instead of placing a window, so they are excluded here.
+    private static let placeLeads: Set<String> = ["na", "no", "em", "embaixo", "pra", "pro", "para", "a", "ao"]
+    private static let openingArticles: Set<String> = ["o", "a", "os", "as", "um", "uma"]
+    /// Articles whose presence after a misheard "abriu" means the sentence tells something rather than dropping "o" into the verb.
+    private static let tellingArticles: Set<String> = ["a", "as", "um", "uma"]
+    private static let placedLongest = 24
+
+    /// "Abriu o terminal na direita", "Abriu o terminal na direita e abre o bloco de notas na esquerda.",
+    /// "Abriu o terminal na esquerda e o bloco de notas na direita.": the whole sentence is one or more `<app> <led window place>`
+    /// clauses joined by "e". Every named app must resolve whole, so common nouns and trailing remarks are never proposed.
+    private static func placedOpening(_ tokens: [LiveSpeechToken], in text: String) -> Reading? {
+        guard let first = tokens.first, openings[first.word] == "abre", tokens.count > 2,
+              tokens.count <= placedLongest, !first.punctuationAfter, !text.contains("?") else { return nil }
+        var end = tokens.count
+        if end >= 2, tokens[end - 2].word == "por", tokens[end - 1].word == "favor" { end -= 2 }
+        else if end >= 1, tokens[end - 1].word == "please" { end -= 1 }
+        guard end > 2 else { return nil }
+        let body = Array(tokens[..<end])
+        let words = body.map(\.word)
+
+        var index = 0
+        var names: [[String]] = []
+        var replacements: [(LiveSpeechToken, String)] = []
+
+        while index < body.count {
+            let isFirst = index == 0
+            var writtenOrder = false
+            if openings[words[index]] == "abre" {
+                guard !body[index].punctuationAfter else { return nil }
+                replacements.append((body[index], "abre"))
+                index += 1
+            } else if !isFirst, placedOpeningVerbs.contains(words[index]) {
+                guard !body[index].punctuationAfter else { return nil }
+                writtenOrder = true
+                index += 1
+            } else if isFirst {
+                return nil
+            }
+            guard index < body.count else { return nil }
+
+            var article: String?
+            if openingArticles.contains(words[index]), index + 1 < body.count, !body[index].punctuationAfter {
+                article = words[index]
+                index += 1
+            }
+
+            guard let place = WindowPlace.said(in: words, from: index),
+                  place.isLed,
+                  placeLeads.contains(words[place.words.lowerBound]),
+                  place.words.lowerBound > index else { return nil }
+
+            let placeEnd = place.words.upperBound
+            guard placeEnd == body.count || (words[placeEnd] == "e" && !body[placeEnd].punctuationAfter) else { return nil }
+            guard !body[index..<(placeEnd - 1)].contains(where: \.punctuationAfter) else { return nil }
+
+            let nameTokens = body[index..<place.words.lowerBound]
+            guard !nameTokens.isEmpty, nameTokens.count <= 4 else { return nil }
+            let nameWords = nameTokens.map(\.word)
+            // "Abre o" sounds like "abriu" because "o" merges into the verb; a feminine article or "um"/"uma" written after
+            // a misheard verb (or its ellipsis) tells what happened unless a capital marks a proper name.
+            if !writtenOrder, let article, tellingArticles.contains(article),
+               text[nameTokens[nameTokens.startIndex].range].first?.isUppercase != true { return nil }
+
+            names.append(nameWords)
+            index = placeEnd == body.count ? body.count : placeEnd + 1
+            if placeEnd < body.count, index >= body.count { return nil }
+        }
+
+        guard !names.isEmpty, !replacements.isEmpty else { return nil }
+        var rewritten = ""
+        var cursor = text.startIndex
+        for (token, order) in replacements {
+            rewritten += text[cursor..<token.range.lowerBound]
+            let isCapital = text[token.range].first?.isUppercase == true
+            rewritten += isCapital ? order.prefix(1).uppercased() + order.dropFirst() : order
+            cursor = token.range.upperBound
+        }
+        rewritten += text[cursor...]
+        return Reading(text: rewritten, condition: .namesAll(names))
+    }
 
     /// "Abriu notas", "Fecham notas", "Abriu o WhatsApp", "abriu notas e cria uma nova nota". The article went into the verb:
     /// written after it, in "abriu o tempo" and "abriu a loja", it is of a sentence that tells something, unless a capital

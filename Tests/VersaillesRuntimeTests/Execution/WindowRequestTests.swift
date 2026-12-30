@@ -956,6 +956,50 @@ struct WindowRequestTests {
         #expect(finder.pressed == [Self.left, "press cmd+w"] && finder.questions == 0 && finder.models == 0, "\(finder)")
     }
 
+    @Test("A misheard opening with window places executes both in silence with no model call")
+    func misheardOpeningPlacesWindows() async {
+        let notes = AppRef(bundleID: "com.apple.Notes", name: "Notas", pid: 23)
+        let machine = DefaultBrowserApplicationResolver(
+            base: InstalledAppsCatalog(initialApps: [
+                InstalledApp(displayName: "Terminal", bundleID: "com.apple.Terminal", path: "/System/Applications/Utilities/Terminal.app"),
+                InstalledApp(displayName: "Notas", bundleID: "com.apple.Notes", path: "/System/Applications/Notes.app",
+                             alternateNames: ["Notes", "Bloco de notas"]),
+            ]),
+            defaultBrowser: { nil }, isRunning: { _ in true })
+        for sentence in [
+            "Abriu o terminal na direita.",
+            "Abriu o terminal na direita e abre o bloco de notas na esquerda.",
+        ] {
+            let observer = FakeObserver(snapshot: Self.read(Self.front)), overlay = LoopFakeOverlay(confirmationBehavior: .approve(delay: .zero))
+            let generator = FakeGeneratorProvider(events: [.textDelta("done\n")])
+            let executor = FakeStepExecutor { step in
+                var opened: AppRef?
+                if case let .openApplication(name) = step.action {
+                    opened = [Self.shell, notes].first { $0.name == name }
+                    if let opened { await observer.setSnapshot(Self.read(opened)) }
+                }
+                return ActionExecutionResult(step: step, outcome: .success, duration: .zero, openedApplication: opened, effectApplied: true)
+            }
+            let coordinator = SessionCoordinator(
+                dependencies: .init(
+                    router: InvokedRouter(engine: Self.engine(machine, front: Self.front, generator: generator), agent: .withoutProcessID,
+                                          isOfOnePress: false, log: { _ in }),
+                    gate: SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: [])), system: .mac),
+                    executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
+                    mediaPlayback: SilentMac(), recentRequest: RecentRequest()),
+                applicationResolver: machine, system: .mac)
+            var transcript = RoutingFixtures.transcript(sentence)
+            (transcript.origin, transcript.soundWhileSaid) = (.openMicrophone, false)
+            await coordinator.runTurn(transcript: transcript)
+            await coordinator.stop()
+            let pressed = await executor.executedSteps.compactMap { if case .press = $0.action { try? $0.action.line(on: .mac) } else { nil } }
+            let expected = sentence.contains("notas") ? [Self.right, Self.left] : [Self.right]
+            let questions = await overlay.confirmationRequests.count
+            let models = generator.recordedRequests().count
+            #expect(pressed == expected && questions == 0 && models == 0, "\(sentence): pressed=\(pressed) questions=\(questions) models=\(models)")
+        }
+    }
+
     @Test("Anything else is not quit by \"ele\"", arguments: [
         "não fecha ele", "fecha ele não", "ele fecha às dez", "fecha isso", "fecha", "\"fecha ele\"", "fecha ele e o Lumora",
     ])

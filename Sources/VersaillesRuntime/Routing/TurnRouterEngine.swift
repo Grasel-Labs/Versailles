@@ -217,7 +217,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         let listed = lastList.take(for: transcript.text, opened: fast.actions)
 
         if fast.route != .ignore, !fast.stop,
-           let decision = try await windowDecision(transcript, on: snapshot, openedByThisRequest: context.openedByThisRequest,
+           let decision = try await windowDecision(fastPath.restored(transcript), on: snapshot, openedByThisRequest: context.openedByThisRequest,
                                                    generation: context.snapshotGeneration, metrics: metrics, started: started) {
             return decision
         }

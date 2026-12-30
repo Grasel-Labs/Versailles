@@ -311,6 +311,9 @@ public struct FastPathEngine: Sendable {
             // What `misheardOpening` reads by itself is left to it: it opens that name and nothing that resembles it.
             guard grammar.wholeNameOpening(name) != nil,
                   misheardOpening(transcript, sessionOpen: true, snapshot: nil, lastActionLine: nil) == nil else { return transcript }
+        case let .namesAll(names):
+            guard names.allSatisfy({ grammar.wholeNameOpening($0) != nil }),
+                  misheardOpening(transcript, sessionOpen: true, snapshot: nil, lastActionLine: nil) == nil else { return transcript }
         case let .namesAnOpenApp(name):
             guard case let .openApplication(application)? = grammar.wholeNameOpening(name),
                   let bundle = appResolver?.resolveExactApplication(named: application)?.bundleID,
