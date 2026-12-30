@@ -83,5 +83,14 @@ for arguments in '--skip-build' '--skip-build --filter SeedTests'; do
     esac
 done
 
+# --graphical sets VERSAILLES_GRAPHICAL_TESTS=1 and is not forwarded to swift test.
+printf '#!/bin/sh\nprintf "ENV=%%s " "${VERSAILLES_GRAPHICAL_TESTS:-}"\nfor argument; do printf "<%%s>" "$argument"; done\n' > "$WORK/bin/swift"
+chmod +x "$WORK/bin/swift"
+output=$(PATH="$WORK/bin:$PATH" "$WORK/scripts/test.sh" --graphical --filter SeedTests 2>/dev/null)
+case "$output" in
+    'ENV=1 '*'<--test-product><AppleTests>'*'--filter><SeedTests>') echo "  PASS: --graphical sets env and strips flag" ;;
+    *) echo "  FAIL: --graphical produced: $output" >&2; FAIL=1 ;;
+esac
+
 [ "$FAIL" -eq 0 ] || exit 1
 echo 'test filter tests passed'

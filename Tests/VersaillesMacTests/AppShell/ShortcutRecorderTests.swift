@@ -501,7 +501,7 @@ struct AppShellShortcutRecorderTests {
         #expect(h.log == ["suspend", "resume"])
     }
 
-    @Test func closingTheWindowMidRecordingGivesTheShortcutBack() async throws {
+    @Test(.graphical) func closingTheWindowMidRecordingGivesTheShortcutBack() async throws {
         let h = Harness()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 80, height: 60),
                               styleMask: [.titled, .closable], backing: .buffered, defer: true)
@@ -513,7 +513,7 @@ struct AppShellShortcutRecorderTests {
         #expect(h.log == ["suspend", "resume"])
     }
 
-    @Test func losingKeyWindowStatusAlsoCancels() async throws {
+    @Test(.graphical) func losingKeyWindowStatusAlsoCancels() async throws {
         let h = Harness()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 80, height: 60),
                               styleMask: [.titled], backing: .buffered, defer: true)
@@ -536,7 +536,7 @@ struct AppShellShortcutRecorderTests {
 }
 
 @Suite("AppShell global shortcut suspension", .serialized, .tags(.requiresAqua),
-       .enabled(if: aquaSessionAvailable, "Run via VersaillesTestHost in Aqua."), .enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
+       .enabled(if: aquaSessionAvailable, "Run via VersaillesTestHost in Aqua."), .graphical)
 @MainActor
 struct AppShellGlobalShortcutSuspensionTests {
     init() { _ = NSApplication.shared }

@@ -18,7 +18,7 @@ private let pillTestsInAqua: Bool = {
 
 /// The pill must leave "Agindo" soon after the action is done, not seconds later (calculator test).
 @Suite("Action pill release", .serialized, .tags(.requiresAqua), .timeLimit(.minutes(5)), .enabled(if: pillTestsInAqua, "Run via VersaillesTestHost in Aqua."),
-       .enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
+       .graphical)
 @MainActor
 struct ActionPillReleaseTests {
     init() {

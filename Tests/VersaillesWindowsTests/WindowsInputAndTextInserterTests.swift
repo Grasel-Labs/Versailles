@@ -109,7 +109,7 @@ struct WindowsVirtualKeyTests {
 }
 
 /// Windows answers yes to a text that the field then drops, whole or in part.
-@Suite("An editor that keeps none or part of a text")
+@Suite("An editor that keeps none or part of a text", .graphical)
 @MainActor struct WindowsEditorKeepsTests {
     private static let long = String(repeating: "a", count: 2_700)
 

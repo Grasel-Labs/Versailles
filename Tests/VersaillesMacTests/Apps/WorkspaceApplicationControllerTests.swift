@@ -123,7 +123,7 @@ struct WorkspaceApplicationControllerTests {
     }
 
     /// Launches a real app (`TemporaryApp`).
-    @Test(.enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
+    @Test(.graphical)
     func activateRejectsRecycledPIDBelongingToDifferentBundle() async throws {
         // The pid of an app this test launched, never one of the person's: should the identity check break, no
         // app of theirs comes forward.

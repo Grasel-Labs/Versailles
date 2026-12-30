@@ -610,7 +610,7 @@ struct EarlyCallPillTests {
     // MARK: How it looks
 
     /// The image is only written for the person who decides how it looks.
-    @Test func itIsThePillOfAnOpenListening() throws {
+    @Test(.graphical) func itIsThePillOfAnOpenListening() throws {
         _ = NSApplication.shared
         let model = InvocationPanelModel()
         func drawn(_ scheme: ColorScheme) throws -> Data {

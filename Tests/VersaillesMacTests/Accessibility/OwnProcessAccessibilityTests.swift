@@ -419,7 +419,7 @@ private func withVersaillesActivationPolicy<T>(_ body: () async throws -> T) asy
 }
 
 @Suite(.serialized, .tags(.requiresAqua), .timeLimit(.minutes(5)), .enabled(if: inAqua, "Run via VersaillesTestHost in Aqua."),
-       .enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
+       .graphical)
 @MainActor
 struct OwnProcessAccessibilityAquaTests {
     init() {

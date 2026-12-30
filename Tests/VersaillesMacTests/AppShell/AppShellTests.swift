@@ -1486,7 +1486,7 @@ struct AppShellTests {
         #expect(fixture.transport.recordedRequests().isEmpty)
     }
 
-    @Test func claudeSettingsRenderAtNarrowWidth() async throws {
+    @Test(.graphical) func claudeSettingsRenderAtNarrowWidth() async throws {
         let fixture = try Fixture()
         defer { fixture.clean() }
         try await fixture.reachProviders()
@@ -2133,7 +2133,7 @@ struct AppShellTests {
         }
     }
 
-    @Test func shortcutKeycapsFollowOnlyTheirOwnActivePage() throws {
+    @Test(.graphical) func shortcutKeycapsFollowOnlyTheirOwnActivePage() throws {
         let fixture = try Fixture()
         defer { fixture.clean() }
         let shell = ShellWindow(model: fixture.model, onboarding: false)
@@ -2173,7 +2173,7 @@ struct AppShellTests {
         #expect(preview.down.isEmpty)
     }
 
-    @Test func setupFollowsTheKeysOnlyOnTheShortcutPage() async throws {
+    @Test(.graphical) func setupFollowsTheKeysOnlyOnTheShortcutPage() async throws {
         let fixture = try Fixture()
         defer { fixture.clean() }
         for step in OnboardingStep.allCases {
@@ -2201,7 +2201,7 @@ struct AppShellTests {
     }
 
     /// A registered hot key keeps its last key from every window, so the drawing hears of it from the shortcut itself.
-    @Test func theKeyOfARegisteredShortcutGoesDownOnItsPage() async throws {
+    @Test(.graphical) func theKeyOfARegisteredShortcutGoesDownOnItsPage() async throws {
         let fixture = try Fixture()
         defer { fixture.clean() }
         try fixture.progress.save(OnboardingState(globalShortcut: "Ctrl+Opt+F17"))
@@ -2229,7 +2229,7 @@ struct AppShellTests {
     }
 
     /// Fn + Control brings the longest page: macOS may use Fn, and a note says so.
-    @Test func theWholeShortcutPageFitsTheWindowItOpensWith() async throws {
+    @Test(.graphical) func theWholeShortcutPageFitsTheWindowItOpensWith() async throws {
         let fixture = try Fixture()
         defer { fixture.clean() }
         try fixture.progress.save(OnboardingState(globalShortcut: "Fn+Control"))
@@ -2268,7 +2268,7 @@ private let aqua: Bool = {
 }()
 
 @Suite(.serialized, .tags(.requiresAqua), .enabled(if: aqua, "Run via VersaillesTestHost in Aqua."),
-       .enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
+       .graphical)
 @MainActor
 struct AppShellPanelTests {
     init() { _ = NSApplication.shared }

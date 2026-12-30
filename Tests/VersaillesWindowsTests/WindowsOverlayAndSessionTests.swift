@@ -280,7 +280,7 @@ struct WindowsSessionAssemblySettingsTests {
         #expect(WindowsSessionAssembly.speechLocale() == (portuguese ? "pt-BR" : "en-US"))
     }
 
-    @Test("An editor gets the text itself, other windows get keys")
+    @Test("An editor gets the text itself, other windows get keys", .graphical)
     @MainActor func textForNotepadsEditor() throws {
         let edit = Array("EDIT".utf16) + [0], notepads = Array("RichEditD2DPT".utf16) + [0], button = Array("BUTTON".utf16) + [0]
         var kind = WNDCLASSW()

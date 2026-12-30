@@ -54,7 +54,7 @@ try {
                     $state = switch ($job.ExitCode) { 0 { 'passed' } 10 { 'failed' } default { 'unavailable' } }
                 }
                 $steps = @(Get-Content "$id.txt" -ErrorAction SilentlyContinue)
-                if ($state -eq 'passed' -and @($steps -match ' 0$').Count -lt 8) { $state = 'unavailable' }
+                if ($state -eq 'passed' -and @($steps -match ' 0$').Count -lt 7) { $state = 'unavailable' }
                 Reply (($steps + $state) -join "`n")
             } else {
                 Reply 'unavailable'

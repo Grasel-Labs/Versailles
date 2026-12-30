@@ -143,7 +143,7 @@ struct WindowsAccessibilityOwnProcessTests {
 }
 
 // One at a time: a test that waits for its turn with the slow page would hold one of the few threads of the tests.
-@Suite("WindowsAccessibilityReader streams and pinning", .serialized)
+@Suite("WindowsAccessibilityReader streams and pinning", .graphical, .serialized)
 struct WindowsAccessibilityStreamTests {
     /// Its first reading found a window with no page, and its first picture showed the password fields.
     @Test func aBrowserIsWaitedForUntilItShowsItsPage() throws {

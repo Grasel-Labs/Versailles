@@ -179,7 +179,7 @@ extension DobraPanelTests {
     }
 
     /// Shows the real pill window.
-    @Test(.enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
+    @Test(.graphical)
     func actionTextStaysVisibleBeforeRetractingWithMotion() async throws {
         let overlay = own { NotchOverlay(actionHoldDuration: .milliseconds(700), reduceMotion: { false }) }
         let began = ContinuousClock.now
@@ -203,7 +203,7 @@ extension DobraPanelTests {
     }
 
     /// Shows the real pill window.
-    @Test(.enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
+    @Test(.graphical)
     func secondActionReplacesTextWithoutRetractingAndExtendsHold() async throws {
         let overlay = own { NotchOverlay(actionHoldDuration: .milliseconds(600), reduceMotion: { true }) }
         await overlay.show(state: .acting, detail: "Abrindo Calculadora…")
@@ -233,7 +233,7 @@ extension DobraPanelTests {
     }
 
     /// Shows the real pill window.
-    @Test(.enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
+    @Test(.graphical)
     func reducedMotionHoldsSameDurationWithoutDropAnimation() async throws {
         let overlay = own { NotchOverlay(actionHoldDuration: .milliseconds(600), reduceMotion: { true }) }
         let began = ContinuousClock.now
@@ -253,7 +253,7 @@ extension DobraPanelTests {
     }
 
     /// Shows the real pill window.
-    @Test(.enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
+    @Test(.graphical)
     func urgentStateInterruptsActionHoldImmediately() async throws {
         let overlay = own { NotchOverlay(actionHoldDuration: .seconds(5), reduceMotion: { true }) }
         await overlay.show(state: .acting, detail: "Abrindo Mail…")
@@ -270,7 +270,7 @@ extension DobraPanelTests {
     }
 
     /// Shows the real pill window.
-    @Test(.enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
+    @Test(.graphical)
     func themeChangeInUserDefaultsUpdatesLivePillWithoutRestart() async throws {
         let defaults = UserDefaults.standard
         let previous = defaults.object(forKey: PillThemeSettings.themeKey)

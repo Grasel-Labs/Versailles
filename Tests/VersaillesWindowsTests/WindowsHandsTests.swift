@@ -115,7 +115,7 @@ private final class Hands: @unchecked Sendable {
     // MARK: Enter
 
     /// In Run, in Save as and in an old form it wrote a line break that nobody saw, and the step was told as done.
-    @Test(arguments: [("EDIT", 0, true), ("EDIT", ES_MULTILINE, false), ("RICHEDIT50W", 0, true), ("RICHEDIT50W", ES_MULTILINE, false),
+    @Test(.graphical, arguments: [("EDIT", 0, true), ("EDIT", ES_MULTILINE, false), ("RICHEDIT50W", 0, true), ("RICHEDIT50W", ES_MULTILINE, false),
                       ("BUTTON", ES_MULTILINE, true)] as [(String, Int32, Bool)])
     func enterConfirmsWhereThereIsOneLine(_ kind: String, _ style: Int32, _ isPressed: Bool) async throws {
         LoadLibraryW(wideString("Msftedit.dll"))
@@ -200,7 +200,7 @@ private final class Hands: @unchecked Sendable {
         #expect(hands.steps == Array(repeating: .letter(0x61), count: size))
     }
 
-    @Test func aDirectInsertChecksTheScreenBeforeWriting() throws {
+    @Test(.graphical) func aDirectInsertChecksTheScreenBeforeWriting() throws {
         let stage = Stage { let top = Stage.top(); return [top, Stage.child("EDIT", "", of: top)] }
         let field = try #require(stage.made.last)
         #expect(throws: ScreenOutOfReach.locked) {
@@ -211,7 +211,7 @@ private final class Hands: @unchecked Sendable {
 
     /// Three minutes at 150 words a minute still go to the editor as one message.
     /// Without `ES_AUTOVSCROLL`, Windows answers that it took a text taller than the field and keeps none of it.
-    @Test func aLongDirectInsertNeedsOneCheck() async throws {
+    @Test(.graphical) func aLongDirectInsertNeedsOneCheck() async throws {
         let stage = Stage { let top = Stage.top(); return [top, Stage.child("EDIT", "", of: top, ES_MULTILINE | ES_AUTOVSCROLL)] }
         let editor = try #require(stage.made.last)
         let field = UInt(bitPattern: editor)

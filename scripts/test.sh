@@ -2,19 +2,34 @@
 # Runs on a Mac the same tests the CI runs (.github/workflows/ci-mac.yml calls this script).
 # Extra arguments go to `swift test`, for example:
 #   scripts/test.sh --filter VersaillesCoreTests
+#   scripts/test.sh --graphical --filter DobraPanelTests
 #
-# This is the only place with the list of skipped tests. Tests tagged .requiresTCC /
-# .requiresAqua are skipped, not failed, on the CI runner: they carry .enabled(if:)
-# guards (missing TCC grant / non-Aqua session) and are also excluded by name below.
-# Run them locally via VersaillesTestHost in an Aqua session
-# (docs/arquitetura/testhost.md). Microphone capture and file-backed SpeechAnalyzer
-# sessions also stay out of the unprivileged runner. Concrete provider construction
-# skips itself with a reason when the pt-BR SpeechTranscriber locale is unavailable.
-# Real TTS is Aqua-only. Keychain writes and AppKit panels require the signed TestHost
-# in Aqua.
+# Tests that need a window, a screen, real input or drawing carry the `.graphical` trait and
+# stay off unless `--graphical` (or `VERSAILLES_GRAPHICAL_TESTS=1`) is passed.
+#
+# The `--skip` list below covers only tests that need macOS permissions (TCC), microphone
+# capture, Keychain writes, file-backed SpeechAnalyzer fixtures or real TTS. Run them locally
+# via VersaillesTestHost in an Aqua session (docs/arquitetura/testhost.md). Concrete provider
+# construction skips itself with a reason when the pt-BR SpeechTranscriber locale is unavailable.
 set -eu
 
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+
+graphical=0
+count=$#
+while [ "$count" -gt 0 ]; do
+    arg=$1
+    shift
+    if [ "$arg" = "--graphical" ]; then
+        graphical=1
+    else
+        set -- "$@" "$arg"
+    fi
+    count=$((count - 1))
+done
+if [ "$graphical" -eq 1 ]; then
+    export VERSAILLES_GRAPHICAL_TESTS=1
+fi
 
 # Swift Testing starts every test of a target at once. The Runtime ones are thousands: on a CI runner with three cores
 # some waited minutes for a turn in the middle of a request, and its time limit ran out. 64 at a time also finish sooner.
@@ -88,10 +103,6 @@ fi
 scripts/where-tests-stop.sh $$ &
 
 exec swift test -Xswiftc -warnings-as-errors \
-    --skip 'DobraPanelTests' \
-    --skip 'confirmationClickReadsARealEvent' \
-    --skip 'AppShellPanelTests' \
-    --skip 'InvocationPanelWindowTests' \
     --skip 'screenCaptureKitListsDisplaysInGlobalPoints' \
     --skip 'screenCaptureKitCapturesOneJPEGFrameWithinPixelBudget' \
     --skip 'screenCaptureKitStreamsFirstFrameThenHonorsCancellation' \

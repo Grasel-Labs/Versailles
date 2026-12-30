@@ -88,7 +88,7 @@ struct ClickPacingAndDragEventTests {
     /// The real wait, measured with the system clock, so a regression to a long sleep shows. Its events are
     /// built by a real `CGEventSource`: on the CI runner that alone took over 7 s, so the measure only means
     /// something on a real desktop.
-    @Test(.enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly), .timeLimit(.minutes(2)))
+    @Test(.graphical, .timeLimit(.minutes(2)))
     func aRealClickTakesAboutTheHoldTime() async throws {
         let clock = ContinuousClock()
         /// What this machine takes now for the same click without the driver's wait: its events, and a 28 ms sleep.

@@ -41,7 +41,7 @@ struct ConfirmationHintTests {
         return (upper, lower)
     }
 
-    @Test func theLineGoesUnderTheQuestion() throws {
+    @Test(.graphical) func theLineGoesUnderTheQuestion() throws {
         let plain = try render(nil), hinted = try render("Clique no botão ou segure Fn+Control e diga “pode mandar”")
         if let folder = ProcessInfo.processInfo.environment["PILL_IMAGES"] {
             let longest = try render("Clique no botão ou segure Option+Espaço e diga “pode mandar”")
@@ -59,7 +59,7 @@ struct ConfirmationHintTests {
          SpokenMessages.answerWithTheShortcut("Option+Espaço", saying: "pode apagar", preferredLanguages: $0)]
     }
 
-    @Test("a question of one line says from the start that it can be answered by voice", arguments: invitations)
+    @Test("a question of one line says from the start that it can be answered by voice", .graphical, arguments: invitations)
     func theInvitation(_ invitation: String) throws {
         for question in ["Enviar para Ana?", "Clicar no botão “Enviar”?"] {
             let plain = try render(nil, question: question), inviting = try render(nil, invitation: invitation, question: question)
@@ -71,7 +71,7 @@ struct ConfirmationHintTests {
         }
     }
 
-    @Test("a question that needs more than one line says how to answer it too, under what is in sight of it", arguments: [
+    @Test("a question that needs more than one line says how to answer it too, under what is in sight of it", .graphical, arguments: [
         "Clicar no botão “Enviar para todos os contatos da lista” em Mail, na janela “Rascunhos”?", "Enviar?\nPara Ana",
     ])
     func theInvitationUnderALongQuestion(question: String) throws {
@@ -84,7 +84,7 @@ struct ConfirmationHintTests {
     }
 
     /// The longest line there was, which the picture of `theLineGoesUnderTheQuestion` shows whole.
-    @Test("why an answer did not count fits in the line, with the longest words", arguments: ["pt-BR", "en-US"])
+    @Test("why an answer did not count fits in the line, with the longest words", .graphical, arguments: ["pt-BR", "en-US"])
     func theReasonFits(language: String) {
         func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width }
         let longest = width("Clique no botão ou segure Option+Espaço e diga “pode mandar”")
@@ -96,7 +96,7 @@ struct ConfirmationHintTests {
     }
 
     /// What is under the two lines is only seen by scrolling: there, another name is drawn the same.
-    @Test("who gets a message and how many items go are in sight, however long the text is", arguments: ["pt-BR", "en-US"])
+    @Test("who gets a message and how many items go are in sight, however long the text is", .graphical, arguments: ["pt-BR", "en-US"])
     func whatMattersIsInSight(language: String) throws {
         /// The widest pill, without its mark.
         func isInSight(_ one: String, _ other: String) throws -> Bool {
@@ -125,14 +125,14 @@ struct ConfirmationHintTests {
         #expect(try !isInSight("Enviar “\(long)” para Pedro em Conversa?", "Enviar “\(long)” para Paulo em Conversa?"), "the text first hides it")
     }
 
-    @Test("what the person says, and how to answer after a yes that did not count, take its place")
+    @Test("what the person says, and how to answer after a yes that did not count, take its place", .graphical)
     func theInvitationGivesWay() throws {
         let invitation = Self.invitations[0]
         #expect(try render("Clique no botão", invitation: invitation).tiffRepresentation == render("Clique no botão").tiffRepresentation)
         #expect(try render(nil, invitation: invitation, words: "pode man").tiffRepresentation == render(nil, words: "pode man").tiffRepresentation)
     }
 
-    @Test("the question is drawn with the text of the screen in it, redacted like any other", DesktopSession.screen, .timeLimit(.minutes(5)))
+    @Test("the question is drawn with the text of the screen in it, redacted like any other", .graphical, DesktopSession.screen, .timeLimit(.minutes(5)))
     func theTextOfTheScreenIsDrawn() async {
         let plain = "Enviar o texto escrito em Conversa?"
         for (shown, drawn) in [
@@ -175,7 +175,7 @@ struct ConfirmationHintTests {
         return (CGFloat(right) / scale, CGFloat(max(0, bottom - top)) / scale)
     }
 
-    @Test("the line under a question is whole, at its own size, in the pill as wide as it makes it", arguments: [
+    @Test("the line under a question is whole, at its own size, in the pill as wide as it makes it", .graphical, arguments: [
         "Enviar?", "Posso apagar?", "Apagar o arquivo?", "Apagar a pasta Documentos e os 1.200 arquivos que tem dentro?",
     ])
     func theWholeLine(question: String) throws {
@@ -189,7 +189,7 @@ struct ConfirmationHintTests {
         }
     }
 
-    @Test("past the widest pill, the line loses its middle and the word to say stays")
+    @Test("past the widest pill, the line loses its middle and the word to say stays", .graphical)
     func theWordStays() throws {
         let shortcut = "Control+Option+Shift+Command+Control+Option+Shift+Command+PageDown"
         let drawn = try ["sim", "não"].map { word in
@@ -227,7 +227,7 @@ struct ConfirmationHintTests {
     private static let longLine = "Clique no botão ou segure Option+Espaço e diga “sim”"
 
     @Test("a line that arrives with the question on the screen widens the pill to it, keeping its buttons, and neither takes a press that began in the meantime",
-          DesktopSession.screen, .timeLimit(.minutes(5)), arguments: [true, false])
+          .graphical, DesktopSession.screen, .timeLimit(.minutes(5)), arguments: [true, false])
     func thePillGrowsWithTheLine(button: Bool) async throws {
         func needed(_ line: String) -> CGFloat {
             ceil((line as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width) + 278
@@ -264,7 +264,7 @@ struct ConfirmationHintTests {
     @MainActor private final class Screen { var number = 0 }
 
     @Test("a line that arrives after the person went to another screen shows the pill there as a new one",
-          DesktopSession.screen, .timeLimit(.minutes(5)))
+          .graphical, DesktopSession.screen, .timeLimit(.minutes(5)))
     func thePillGrowsOnAnotherScreen() async throws {
         let screens = [0, 1440].map {
             DobraLayout(screen: CGRect(x: $0, y: 0, width: 1440, height: 900), topInset: 0, menuHeight: 24, left: nil, right: nil)

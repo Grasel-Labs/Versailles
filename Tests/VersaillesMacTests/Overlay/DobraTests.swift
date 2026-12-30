@@ -112,7 +112,7 @@ struct DobraTests {
         #expect(listening.needsTimeline)
     }
 
-    @MainActor @Test func addingThePreviewsDoesNotResizeTheThemePicker() {
+    @MainActor @Test(.graphical) func addingThePreviewsDoesNotResizeTheThemePicker() {
         func size(reduced: Bool) -> CGSize {
             let picker = PillThemePicker(ready: .constant(false), reduced: reduced).frame(width: 720)
             return NSHostingView(rootView: picker).fittingSize
@@ -245,7 +245,7 @@ struct DobraTests {
 
     /// That what is read from an event is what the rule gets. Makes real events, which asks the window server: CI
     /// skips it by name. Never posts one.
-    @Test @MainActor func confirmationClickReadsARealEvent() throws {
+    @Test(.graphical) @MainActor func confirmationClickReadsARealEvent() throws {
         func click(_ state: CGEventSourceStateID) throws -> CGEvent {
             let source = try #require(CGEventSource(stateID: state))
             let event = try #require(CGEvent(mouseEventSource: source, mouseType: .leftMouseUp,
@@ -264,7 +264,7 @@ struct DobraTests {
     }
 }
 
-@Suite("Dobra confirmation prompt visibility")
+@Suite("Dobra confirmation prompt visibility", .graphical)
 @MainActor
 struct DobraConfirmationPromptVisibilityTests {
     private func renderPill(
@@ -326,7 +326,7 @@ struct DobraConfirmationPromptVisibilityTests {
     }
 }
 
-@Suite("Dobra listening bars")
+@Suite("Dobra listening bars", .graphical)
 @MainActor
 struct DobraListeningBarsTests {
     /// The centre column of each of the seven bars with a loud voice, and the pill's own colour in the same row, between

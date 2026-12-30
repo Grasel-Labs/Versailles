@@ -65,7 +65,7 @@ struct FirstPictureTests {
     }
 
     /// Closed on that page, the window takes it down at once, and its `onChange` never says that it went.
-    @Test func aClosedWindowShowsNoPage() async throws {
+    @Test(.graphical) func aClosedWindowShowsNoPage() async throws {
         let (setup, pictures) = try await setup(screen: .denied), model = setup.model
         defer { setup.clean() }
         try await model.next()

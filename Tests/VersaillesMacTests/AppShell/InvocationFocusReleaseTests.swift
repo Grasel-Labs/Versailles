@@ -98,7 +98,7 @@ struct InvocationFocusReleaseTests {
     }
 
     /// Shows the real panel.
-    @Test(.enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
+    @Test(.graphical)
     func windowReleaseWithoutAPreviousAppReturnsAtOnceAndClearsMonitors() async {
         let window = InvocationPanelWindow(model: InvocationPanelModel())
         window.show(onKey: {}, onCancel: {})
@@ -215,7 +215,7 @@ struct EmptyFieldWaitTests {
     }
 
     /// Shows the real panel, and another window that takes the keyboard from it.
-    @Test(.enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
+    @Test(.graphical)
     func theShownWindowSaysWhenTheKeyboardMoves() throws {
         let window = InvocationPanelWindow(model: InvocationPanelModel())
         var moves: [Bool] = []

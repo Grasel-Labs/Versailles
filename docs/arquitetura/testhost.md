@@ -137,6 +137,26 @@ versailles-testhost run -- "$(swift build --package-path spikes/EyesSpike --show
 
 Para um timeout maior, use `versailles-testhost run --timeout 300 -- ...`.
 
+### Testes gráficos (fora do CI)
+
+Testes que abrem janela ou painel, enviam clique/tecla real, medem letra ou pixel ou tiram imagem usam a marca `.graphical` e ficam desligados de fábrica (também no CI). Para rodá-los:
+
+```bash
+# macOS (com sessão gráfica; use via versailles-testhost se precisar de TCC)
+scripts/test.sh --graphical
+scripts/test.sh --graphical --filter DobraPanelTests
+
+# Linux (testes do pacote + janela de Ajustes em display virtual)
+VERSAILLES_GRAPHICAL_TESTS=1 xvfb-run -a bash scripts/tests/package-linux-test.sh
+VERSAILLES_GRAPHICAL_TESTS=1 swift test --filter VersaillesLinuxTests
+```
+
+```powershell
+# Windows (janelas, WindowsPillTests e captura de tela)
+$env:VERSAILLES_GRAPHICAL_TESTS = '1'
+scripts\build-windows.cmd test --build-system native --filter VersaillesWindowsTests
+```
+
 ---
 
 ## 6. Diagnóstico rápido

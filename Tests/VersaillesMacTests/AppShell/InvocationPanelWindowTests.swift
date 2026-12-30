@@ -4,7 +4,7 @@ import VersaillesCore
 @testable import VersaillesMac
 
 /// Shows the real panel and makes it key.
-@Suite(.enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly)) @MainActor
+@Suite(.graphical) @MainActor
 struct InvocationPanelWindowTests {
     @Test func panelBecomesKeyAndClearsMonitorsOnHide() async throws {
         let window = InvocationPanelWindow(model: InvocationPanelModel())

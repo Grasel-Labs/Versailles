@@ -16,7 +16,7 @@ import VersaillesRuntime
 /// glyph's column band so borders, carets and descenders cannot skew it.
 /// Rendering the document off-screen missed the baseline defect: only the
 /// window-server picture shows what the person sees.
-@Suite(.enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly), .serialized) @MainActor
+@Suite(.graphical, .serialized) @MainActor
 struct InvocationFieldInkTests {
     private func textView(in view: NSView?) -> NSTextView? {
         guard let view else { return nil }

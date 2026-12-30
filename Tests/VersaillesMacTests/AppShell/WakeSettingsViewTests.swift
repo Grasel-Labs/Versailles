@@ -109,7 +109,7 @@ struct WakeSettingsViewTests {
         #expect(reopened.settings.sensitivity == .lenient)
     }
 
-    @Test func rendersAtMinimumSettingsWidthInBothAppearances() throws {
+    @Test(.graphical) func rendersAtMinimumSettingsWidthInBothAppearances() throws {
         let store = try #require(UserDefaults(suiteName: suite))
         defer { store.removePersistentDomain(forName: suite) }
         for language in ["pt-BR", "en"] {
@@ -153,7 +153,7 @@ struct WakeSettingsViewTests {
 
 extension WakeSettingsViewTests {
     /// The section off, on, and on without being able to listen, with both appearances side by side.
-    @Test func theReasonItCannotListenShowsOnlyWithTheSwitchOn() throws {
+    @Test(.graphical) func theReasonItCannotListenShowsOnlyWithTheSwitchOn() throws {
         let store = try #require(UserDefaults(suiteName: "Versailles.WakeSettingsReason." + UUID().uuidString))
         // Drawing holds the main thread, which the timing tests beside this one need: only when images are asked for.
         let folder = ProcessInfo.processInfo.environment["VERSAILLES_SETTINGS_SNAPSHOTS"]

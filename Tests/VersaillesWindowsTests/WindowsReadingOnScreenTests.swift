@@ -35,7 +35,7 @@ struct WindowsReadingOnScreenTests {
     }
 
     /// An open menu hangs from the desktop, and only the window was read.
-    @Test func whatOpensInAWindowApartIsReadWithTheOneItIsOverAndOnlyOnce() throws {
+    @Test(.graphical) func whatOpensInAWindowApartIsReadWithTheOneItIsOverAndOnlyOnce() throws {
         let stage = Stage {
             let main = Stage.top("Folha de teste"), apart = Stage.top(accessory: true), tied = Stage.top(accessory: true, owner: main)
             _ = Stage.child("BUTTON", "Guardar", of: main)
@@ -57,7 +57,7 @@ struct WindowsReadingOnScreenTests {
     }
 
     /// It ended at 500 bytes, in the middle of a page: "resume isso" had half of a paragraph.
-    @Test func aTextIsReadWhole() throws {
+    @Test(.graphical) func aTextIsReadWhole() throws {
         let text = (1...120).map { "Parágrafo \($0): a ação começa amanhã de manhã." }.joined(separator: "\r\n")
         let stage = Stage {
             let main = Stage.top()
@@ -67,7 +67,7 @@ struct WindowsReadingOnScreenTests {
     }
 
     /// Of one that is past all measure the beginning is read, up to a whole letter.
-    @Test func whatIsLeftOutOfALongTextNeverSplitsALetter() throws {
+    @Test(.graphical) func whatIsLeftOutOfALongTextNeverSplitsALetter() throws {
         for (edge, kept) in [("😀", 0), ("a\u{301}", 0), ("bc", 1)] {
             let text = String(repeating: "a", count: 99_999) + edge + "fim"
             let stage = Stage {
@@ -81,7 +81,7 @@ struct WindowsReadingOnScreenTests {
     }
 
     /// The answer an action gives is asked of the very element, in a moment.
-    @Test func anElementSaysThatItChangedAndNeverWhatIsTypedInIt() throws {
+    @Test(.graphical) func anElementSaysThatItChangedAndNeverWhatIsTypedInIt() throws {
         let stage = Stage {
             let main = Stage.top("Antes")
             return [main, Stage.child("BUTTON", "Lembrar", of: main, BS_AUTOCHECKBOX), Stage.child("EDIT", "", of: main)]
@@ -142,7 +142,7 @@ private func heardChange(_ kind: Int32, _ pid: Int32, _ runtimeId: UnsafePointer
 @Suite("What a program announces", .timeLimit(.minutes(1)))
 struct WindowsAnnouncementTests {
     /// Every button of a dialog, and every menu, counted as a new window: the step then waited all it could.
-    @Test func onlyAWindowSomeoneWorksInCountsAsOne() async throws {
+    @Test(.graphical) func onlyAWindowSomeoneWorksInCountsAsOne() async throws {
         // The hook hears every window of the program, and other tests open windows in this one meanwhile. So the
         // two windows live in a process of their own, where the test is the only one running.
         if let token = ProcessInfo.processInfo.environment["VERSAILLES_ANNOUNCEMENT_HELPER"] {

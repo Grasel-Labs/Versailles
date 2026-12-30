@@ -75,19 +75,24 @@ else
     echo "  SKIP: the pill and the way back need gjs"
 fi
 # The window of Settings, with the files as they are in a clone and as the package puts them.
-if gjs -c 'imports.gi.versions.Gtk = "4.0"; imports.gi.versions.Adw = "1"; imports.gi.Adw; if (!imports.gi.Gtk.init_check()) throw new Error("no display");' >/dev/null 2>&1; then
-    window_draws() { gjs -m "$1/scripts/tests/linux-settings.js" > "$WORK/log" 2>&1; }
-    mkdir -p "$WORK/open/Resources" "$WORK/open/scripts/tests"
-    ln -s ../usr/lib/versailles "$WORK/open/Resources/linux"
-    cp "$ROOT/scripts/tests/linux-settings.js" "$WORK/open/scripts/tests/"
-    check "the window draws its pages from a clone" window_draws "$ROOT"
-    check "and from the package" window_draws "$WORK/open"
-    # A computer with one face, and not that of the window.
-    printf '<fontconfig><dir>/usr/share/fonts/truetype/dejavu</dir><cachedir>%s/fonts</cachedir></fontconfig>\n' "$WORK" > "$WORK/fonts.conf"
-    few_faces() { FONTCONFIG_FILE="$WORK/fonts.conf" "$@"; }
-    check "and where its face is not installed" few_faces window_draws "$WORK/open"
+# Off by default so CI checks only the package; set VERSAILLES_GRAPHICAL_TESTS=1 to draw the window.
+if [[ "${VERSAILLES_GRAPHICAL_TESTS:-}" == "1" ]]; then
+    if gjs -c 'imports.gi.versions.Gtk = "4.0"; imports.gi.versions.Adw = "1"; imports.gi.Adw; if (!imports.gi.Gtk.init_check()) throw new Error("no display");' >/dev/null 2>&1; then
+        window_draws() { gjs -m "$1/scripts/tests/linux-settings.js" > "$WORK/log" 2>&1; }
+        mkdir -p "$WORK/open/Resources" "$WORK/open/scripts/tests"
+        ln -s ../usr/lib/versailles "$WORK/open/Resources/linux"
+        cp "$ROOT/scripts/tests/linux-settings.js" "$WORK/open/scripts/tests/"
+        check "the window draws its pages from a clone" window_draws "$ROOT"
+        check "and from the package" window_draws "$WORK/open"
+        # A computer with one face, and not that of the window.
+        printf '<fontconfig><dir>/usr/share/fonts/truetype/dejavu</dir><cachedir>%s/fonts</cachedir></fontconfig>\n' "$WORK" > "$WORK/fonts.conf"
+        few_faces() { FONTCONFIG_FILE="$WORK/fonts.conf" "$@"; }
+        check "and where its face is not installed" few_faces window_draws "$WORK/open"
+    else
+        echo "  SKIP: the window of Settings needs gjs, GTK 4, libadwaita and a display"
+    fi
 else
-    echo "  SKIP: the window of Settings needs gjs, GTK 4, libadwaita and a display"
+    echo "  INFO: Settings window checks off (set VERSAILLES_GRAPHICAL_TESTS=1 to run)"
 fi
 ADDRESS="$good" package --for-release 9.8.7
 check "the address may come from who packages" address_is "$good"

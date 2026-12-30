@@ -207,7 +207,7 @@ struct LiveWordsTests {
 }
 
 /// These put a moving panel on the screen: with the rest of the suite they would hold the main thread others wait for.
-private let aScreen = ConditionTrait.enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly)
+private let aScreen = ConditionTrait.graphical
 
 /// The overlay itself, without looking at the screen: what is shown, for how long, and what takes it away.
 @Suite("Answer in the overlay", .serialized) @MainActor
@@ -272,7 +272,7 @@ struct AnswerOverlayTests {
     }
 
     /// Text on glass, on a light and on a dark screen: 4.5 to 1 at least (WCAG AA).
-    @Test(arguments: PillTheme.allCases, [true, false])
+    @Test(.graphical, arguments: PillTheme.allCases, [true, false])
     func theTextIsReadable(theme: PillTheme, dark: Bool) throws {
         let answer = AnswerPresentation(from: .thinking, size: CGSize(width: 190, height: 56), fadesIn: false, reduced: false, at: 0)
         answer.write(AnswerLayoutTests.long, isComplete: true, at: 0)

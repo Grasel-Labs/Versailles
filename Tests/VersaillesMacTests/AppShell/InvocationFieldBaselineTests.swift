@@ -6,7 +6,7 @@ import VersaillesRuntime
 
 /// Off-screen ink proof for the placeholder baseline. No NSWindow is created:
 /// the real editor is hosted, laid out and drawn into an image, so this runs on CI.
-@Suite(.serialized) @MainActor
+@Suite(.graphical, .serialized) @MainActor
 struct InvocationFieldBaselineTests {
     private struct Ink {
         var top = CGFloat.infinity

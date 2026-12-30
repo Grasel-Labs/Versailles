@@ -258,7 +258,7 @@ struct WindowsScreenSourceTests {
     // MARK: Whose windows are not seen
 
     /// The person goes on seeing it, and so does the picture where it is asked for.
-    @Test(.enabled(if: hasScreen)) func aWindowOfVersaillesIsNotInThePictureAndStaysOnTheScreen() throws {
+    @Test(.graphical, .enabled(if: hasScreen)) func aWindowOfVersaillesIsNotInThePictureAndStaysOnTheScreen() throws {
         let square = ColouredSquare(), source = WindowsScreenSource(outOfReach: { nil })
         defer { square.close() }
         let colour: [UInt8] = [0xFF, 0, 0xFF], painted: [UInt8] = [0x1C, 0x18, 0x18]
@@ -336,7 +336,7 @@ struct WindowsScreenSourceTests {
     }
 
     /// Windows may lock while printing or while the picture is being prepared for delivery.
-    @Test(arguments: [1, 2])
+    @Test(.graphical, arguments: [1, 2])
     func lockingDuringAWindowCaptureDiscardsThePicture(at check: Int) {
         let stage = Stage { [Stage.top()] }
         let captured = OSAllocatedUnfairLock(initialState: false), after = LockedCount()
@@ -398,7 +398,7 @@ struct WindowsScreenSourceTests {
     }
 
     /// On a desktop the person can see, nothing is in the way.
-    @Test(.enabled(if: hasScreen)) func aDesktopInReachHasNoReason() {
+    @Test(.graphical, .enabled(if: hasScreen)) func aDesktopInReachHasNoReason() {
         #expect(ScreenOutOfReach.now() == nil)
         #expect(versailles_win_session_locked() != 1, "not knowing is an answer too: the desktop decides")
         #expect(versailles_win_desktop_locked() == 0)
@@ -420,7 +420,7 @@ struct WindowsScreenSourceTests {
     }
 
     /// The field is painted on the picture of the screen, and stays covered after it is made smaller.
-    @Test(.enabled(if: hasScreen), arguments: [512, 256])
+    @Test(.graphical, .enabled(if: hasScreen), arguments: [512, 256])
     func aPasswordFieldIsPaintedAtMoreThanOneScale(maxDimension: Int) throws {
         let box = PasswordFieldWindow(240, maxDimension == 512 ? 40 : 140), source = WindowsScreenSource(outOfReach: { nil })
         defer { box.close() }
@@ -463,7 +463,7 @@ struct WindowsScreenSourceTests {
     }
 
     /// The window moved after the picture: both places of the field stay covered.
-    @Test(.enabled(if: hasScreen)) func aPasswordFieldThatMovedAfterThePictureIsStillPainted() throws {
+    @Test(.graphical, .enabled(if: hasScreen)) func aPasswordFieldThatMovedAfterThePictureIsStillPainted() throws {
         let box = PasswordFieldWindow(500, 40), source = WindowsScreenSource(outOfReach: { nil })
         defer { box.close() }
         let was = box.middle
@@ -473,7 +473,7 @@ struct WindowsScreenSourceTests {
     }
 
     /// The person drags the window: it is in one place in the first list, in another in the picture and in a third in the last list.
-    @Test(.enabled(if: hasScreen), arguments: [false, true])
+    @Test(.graphical, .enabled(if: hasScreen), arguments: [false, true])
     func aPasswordFieldOfAWindowBeingMovedIsPaintedWhereThePictureHasIt(goesOnMoving: Bool) throws {
         let y: Int32 = goesOnMoving ? 440 : 240
         let box = PasswordFieldWindow(500, y), source = WindowsScreenSource(outOfReach: { nil })
@@ -484,7 +484,7 @@ struct WindowsScreenSourceTests {
 
     /// The field moved inside a window that did not, before the picture and again after it: a still frame says nothing about
     /// where the field is inside it.
-    @Test(.enabled(if: hasScreen)) func aPasswordFieldThatMovesInsideAStillWindowIsPainted() throws {
+    @Test(.graphical, .enabled(if: hasScreen)) func aPasswordFieldThatMovesInsideAStillWindowIsPainted() throws {
         let box = PasswordFieldWindow(760, 40), source = WindowsScreenSource(outOfReach: { nil })
         defer { box.close() }
         _ = try pictureThatHadTheField(of: box, source)
@@ -498,7 +498,7 @@ struct WindowsScreenSourceTests {
 
     /// Between two pictures the field left and, right after the second, came back: what the first one found cannot stand for
     /// the list before the second, or both lists agree on a place the picture does not have it in.
-    @Test(.enabled(if: hasScreen)) func aPasswordFieldThatWentAndCameBackIsPainted() throws {
+    @Test(.graphical, .enabled(if: hasScreen)) func aPasswordFieldThatWentAndCameBackIsPainted() throws {
         let box = PasswordFieldWindow(760, 140), source = WindowsScreenSource(outOfReach: { nil })
         defer { box.close() }
         _ = try pictureThatHadTheField(of: box, source, first: {
@@ -509,7 +509,7 @@ struct WindowsScreenSourceTests {
     }
 
     /// A window may have nothing of its own to show, and then what is behind it is in the picture.
-    @Test(.enabled(if: hasScreen)) func aPasswordFieldBehindAClearWindowIsPainted() throws {
+    @Test(.graphical, .enabled(if: hasScreen)) func aPasswordFieldBehindAClearWindowIsPainted() throws {
         let box = PasswordFieldWindow(240, 640), source = WindowsScreenSource(outOfReach: { nil })
         let clear = ColouredSquare(240, 640, 220, 80, style: WS_EX_NOREDIRECTIONBITMAP)
         defer { clear.close(); box.close() }
@@ -524,7 +524,7 @@ struct WindowsScreenSourceTests {
     }
 
     /// The reader stops at 64 fields: the 65th would otherwise go to the model.
-    @Test(.enabled(if: hasScreen)) func aWindowWithMorePasswordFieldsThanTheReaderKeepsIsPaintedWhole() throws {
+    @Test(.graphical, .enabled(if: hasScreen)) func aWindowWithMorePasswordFieldsThanTheReaderKeepsIsPaintedWhole() throws {
         let box = ManyPasswordFields(), source = WindowsScreenSource(outOfReach: { nil })
         defer { box.close() }
         let last = try #require(box.fields.last)
@@ -552,7 +552,7 @@ struct WindowsScreenSourceTests {
     // MARK: The two ways of taking the picture
 
     /// BitBlt always works on this machine. Graphics Capture is tried, and the automatic choice falls back when it cannot.
-    @Test(.enabled(if: hasScreen)) func bothWaysTakeAPictureAndSayWhichAndHowLong() async throws {
+    @Test(.graphical, .enabled(if: hasScreen)) func bothWaysTakeAPictureAndSayWhichAndHowLong() async throws {
         let gdi = WindowsScreenSource(outOfReach: { nil })
         gdi.forcedWay = .gdi
         let gdiFrame = try await gdi.capture(captureConfig(format: .jpeg(quality: 0.55), maxDimension: 768))
@@ -586,7 +586,7 @@ struct WindowsScreenSourceTests {
 
     /// Windows.Graphics.Capture has waited for its service without end. The picture is then taken the other way, and the
     /// next one does not wait behind it.
-    @Test(.enabled(if: hasScreen), .timeLimit(.minutes(1))) func aCaptureThatNeverAnswersDoesNotHoldThePicture() async throws {
+    @Test(.graphical, .enabled(if: hasScreen), .timeLimit(.minutes(1))) func aCaptureThatNeverAnswersDoesNotHoldThePicture() async throws {
         let never = DispatchSemaphore(value: 0), asked = Counted()
         defer { never.signal() }
         let source = WindowsScreenSource(outOfReach: { nil })
@@ -603,7 +603,7 @@ struct WindowsScreenSourceTests {
     }
 
     /// Each connected display can be photographed. Two scales, when the machine has them.
-    @Test(.enabled(if: hasScreen)) func eachDisplayIsPhotographed() async throws {
+    @Test(.graphical, .enabled(if: hasScreen)) func eachDisplayIsPhotographed() async throws {
         let source = WindowsScreenSource(outOfReach: { nil })
         let displays = try await source.displays()
         #expect(!displays.isEmpty)

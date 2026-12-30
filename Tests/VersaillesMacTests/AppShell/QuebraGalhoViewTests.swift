@@ -101,7 +101,7 @@ struct QuebraGalhoViewTests {
         #expect(shell.quebraGalho.phase == .reconnect)
     }
 
-    @Test(arguments: [true, false]) func closingTheWindowEndsTheWait(onboarding: Bool) async throws {
+    @Test(.graphical, arguments: [true, false]) func closingTheWindowEndsTheWait(onboarding: Bool) async throws {
         let harness = try Harness()
         defer { harness.clean() }
         let shell = harness.model
@@ -198,7 +198,7 @@ struct QuebraGalhoViewTests {
         }
     }
 
-    @Test func signInStatesFitTheEditor() throws {
+    @Test(.graphical) func signInStatesFitTheEditor() throws {
         let link = try #require(URL(string: "https://app.quebragalho.dev/confirm"))
         let states: [(String, QuebraGalhoAccount.Phase)] = [
             ("entrar", .signedOut), ("abrindo", .starting),

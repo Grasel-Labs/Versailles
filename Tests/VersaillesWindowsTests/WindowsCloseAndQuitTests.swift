@@ -30,6 +30,7 @@ struct WindowsCloseAndQuitTests {
     }
 
     @Test("Two main windows both receive SC_CLOSE, and a window that asks to save stays open",
+          .graphical,
           .enabled(if: TouchedWindow.hasScreen, "No interactive desktop on this machine"))
     func twoRealWindowsAndSavePrompt() async throws {
         final class CloseBox: @unchecked Sendable {

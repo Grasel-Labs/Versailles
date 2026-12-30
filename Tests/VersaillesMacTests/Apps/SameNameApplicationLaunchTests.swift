@@ -14,7 +14,7 @@ import VersaillesTestSupport
 @Suite("SameNameApplicationLaunch")
 struct SameNameApplicationLaunchTests {
     /// Launches a real app (`TemporaryApp`).
-    @Test(.timeLimit(.minutes(2)), .enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
+    @Test(.timeLimit(.minutes(2)), .graphical)
     func theAppNamedOpensAndNotTheCopyWhoseFileNameMatches() async throws {
         let app = try TemporaryApp(name: "Lavolier")
         defer { app.remove() }

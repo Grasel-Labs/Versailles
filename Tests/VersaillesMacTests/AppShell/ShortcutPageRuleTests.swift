@@ -27,7 +27,7 @@ struct ShortcutPageRuleTests {
     }
 
     /// The model asks the time whenever a key changes and as it waits for a release, so whatever of a press is left running shows.
-    @Test func afterAResetNothingOfThePressIsStillRunning() async throws {
+    @Test(.graphical) func afterAResetNothingOfThePressIsStillRunning() async throws {
         let clock = Clock()
         let preview = ShortcutKeyPreview(now: clock.now)
         let down = try key(.keyDown, code: 0x28, flags: .command), up = try key(.keyUp, code: 0x28, flags: .command)
@@ -91,7 +91,7 @@ struct ShortcutPageRuleTests {
     }
 
     /// Only on the shortcut page, in a window that is in front, showing its content and done animating.
-    @Test func theWindowLightsAKeyOnlyWhenItsShortcutPageIsStill() throws {
+    @Test(.graphical) func theWindowLightsAKeyOnlyWhenItsShortcutPageIsStill() throws {
         let fixture = try Fixture()
         defer { fixture.clean() }
         let shell = ShellWindow(model: fixture.model, onboarding: false)
@@ -116,7 +116,7 @@ struct ShortcutPageRuleTests {
 
     // MARK: - What is drawn
 
-    @Test func recordingDrawsEveryKeyDown() throws {
+    @Test(.graphical) func recordingDrawsEveryKeyDown() throws {
         let keys = ["⌃", "⌥"]
         let resting = try pixels(ShortcutKeyRow(keys: keys, reduced: true))
         let held = try pixels(ShortcutKeyRow(keys: keys, pressed: true, reduced: true))
@@ -125,7 +125,7 @@ struct ShortcutPageRuleTests {
         #expect(recording == held)
     }
 
-    @Test func withReduceMotionAPressedKeyChangesColorWhereItIs() throws {
+    @Test(.graphical) func withReduceMotionAPressedKeyChangesColorWhereItIs() throws {
         func face(reduced: Bool, down: Bool) -> some View {
             ShortcutKeyFace(legend: "F17", compact: false, reduced: reduced, progress: down ? 1 : 0).padding(20)
         }
@@ -136,7 +136,7 @@ struct ShortcutPageRuleTests {
 
     /// Right after the key is let go an animated cap is still on its way, and one that is not animated has arrived. A busy machine can
     /// look too late to see the way, so it looks a few times.
-    @Test(arguments: [true, false])
+    @Test(.graphical, arguments: [true, false])
     func withReduceMotionAKeyIsNotAnimated(reduced: Bool) async throws {
         let preview = ShortcutKeyPreview()
         preview.show(["F17"])
@@ -161,7 +161,7 @@ struct ShortcutPageRuleTests {
 
     // MARK: - The page draws from that model
 
-    @Test func theShortcutPageLightsRecordsAndLetsGoThroughThatModel() async throws {
+    @Test(.graphical) func theShortcutPageLightsRecordsAndLetsGoThroughThatModel() async throws {
         let fixture = try Fixture()
         defer { fixture.clean() }
         try fixture.progress.save(OnboardingState(globalShortcut: "Ctrl+Opt+F17"))

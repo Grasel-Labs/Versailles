@@ -314,7 +314,7 @@ struct CGEventInputDriverTests {
 
     @Test(
         .enabled(if: CGPreflightListenEventAccess(), "Requires Input Monitoring TCC; run via VersaillesTestHost."),
-        .enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly),
+        .graphical,
         .tags(.requiresTCC)
     )
     func eventTapStartsAndStopsWhenInputMonitoringGranted() {
@@ -327,7 +327,7 @@ struct CGEventInputDriverTests {
     }
 
     /// The real driver posts the move and the release when the process may post events.
-    @Test(.enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
+    @Test(.graphical)
     func mouseUpBypassesCancellationCheckWhileOtherPrimitivesCheckCancellation() async {
         #expect(!CGEventInputDriver.shouldCheckCancellation(for: .mouseUp(button: .left, at: Point(x: 1, y: 2))))
         #expect(CGEventInputDriver.shouldCheckCancellation(for: .moveMouse(to: Point(x: 1, y: 2))))
@@ -368,7 +368,7 @@ struct CGEventInputDriverTests {
     /// Starts the real event tap when Input Monitoring allows it.
     @Test(
         .enabled(if: CGPreflightListenEventAccess(), "Requires Input Monitoring TCC; run via VersaillesTestHost."),
-        .enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly),
+        .graphical,
         .tags(.requiresTCC)
     )
     func concurrentStartAndStopMonitoringAreIdempotentAndSafe() async {
@@ -395,7 +395,7 @@ struct CGEventInputDriverTests {
 
     @Test(
         .enabled(if: CGPreflightListenEventAccess(), "Requires Input Monitoring TCC; run via VersaillesTestHost."),
-        .enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly),
+        .graphical,
         .tags(.requiresTCC)
     )
     func droppingDriverWhileMonitoringDoesNotLeak() {

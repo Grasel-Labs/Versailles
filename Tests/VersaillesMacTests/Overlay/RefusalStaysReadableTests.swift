@@ -24,7 +24,7 @@ private let overlayTestsInAqua: Bool = {
 }()
 
 @Suite("A refusal never turns into Pronto", .serialized, .tags(.requiresAqua), .timeLimit(.minutes(5)),
-       .enabled(if: overlayTestsInAqua, "Run via VersaillesTestHost in Aqua."), .enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
+       .enabled(if: overlayTestsInAqua, "Run via VersaillesTestHost in Aqua."), .graphical)
 @MainActor
 struct RefusalNeverTurnsIntoReadyTests {
     init() {

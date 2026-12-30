@@ -122,7 +122,7 @@ struct VoiceAlwaysReadyTests {
     }
 
     /// The setup has no room for one more line: the badge is drawn, and the card is as tall as without it.
-    @Test(arguments: [OnboardingLocale.ptBR, .en])
+    @Test(.graphical, arguments: [OnboardingLocale.ptBR, .en])
     func theRecommendedCardShowsItsBadgeAndGrowsNoTaller(locale: OnboardingLocale) throws {
         func option(memoryGB: UInt64) throws -> SpeechOptionDescriptor {
             let mac = HardwareInfo(chip: "Test", architecture: "arm64", physicalMemoryBytes: memoryGB << 30, hasNeuralEngine: true,
@@ -212,7 +212,7 @@ struct VoiceAlwaysReadyTests {
         #expect(model.parakeet.keepVoiceModelLoaded == false)
     }
 
-    @Test func rowLaysOutCompactlyInBothLanguagesAndWidths() {
+    @Test(.graphical) func rowLaysOutCompactlyInBothLanguagesAndWidths() {
         for languages in [["pt-BR"], ["en-US"]] {
             for width: CGFloat in [540, 816] {
                 let row = VoiceAlwaysReadyRow(

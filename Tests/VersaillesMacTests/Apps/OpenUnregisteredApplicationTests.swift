@@ -14,7 +14,7 @@ struct OpenUnregisteredApplicationTests {
     /// Only a throwaway app of the test's own is ever opened or ended (`TemporaryApp`): its random name and bundle
     /// identifier belong to nothing of the person's, and only the process it launched is ended, by its pid.
     /// Launches a real app (`TemporaryApp`).
-    @Test(.timeLimit(.minutes(2)), .enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
+    @Test(.timeLimit(.minutes(2)), .graphical)
     func scannedAppOpensThroughTheWholePath() async throws {
         let app = try TemporaryApp(name: "Tavelo")
         defer { app.remove() }
@@ -46,7 +46,7 @@ struct OpenUnregisteredApplicationTests {
     }
 
     /// "Abre o …, não, deixa pra lá". Launches a real app (`TemporaryApp`).
-    @Test(.timeLimit(.minutes(2)), .enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
+    @Test(.timeLimit(.minutes(2)), .graphical)
     func anAppOpenedTooSoonQuits() async throws {
         let app = try TemporaryApp(name: "Quelvane")
         defer { app.remove() }
@@ -71,7 +71,7 @@ struct OpenUnregisteredApplicationTests {
     /// so the old test got his own running Ardia and force-quit it by pid. A test now ends a process only when it
     /// launched it from its own throwaway bundle: here a stand-in for the person's app is left running.
     /// Launches a real app (`TemporaryApp`).
-    @Test(.timeLimit(.minutes(2)), .enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
+    @Test(.timeLimit(.minutes(2)), .graphical)
     func aTestNeverEndsAProcessItDidNotLaunch() async throws {
         let persons = try TemporaryApp(name: "Morvane")
         defer { persons.remove() }

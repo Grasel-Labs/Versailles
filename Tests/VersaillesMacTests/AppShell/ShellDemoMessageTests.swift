@@ -84,7 +84,7 @@ private let demoAqua: Bool = {
 }()
 
 @Suite(.serialized, .tags(.requiresAqua), .enabled(if: demoAqua, "Run via VersaillesTestHost in Aqua."),
-       .enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
+       .graphical)
 @MainActor
 struct ShellDemoMessageTests {
     init() { _ = NSApplication.shared }

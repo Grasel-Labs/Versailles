@@ -126,7 +126,7 @@ struct SpokenTestTests {
 
     enum WayOut: CaseIterable { case back, skip, close, microphoneOff }
 
-    @Test(arguments: WayOut.allCases)
+    @Test(.graphical, arguments: WayOut.allCases)
     func leavingThePageGivesTheShortcutBack(way: WayOut) async throws {
         let setup = try Setup()
         defer { setup.clean() }

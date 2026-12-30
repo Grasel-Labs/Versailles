@@ -2,8 +2,8 @@ import CoreGraphics
 import Testing
 
 /// What only a desktop session gives: somebody logged in at the screen of this Mac, even when the tests are started from
-/// another one. A Mac with nobody there runs everything else. GitHub's Macs have a session, though not a real desktop
-/// (`TestEnvironment.realDesktop`).
+/// another one. A Mac with nobody there runs everything else. Graphical tests also require `.graphical`
+/// (`VERSAILLES_GRAPHICAL_TESTS=1`).
 enum DesktopSession {
     static let isPresent = CGSessionCopyCurrentDictionary() != nil
 

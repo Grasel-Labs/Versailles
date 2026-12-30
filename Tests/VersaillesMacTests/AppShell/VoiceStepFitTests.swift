@@ -11,7 +11,7 @@ import VersaillesTestSupport
 /// The voice step of the setup fits its default window: nothing is cut over the buttons and nothing has to be scrolled.
 /// The height of the page is read from the view, so a line of text that starts to wrap fails here.
 @MainActor
-@Suite("Voice step fits", .serialized)
+@Suite("Voice step fits", .graphical, .serialized)
 struct VoiceStepFitTests {
     enum Card: CaseIterable { case missing, starting, downloading, ready, failed, checking, preparing }
 

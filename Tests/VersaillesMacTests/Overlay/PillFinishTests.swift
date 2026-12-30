@@ -25,7 +25,7 @@ struct PillFinishTests {
     }
 
     /// Drawn: the drop on its way out never has white over a good part of it.
-    @Test(arguments: [0.0, 0.03, 0.06, 0.09, 0.12])
+    @Test(.graphical, arguments: [0.0, 0.03, 0.06, 0.09, 0.12])
     func theLastFramesAreNotAWhiteSliver(time: Double) throws {
         let view = GlassDrop(time: time, theme: .dark).environment(\.pillReduceTransparencyOverride, true).background(.black)
         let renderer = ImageRenderer(content: view)
@@ -108,7 +108,7 @@ struct PillFinishTests {
     // MARK: Notice
 
     /// The notice of `HeardVoice.hintOverSound`, with the wave's place given to it: whole, in both languages.
-    @Test(arguments: ["Com som tocando, diga Versailles antes", "While sound is playing, say Versailles first"])
+    @Test(.graphical, arguments: ["Com som tocando, diga Versailles antes", "While sound is playing, say Versailles first"])
     func theSoundHintFitsTheLine(hint: String) {
         // The open pill: padding, mark, close button and the spaces between.
         let line: CGFloat = InvocationPanel.width - 28 - 32 - 12 - 12 - 28
@@ -117,7 +117,7 @@ struct PillFinishTests {
     }
 
     /// The line that asks for the request again, whole and in one line, in both languages.
-    @Test(arguments: ["pt-BR", "en-US"])
+    @Test(.graphical, arguments: ["pt-BR", "en-US"])
     func theLineThatAsksAgainFits(language: String) {
         let line: CGFloat = InvocationPanel.width - 28 - 32 - 12 - 12 - 28
         let note = MentionPanelStrings.sayItAgain(preferredLanguages: [language])
@@ -125,7 +125,7 @@ struct PillFinishTests {
     }
 
     /// Why nothing was done, said in an open conversation: longer than the line, it takes up to three and is not cut.
-    @Test(arguments: [["pt-BR"], ["en-US"]])
+    @Test(.graphical, arguments: [["pt-BR"], ["en-US"]])
     func aLongNoticeTakesMoreLines(languages: [String]) {
         let line: CGFloat = InvocationPanel.width - 28 - 32 - 12 - 12 - 28
         let font = NSFont.systemFont(ofSize: 13, weight: .semibold)

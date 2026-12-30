@@ -21,7 +21,7 @@ private let inAqua: Bool = {
 }()
 
 @Suite(.serialized, .tags(.requiresAqua), .enabled(if: inAqua, "Run via VersaillesTestHost in Aqua."),
-       .enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
+       .graphical)
 @MainActor
 struct DobraPanelTests {
     init() {

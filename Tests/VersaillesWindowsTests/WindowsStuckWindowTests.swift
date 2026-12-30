@@ -30,7 +30,7 @@ private final class StuckWindow: @unchecked Sendable {
     func letGo() { end.signal() }
 }
 
-@Suite("A window of Versailles that does not answer")
+@Suite("A window of Versailles that does not answer", .graphical)
 struct WindowsStuckWindowTests {
     /// The list of windows is made for every reading and every picture of the screen.
     @Test(.timeLimit(.minutes(1)), arguments: ["Janela parada", String(repeating: "título comprido ", count: 80)])

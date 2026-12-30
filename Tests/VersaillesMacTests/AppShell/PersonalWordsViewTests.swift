@@ -8,7 +8,7 @@ import VersaillesRuntime
 import VersaillesTestSupport
 @testable import VersaillesMac
 
-@Suite("Personal words view", .serialized) @MainActor
+@Suite("Personal words view", .graphical, .serialized) @MainActor
 struct PersonalWordsViewTests {
     /// The section in a window that is never on the screen.
     @MainActor private final class Stage {

@@ -23,7 +23,7 @@ struct WindowsAskedOfAnElementTests {
 
     // MARK: What is selected
 
-    @Test func theSelectedWordsOfAText() async throws {
+    @Test(.graphical) func theSelectedWordsOfAText() async throws {
         let stage = Stage {
             let main = Stage.top()
             return [main, Stage.child("EDIT", "primeira linha\r\nsegunda linha", of: main, ES_MULTILINE)]
@@ -41,7 +41,7 @@ struct WindowsAskedOfAnElementTests {
         #expect(await reader.selection(in: other) == nil)
     }
 
-    @Test func aPasswordNeverSaysWhatIsSelected() async throws {
+    @Test(.graphical) func aPasswordNeverSaysWhatIsSelected() async throws {
         let stage = Stage {
             let main = Stage.top()
             return [main, Stage.child("EDIT", "nao pode sair", of: main, ES_PASSWORD)]
@@ -55,7 +55,7 @@ struct WindowsAskedOfAnElementTests {
         #expect(versailles_uia_writing(field.id.rawValue) == nil)
     }
 
-    @Test func howManyOfAListAndTheFirstOfThem() async throws {
+    @Test(.graphical) func howManyOfAListAndTheFirstOfThem() async throws {
         let stage = Stage {
             let main = Stage.top(), list = Stage.child("LISTBOX", "", of: main, LBS_EXTENDEDSEL | WS_VSCROLL)
             for number in 1...60 { "Nota \(number)".withWide { _ = SendMessageW(list, UINT(LB_ADDSTRING), 0, LPARAM(Int(bitPattern: $0))) } }
@@ -72,7 +72,7 @@ struct WindowsAskedOfAnElementTests {
     // MARK: A screen that goes out of reach while the element is looked for
 
     /// The element takes up to a second to be found: the screen is asked again once it is, and nothing is done to it.
-    @Test func whatWasFoundIsLeftAsItWasOnAScreenCoveredMeanwhile() async throws {
+    @Test(.graphical) func whatWasFoundIsLeftAsItWasOnAScreenCoveredMeanwhile() async throws {
         let stage = Stage {
             let main = Stage.top()
             return [main, Stage.child("EDIT", "antes", of: main, ES_MULTILINE),
@@ -110,7 +110,7 @@ struct WindowsAskedOfAnElementTests {
     // MARK: The cursor
 
     /// "Troca uva por abacate": with no cursor to put anywhere, another word was typed over.
-    @Test func onlyTheWordThatChangesIsSelected() async throws {
+    @Test(.graphical) func onlyTheWordThatChangesIsSelected() async throws {
         let text = "maçã, uva e pera\r\numa lista de uvas 😀\r\nfim"
         // One that does not scroll takes no more letters than the ones that fit in it.
         let stage = Stage {
@@ -135,7 +135,7 @@ struct WindowsAskedOfAnElementTests {
     }
 
     /// The text of these is moved in by letters, and one may be two units or the end of a line.
-    @Test func theCursorGoesWhereItIsAskedInARichTextToo() async throws {
+    @Test(.graphical) func theCursorGoesWhereItIsAskedInARichTextToo() async throws {
         "Msftedit.dll".withWide { _ = LoadLibraryW($0) }
         let stage = Stage {
             let main = Stage.top()
@@ -164,7 +164,7 @@ struct WindowsAskedOfAnElementTests {
 
     // MARK: What is around
 
-    @Test func everyFieldOfTheWindowInSightOrNot() async throws {
+    @Test(.graphical) func everyFieldOfTheWindowInSightOrNot() async throws {
         let stage = Stage {
             let main = Stage.top(), far = Stage.child("EDIT", "rascunho esquecido", of: main), secret = Stage.child("EDIT", "segredo", of: main, ES_PASSWORD)
             SetWindowPos(far, nil, 10, 5_000, 100, 30, UINT(SWP_NOZORDER | SWP_NOACTIVATE))
@@ -178,7 +178,7 @@ struct WindowsAskedOfAnElementTests {
         #expect(StepReread(isSomethingWritten: fields.contains { $0.value?.isEmpty == false }).isSomethingWritten == true)
     }
 
-    @Test func theWordsBesideAButtonAndTheWindowThatHoldsThem() async throws {
+    @Test(.graphical) func theWordsBesideAButtonAndTheWindowThatHoldsThem() async throws {
         let stage = Stage {
             let main = Stage.top("Pedidos"), group = Stage.child("VersaillesStage", "Pedido 12", of: main)
             SetWindowPos(group, nil, 0, 0, 280, 120, UINT(SWP_NOZORDER | SWP_NOACTIVATE))
@@ -201,7 +201,7 @@ struct WindowsAskedOfAnElementTests {
         #expect(await reader.textFields(around: button) == nil)
     }
 
-    @Test func onlyALinkHasAnAddress() async throws {
+    @Test(.graphical) func onlyALinkHasAnAddress() async throws {
         let stage = Stage {
             let main = Stage.top()
             return [main, Stage.child("BUTTON", "https://exemplo.com/enviar", of: main)]
@@ -215,7 +215,7 @@ struct WindowsAskedOfAnElementTests {
     // MARK: Everything, a part at a time
 
     /// The end of a long page was never read, and an order hidden there was not found.
-    @Test func aLongWindowIsReadToTheEndInParts() throws {
+    @Test(.graphical) func aLongWindowIsReadToTheEndInParts() throws {
         let stage = Stage {
             let main = Stage.top("Página comprida")
             for number in 1...150 {

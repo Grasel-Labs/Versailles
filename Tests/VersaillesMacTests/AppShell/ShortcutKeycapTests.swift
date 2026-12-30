@@ -5,7 +5,7 @@ import VersaillesCore
 @testable import VersaillesMac
 
 @MainActor struct ShortcutKeycapTests {
-    @Test func clickingThePictureKeepsTheResponderAndLeavesTheOtherKeyUp() throws {
+    @Test(.graphical) func clickingThePictureKeepsTheResponderAndLeavesTheOtherKeyUp() throws {
         var time = 0.0
         let preview = ShortcutKeyPreview(now: { time })
         preview.show(["Fn", "Control"])
@@ -40,7 +40,7 @@ import VersaillesCore
     }
 
     /// `NSApplication` keeps the release of a key from the window while Command is down.
-    @Test func aLetterReleasedWithCommandDownComesBackUp() throws {
+    @Test(.graphical) func aLetterReleasedWithCommandDownComesBackUp() throws {
         var time = 0.0
         let preview = ShortcutKeyPreview(now: { time })
         preview.show(["Command", "K"])

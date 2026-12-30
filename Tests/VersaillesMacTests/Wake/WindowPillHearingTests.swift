@@ -93,7 +93,7 @@ struct WindowPillHearingTests {
 
     /// In silence only the second that passes draws. Counted over several redraws, never one against the next: a busy
     /// machine brings one late and the following one on time.
-    @Test func inSilenceOnlyTheCountdownDraws() async throws {
+    @Test(.graphical) func inSilenceOnlyTheCountdownDraws() async throws {
         final class Count { var redraws = 0 }
         let count = Count(), shown = OpenMicrophoneIndicator.Shown()
         var view = OpenMicrophoneIndicator.Countdown(until: .now + .seconds(60), total: 60, pointer: .init(), shown: shown)

@@ -280,7 +280,7 @@ struct ProviderReorderTests {
         #expect(harness.model.providerSections.first { $0.group == .text }?.entries.first?.provider.id == firstID)
     }
 
-    @Test func providerListRendersOffscreenInIdleAndMidDragAcrossLightAndDarkSchemes() async throws {
+    @Test(.graphical) func providerListRendersOffscreenInIdleAndMidDragAcrossLightAndDarkSchemes() async throws {
         let harness = try Harness()
         defer { harness.clean() }
         let qgID = try await harness.reachProvidersWithQuebraGalho()

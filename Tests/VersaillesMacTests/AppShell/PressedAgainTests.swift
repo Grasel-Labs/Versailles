@@ -172,7 +172,7 @@ struct PressedAgainTests {
         #expect(!bench.model.isStillTranscribing)
     }
 
-    @Test("Escape in another app cancels the wait, and nothing else of a request", arguments: [false, true])
+    @Test("Escape in another app cancels the wait, and nothing else of a request", .graphical, arguments: [false, true])
     func escapeFromAnotherApp(isWaiting: Bool) {
         let model = InvocationPanelModel(), window = InvocationPanelWindow(model: model)
         var cancelled = 0

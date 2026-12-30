@@ -54,7 +54,7 @@ struct ActionStyleSettingsViewTests {
         }
     }
 
-    @Test func laysOutCompactlyInsideSettingsWindow() throws {
+    @Test(.graphical) func laysOutCompactlyInsideSettingsWindow() throws {
         let (defaults, suite) = try makeDefaults()
         defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
 

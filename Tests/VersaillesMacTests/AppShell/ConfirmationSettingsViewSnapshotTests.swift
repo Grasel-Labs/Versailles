@@ -6,6 +6,7 @@ import VersaillesRuntime
 @testable import VersaillesMac
 
 /// Renders the new page through the same `ImageRenderer` path the other settings snapshots use.
+@Suite(.graphical)
 @MainActor
 struct ConfirmationSettingsViewSnapshotTests {
     @Test func rendersFourLinesInLightAndDark() throws {

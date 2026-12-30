@@ -134,7 +134,7 @@ import VersaillesTestSupport
 
     /// The voice choices in Settings have the rows of the noise and of the sound, and the ones in the onboarding do not. With
     /// `VERSAILLES_SETTINGS_SNAPSHOTS`, also writes the images, in the language of the process.
-    @Test func theRowsAreInSettingsAndNotInTheOnboarding() async throws {
+    @Test(.graphical) func theRowsAreInSettingsAndNotInTheOnboarding() async throws {
         try await withModel { model, _ in
             let folder = ProcessInfo.processInfo.environment["VERSAILLES_SETTINGS_SNAPSHOTS"]
             let noise = height(AnyView(ReduceNoiseRow(isOn: false, onChange: { _ in })))

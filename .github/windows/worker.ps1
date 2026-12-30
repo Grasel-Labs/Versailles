@@ -62,18 +62,5 @@ TestTarget VersaillesCoreTests
 TestTarget VersaillesProvidersTests
 TestTarget VersaillesRuntimeTests @('--skip','wordsThatKeepChangingNeverPayForADraft')
 $env:SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH = '4'
-TestTarget VersaillesWindowsTests @('--skip','WindowsPillTests')
-$env:SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH = '64'
-# The same list ci.yml skips on GitHub. These need a real Edge, Explorer or Paint
-# and still fail now and then, so they run last and never change the verdict.
-$realApps = 'reopeningBringsSettingsInFrontOfAnotherApp',
-    'aFolderThatWindowsKnowsOpensInFront',
-    'endOfPageWithFocusOnTheBrowserButton',
-    'firstResultLinkAlmostOffScreen',
-    'goingToADuplicatedTabName',
-    'theGateIsToldWhereALinkThatSendsGoes',
-    'oneClickOnAFileChoosesItWithoutOpeningIt'
-TestTarget WindowsPillTests @($realApps | ForEach-Object { '--skip', $_ })
-$only = @($realApps | ForEach-Object { '--filter', $_ })
-try { Step RealAppsInformative ($test + "C:\ci\$Run-RealAppsInformative.xml" + $only) -Minutes 5 -Informative } catch { }
+TestTarget VersaillesWindowsTests
 exit 0

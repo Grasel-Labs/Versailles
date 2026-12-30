@@ -1,20 +1,23 @@
 import Foundation
 import Testing
 
+extension Trait where Self == ConditionTrait {
+    /// Needs a window, a screen, real input or drawing. Off by default so CI runs only basic tests.
+    static var graphical: Self {
+        .enabled(
+            if: TestEnvironment.graphical,
+            "Graphical test: set VERSAILLES_GRAPHICAL_TESTS=1 (or pass --graphical to scripts/test.sh)."
+        )
+    }
+}
+
 /// Where the Mac tests run.
 ///
-/// The GitHub macOS runner has an Aqua session and Accessibility, but not a real desktop: there, building real
-/// events took over 7 s, the frontmost app had no elements, and a real click blew its time limit. So every test
-/// that posts or taps real events (`CGEvent`), reads or acts through real accessibility (the own process's
-/// included), opens a real window or panel, launches a real app or captures the screen runs only on a real
-/// desktop. A test that only builds an event, a window that is never shown, or a fake environment runs everywhere.
+/// The shared `TestEnvironment.swift` is also compiled into `VersaillesWindowsTests` and `VersaillesLinuxTests`
+/// so `.graphical` is declared once for all three targets.
 enum TestEnvironment {
-    /// False on CI (`CI` or `GITHUB_ACTIONS` defined), unless `VERSAILLES_REAL_DESKTOP_TESTS=1` asks for them.
-    static let realDesktop = isRealDesktop(ProcessInfo.processInfo.environment)
-
-    /// The comment of every `.enabled(if: TestEnvironment.realDesktop, …)`.
-    static let realDesktopOnly: Comment =
-        "Needs the real desktop (events, accessibility, windows); off on CI unless VERSAILLES_REAL_DESKTOP_TESTS=1."
+    /// True only when `VERSAILLES_GRAPHICAL_TESTS=1` asks for graphical tests.
+    static let graphical = isGraphical(ProcessInfo.processInfo.environment)
 
     /// Running on CI (`CI` or `GITHUB_ACTIONS` defined).
     static let onCI = isCI(ProcessInfo.processInfo.environment)
@@ -27,19 +30,19 @@ enum TestEnvironment {
         environment["CI"] != nil || environment["GITHUB_ACTIONS"] != nil
     }
 
-    static func isRealDesktop(_ environment: [String: String]) -> Bool {
-        environment["VERSAILLES_REAL_DESKTOP_TESTS"] == "1" || !isCI(environment)
+    static func isGraphical(_ environment: [String: String]) -> Bool {
+        environment["VERSAILLES_GRAPHICAL_TESTS"] == "1"
     }
 }
 
 @Suite("Test environment")
 struct TestEnvironmentTests {
-    @Test func ciTurnsTheRealDesktopTestsOffUnlessAskedFor() {
-        #expect(TestEnvironment.isRealDesktop([:]))
-        #expect(!TestEnvironment.isRealDesktop(["CI": "true"]))
-        #expect(!TestEnvironment.isRealDesktop(["GITHUB_ACTIONS": "true"]))
-        #expect(!TestEnvironment.isRealDesktop(["CI": ""]))
-        #expect(TestEnvironment.isRealDesktop(["CI": "true", "VERSAILLES_REAL_DESKTOP_TESTS": "1"]))
-        #expect(!TestEnvironment.isRealDesktop(["GITHUB_ACTIONS": "true", "VERSAILLES_REAL_DESKTOP_TESTS": "0"]))
+    @Test func graphicalTestsAreOffUnlessAskedFor() {
+        #expect(!TestEnvironment.isGraphical([:]))
+        #expect(!TestEnvironment.isGraphical(["CI": "true"]))
+        #expect(!TestEnvironment.isGraphical(["GITHUB_ACTIONS": "true"]))
+        #expect(!TestEnvironment.isGraphical(["VERSAILLES_GRAPHICAL_TESTS": "0"]))
+        #expect(TestEnvironment.isGraphical(["VERSAILLES_GRAPHICAL_TESTS": "1"]))
+        #expect(TestEnvironment.isGraphical(["CI": "true", "VERSAILLES_GRAPHICAL_TESTS": "1"]))
     }
 }

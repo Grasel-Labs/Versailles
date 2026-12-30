@@ -8,7 +8,7 @@ import VersaillesPlatform
 @Test(
     .tags(.requiresTCC),
     .enabled(if: AXIsProcessTrusted(), "Accessibility control permission is required"),
-    .enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly)
+    .graphical
 )
 func accessibilityReaderSnapshotsFrontmostApplicationWithStructuralInvariants() async throws {
     let reader = AXAccessibilityReader()
@@ -40,7 +40,7 @@ func accessibilityReaderSnapshotsFrontmostApplicationWithStructuralInvariants() 
 @Test(
     .tags(.requiresTCC),
     .enabled(if: AXIsProcessTrusted(), "Accessibility control permission is required"),
-    .enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly)
+    .graphical
 )
 func accessibilityReaderRecordsSnapshotLatencyMeasurements() async throws {
     let reader = AXAccessibilityReader()
@@ -87,7 +87,7 @@ func accessibilityReaderRecordsSnapshotLatencyMeasurements() async throws {
 @Test(
     .tags(.requiresTCC),
     .enabled(if: AXIsProcessTrusted(), "Accessibility control permission is required"),
-    .enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly)
+    .graphical
 )
 func accessibilityReaderHitTestsTopLeftGlobalPoints() async throws {
     let reader = AXAccessibilityReader()
@@ -121,7 +121,7 @@ func accessibilityReaderHitTestsTopLeftGlobalPoints() async throws {
 @Test(
     .tags(.requiresTCC),
     .enabled(if: AXIsProcessTrusted(), "Accessibility control permission is required"),
-    .enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly)
+    .graphical
 )
 func accessibilityReaderValidatesActionsAndMissingElementsBeforePerformingEffects() async throws {
     let reader = AXAccessibilityReader()
@@ -173,7 +173,7 @@ func accessibilityReaderValidatesActionsAndMissingElementsBeforePerformingEffect
 @Test(
     .tags(.requiresTCC),
     .enabled(if: AXIsProcessTrusted(), "Accessibility control permission is required"),
-    .enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly)
+    .graphical
 )
 func pinReturnsALivePrivateHandleAndRefusesAnotherIdentity() async throws {
     let reader = AXAccessibilityReader()
@@ -257,7 +257,7 @@ func pinReturnsALivePrivateHandleAndRefusesAnotherIdentity() async throws {
 @Test(
     .tags(.requiresTCC),
     .enabled(if: AXIsProcessTrusted(), "Accessibility control permission is required"),
-    .enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly)
+    .graphical
 )
 func pinningAgainKeepsTheHandleAfterANewSnapshot() async throws {
     let reader = AXAccessibilityReader()

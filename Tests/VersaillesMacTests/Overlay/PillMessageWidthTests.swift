@@ -6,7 +6,7 @@ import VersaillesProviders
 @testable import VersaillesMac
 
 /// An error says at its end where to go ("Settings › Providers"): the pill grows before those words are cut.
-@Suite("Width of a pill with a message") @MainActor
+@Suite("Width of a pill with a message", .graphical) @MainActor
 struct PillMessageWidthTests {
     private nonisolated static let languages = [["pt-BR"], ["en-US"]]
 

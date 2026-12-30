@@ -249,7 +249,7 @@ struct InvocationMentionTests {
         }
     }
 
-    @Test(arguments: PillTheme.allCases)
+    @Test(.graphical, arguments: PillTheme.allCases)
     func mentionPillImageRendersAcrossAllThemes(theme: PillTheme) throws {
         let scheme: ColorScheme = theme == .light ? .light : .dark
         let mention = MentionedApplication(bundleID: "com.apple.calculator", displayName: "Calculadora")
@@ -300,7 +300,7 @@ struct InvocationMentionTests {
         return nil
     }
 
-    @Test func emptyEditorFitsLocalizedPlaceholderInEveryTheme() throws {
+    @Test(.graphical) func emptyEditorFitsLocalizedPlaceholderInEveryTheme() throws {
         _ = NSApplication.shared
         let model = InvocationPanelModel()
         model.update(phase: .typing, mode: .textOnly, announcement: nil, audioLevel: 0)
@@ -322,7 +322,7 @@ struct InvocationMentionTests {
         }
     }
 
-    @Test func liveTextViewEmbedsMentionAttachmentAndDeletesAtomicallyOnBackspace() throws {
+    @Test(.graphical) func liveTextViewEmbedsMentionAttachmentAndDeletesAtomicallyOnBackspace() throws {
         _ = NSApplication.shared
         let model = InvocationPanelModel(installedApplications: sampleCatalog())
         model.update(phase: .typing, mode: .textOnly, announcement: nil, audioLevel: 0)

@@ -30,7 +30,7 @@ struct FailureSettingsViewTests {
         #expect(!settings(defaults).model.enabled)
     }
 
-    @Test func rendersAtMinimumSettingsWidthInBothAppearances() throws {
+    @Test(.graphical) func rendersAtMinimumSettingsWidthInBothAppearances() throws {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         for language in ["pt-BR", "en"] {

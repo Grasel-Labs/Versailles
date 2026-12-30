@@ -160,7 +160,7 @@ struct WindowsScreenLockTests {
     }
 
     /// Asked with the window of a test, the answer is this program: Windows gives a thread and a process for a window.
-    @Test func theProgramOfAWindowIsItsProcess() throws {
+    @Test(.graphical) func theProgramOfAWindowIsItsProcess() throws {
         let window = try #require(wideString("STATIC").withUnsafeBufferPointer { name in
             CreateWindowExW(0, name.baseAddress, nil, DWORD(WS_POPUP), 0, 0, 1, 1, nil, nil, GetModuleHandleW(nil), nil)
         })

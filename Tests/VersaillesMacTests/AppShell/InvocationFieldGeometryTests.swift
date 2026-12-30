@@ -6,7 +6,7 @@ import VersaillesRuntime
 /// The typing field must never scroll sideways: its document is wider than the visible
 /// area (375 pt in 368 pt), so on focus AppKit centered the overflow and cropped the
 /// first glyph — measured at −3.5 pt, exactly (368 − 375) / 2.
-@Suite(.enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly), .serialized) @MainActor
+@Suite(.graphical, .serialized) @MainActor
 struct InvocationFieldGeometryTests {
     private func textView(in view: NSView?) -> NSTextView? {
         guard let view else { return nil }

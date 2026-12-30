@@ -8,7 +8,7 @@ import VersaillesTestSupport
 @testable import VersaillesRuntime
 
 /// The shortcut held over a question answers it; a tap keeps closing the request.
-@Suite("Answering a question with the shortcut held", DesktopSession.screen, .timeLimit(.minutes(5)))
+@Suite("Answering a question with the shortcut held", .graphical, DesktopSession.screen, .timeLimit(.minutes(5)))
 @MainActor
 struct HeldAnswerTests {
     private actor Voice: InvocationVoiceControlling {

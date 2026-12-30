@@ -150,7 +150,7 @@ struct WindowsMenuCommandTests {
         #expect(await host.waitForCommands([105]))
     }
 
-    @Test func undoOfSwapWorksWhenTaskIsAlreadyCancelled() async throws {
+    @Test(.graphical) func undoOfSwapWorksWhenTaskIsAlreadyCancelled() async throws {
         let recorder = SwapPlacementRecorder()
         let menu = WindowsMenuCommand(read: { _ in nil }, press: { _, _ in .refused }, checkReach: {}, swapMoves: { moves in
             guard !Task.isCancelled else { return .taken }

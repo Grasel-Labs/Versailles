@@ -60,7 +60,7 @@ struct AzougueCursorTests {
     }
 
     /// Shows the real cursor panel.
-    @Test(.enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
+    @Test(.graphical)
     func idleAndHiddenHaveZeroActiveLoopsWhileActionsAnimateAndSettle() async throws {
         let cursor = AzougueCursor(scale: 1.5, reduceMotion: { false })
         defer { cursor.hide() }
@@ -93,7 +93,7 @@ struct AzougueCursorTests {
     }
 
     /// Shows the real cursor panel.
-    @Test(.enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
+    @Test(.graphical)
     func reduceMotionKeepsMoveAndTypingStatic() {
         let cursor = AzougueCursor(scale: 1.4, reduceMotion: { true })
         defer { cursor.hide() }
@@ -109,7 +109,7 @@ struct AzougueCursorTests {
     }
 
     /// Shows the real cursor panel.
-    @Test(.enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
+    @Test(.graphical)
     func typingSurvivesTheEndOfTheTripAndItsLateClick() async throws {
         let cursor = AzougueCursor(reduceMotion: { false })
         defer { cursor.hide() }
@@ -127,7 +127,7 @@ struct AzougueCursorTests {
     }
 
     /// Shows the real cursor panel.
-    @Test(.enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly), arguments: [true, false])
+    @Test(.graphical, arguments: [true, false])
     func aNewTripStartsOnThePreviousPath(immediate: Bool) async throws {
         let cursor = AzougueCursor(reduceMotion: { false })
         defer { cursor.hide() }

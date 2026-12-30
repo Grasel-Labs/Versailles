@@ -27,7 +27,7 @@ struct OpenMicrophoneIndicatorTests {
 
     /// macOS 27 drew the head of the microphone as a filled 20-point square when a shadow was put on it: a rounded
     /// rectangle with a gradient, scaled down, under a shadow. The corners around the drawing must stay empty.
-    @Test(arguments: [1, 2]) func theMicrophoneUnderAShadowIsNoFilledSquare(scale: Int) throws {
+    @Test(.graphical, arguments: [1, 2]) func theMicrophoneUnderAShadowIsNoFilledSquare(scale: Int) throws {
         let bitmap = try drawn(DobraMicrophone().shadow(color: .black.opacity(0.3), radius: 1), scale: scale)
         func alpha(_ x: Double, _ y: Double) -> Double {
             bitmap.colorAt(x: Int(x * Double(scale)), y: Int(y * Double(scale))).map { Double($0.alphaComponent) } ?? 1
@@ -89,7 +89,7 @@ struct OpenMicrophoneIndicatorTests {
     }
 
     /// Three images for the person who decides how it looks, each with both appearances side by side.
-    @Test func rendersInBothAppearances() throws {
+    @Test(.graphical) func rendersInBothAppearances() throws {
         let backgrounds = [ColorScheme.light: Color(dobra: 0xe9edf4), .dark: Color(dobra: 0x15181f)]
         let view = HStack(spacing: 0) {
             ForEach([ColorScheme.light, .dark], id: \.self) { scheme in
