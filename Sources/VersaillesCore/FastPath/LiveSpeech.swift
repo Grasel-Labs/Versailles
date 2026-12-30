@@ -172,6 +172,8 @@ public struct LiveSpeechSegmenter: Sendable {
 
     /// The installed applications, whose names no boundary parts.
     private var apps: (any FastPathApplicationResolving)?
+    /// Speech measured as coming from the loudspeaker never starts a new clause at a mid-sentence stop.
+    var ignoresMidSentenceStop = false
 
     public init(apps: (any FastPathApplicationResolving)? = nil) {
         self.apps = apps
@@ -230,8 +232,16 @@ public struct LiveSpeechSegmenter: Sendable {
         let words = transcript.words
         let tokens = transcript.tokens
         let verb = words[clauseStart]
-        // "escreve compre pão e abre..." is one thing to type: never cut free text.
-        if Self.contentVerbs.contains(verb) { return nil }
+        // "escreve compre pão e abre..." is one thing to type: never cut free text. A sending or placing
+        // verb that moves a window is not dictation, so a mid-sentence stop after it still cuts.
+        if Self.contentVerbs.contains(verb) {
+            if !ignoresMidSentenceStop,
+               let stop = StopPhrases.midSentenceStopIndex(in: words, protected: protected, tokens: tokens, text: transcript.text),
+               stop > clauseStart {
+                return (stop, stop)
+            }
+            return nil
+        }
         // Read up to each pause too: "can you cancel that, turn up the volume" cancels no "turn".
         let pauses = tokens.indices[clauseStart...].filter { tokens[$0].punctuationAfter }.map { $0 + 1 } + [words.count]
         if let stop = pauses.lazy.compactMap({ StopPhrases.lengthOfAStopAsked(Array(words[clauseStart..<$0])) }).first {
@@ -266,6 +276,18 @@ public struct LiveSpeechSegmenter: Sendable {
                StopPhrases.isWorkStopPrefix(Array(words[clauseStart..<index])),
                StopPhrases.opensWithAWish(Array(words[index...])),
                !protected.contains(index) {
+                return (index, index)
+            }
+            // "abre o terminal na direita para abre o bloco de notas": "para" before an imperative is a stop, not a preposition.
+            if !ignoresMidSentenceStop, !protected.contains(index), !protected.holds(index),
+               StopPhrases.midSentenceStopIndex(in: words, protected: protected, tokens: tokens, text: transcript.text) == index {
+                return (index, index)
+            }
+            // "para abre o Safari", "para para abre": one stop phrase, even repeated, up to the imperative.
+            if !ignoresMidSentenceStop, index > clauseStart, !protected.contains(index),
+               !StopPhrases.isRepeatedStopWord(words[index]),
+               words[clauseStart..<index].allSatisfy(StopPhrases.isRepeatedStopWord),
+               StopPhrases.isStopBeforeImperative(in: words, at: index - 1, tokens: tokens) {
                 return (index, index)
             }
             // "abre o Safari e não rola pra baixo": after a "não" the verb starts nothing of its own.
@@ -328,12 +350,15 @@ public struct LiveSpeechSegmenter: Sendable {
         return repeatPhrases.contains { words[index...].starts(with: $0) }
     }
 
-    /// "para" alone, or before the media it pauses or a verb, is a stop; "para mim", "para o café" is not.
+    /// "para" alone, before an imperative ("para abre"), or before the media it pauses, is a stop;
+    /// "para mim", "para o café" and "para ver" are not.
     static func startsStopClause(_ words: [String], at index: Int) -> Bool {
         guard words[index] == "para" else { return true }
         guard index + 1 < words.count else { return true }
         let next = words[index + 1]
-        if mediaNouns.contains(next) || actionVerbs.contains(next) { return true }
+        if StopPhrases.isStopBeforeImperative(in: words, at: index) { return true }
+        if actionVerbs.contains(next) { return true }
+        if mediaNouns.contains(next) { return true }
         if ["o", "a", "os", "as"].contains(next), index + 2 < words.count, mediaNouns.contains(words[index + 2]) { return true }
         return false
     }
@@ -792,6 +817,7 @@ public struct LiveSpeechCoordinator: Sendable {
         case .no: break
         }
         if let windows = placeWindows(isOver: paused, isCut: isCut) { return windows }
+        segmenter.ignoresMidSentenceStop = source.measured == .loudspeaker || source.mayBeTheLoudspeaker
         let ingested = segmenter.ingestTokens(tokens, protected: protected)
         if !paused, let tail = ingested.tail, classify(tail.text, lastActionLine: lastLocalActionLine).isStop,
            ingested.ready.contains(where: { classify($0.text, lastActionLine: lastLocalActionLine).isForTheSession }) {
@@ -859,8 +885,11 @@ public struct LiveSpeechCoordinator: Sendable {
         let begun = hasJustOpened ? windows.first { $0.start < read && read < $0.end && $0.application == acted.last?.application } : nil
         // Never dispatch a second opening when a previous pause cut the request anywhere else.
         guard read == 0 || begun != nil || windows.contains(where: { $0.actedEnd == read }) else { return [] }
+        let pending = windows.filter { $0.actedEnd > read }
+        // The window already ran: let the segmenter read what follows it ("e para abre…") now.
+        guard !pending.isEmpty else { return nil }
         var requests: [LiveSpeechRequest] = []
-        for window in windows where window.actedEnd > read {
+        for window in pending {
             let action = Action.openApplication(name: window.application.displayName)
             let placing = window.start == begun?.start ? window.placing(from: read, in: tokens, isEnglish: source.locale.hasPrefix("en")) : window.segment
             guard let segment = placing, let request = immediate(segment, clause: Reading(kind: .open, action: action), placing: window) else { break }
@@ -1509,6 +1538,10 @@ public struct LiveSpeechCoordinator: Sendable {
         var wasRaised = false
         /// Whether this Mac played sound at some moment while the whole speech was said (`Transcript.soundWhileSaid`).
         var soundWhileSaid: Bool? = nil
+        /// Same reading as `Transcript.mayBeTheLoudspeaker`, kept on the source of partials too.
+        var mayBeTheLoudspeaker: Bool {
+            measured?.isSomebodyNear != true && (conversation == .playing || soundWhileSaid == true)
+        }
         /// When the words of a clause cut now began, and when it is cut.
         var said: (since: Date, until: Date)?
         /// The speech's own dates, kept for what is cut without times per word.
@@ -1572,8 +1605,10 @@ public struct LiveSpeechCoordinator: Sendable {
         let words = tokens.words
         // Nothing ran early: the unchanged final flow sees every word, including deferred risky clauses.
         if acted.isEmpty {
-            return stopAtTheRelease(of: transcript, in: tokens, from: 0)
-                ?? [LiveSpeechRequest(kind: .finalTurn(transcript), detail: localizedText("Concluindo o pedido", "Finishing the request"))]
+            if let stopped = stopAtTheRelease(of: transcript, in: tokens, from: 0) { return stopped }
+            if transcript.measured != .loudspeaker, !transcript.mayBeTheLoudspeaker,
+               let mid = midSentenceStopAtRelease(of: transcript, in: tokens) { return mid }
+            return [LiveSpeechRequest(kind: .finalTurn(transcript), detail: localizedText("Concluindo o pedido", "Finishing the request"))]
         }
         // "Cancela… a reunião das três", "chega… mais perto", "para de seguir… a Ana Luz": the pause made a stop of the first
         // words, and the whole is a request. Not the second one when it stopped something: it was about that.
@@ -1780,13 +1815,26 @@ public struct LiveSpeechCoordinator: Sendable {
         let end = LiveSpeechSegmenter.clauseEnd(in: tokens, from: first, apps: fastPath.appResolver)
         let clause = LiveSpeechSegment(text: tokens.text(of: first..<end), words: Array(tokens.words[first..<end]))
         let isAsked = StopPhrases.lengthOfAStopAsked(clause.words) != nil && classify(clause.text, lastActionLine: lastLocalActionLine).isStop
-        // "Abre as notas para" is not over; "abre as notas, para" is.
+        // "Abre as notas para" is not over; "abre as notas, para" and "abre as notas para abre" are.
         let isOneWord = clause.words.count == 1 && StopPhrases.stopVerbs.contains(clause.words[0]) && !Self.isPlayerPause(clause.words)
-            && (acted.last?.clause != .open || first > start || tokens.tokens[first - 1].punctuationAfter)
+            && (acted.last?.clause != .open || first > start || tokens.tokens[first - 1].punctuationAfter
+                || StopPhrases.isStopBeforeImperative(in: tokens.words, at: first))
         // "Cancela isso", "espera um pouco": over sound, a video may have said it.
         guard isAsked || isOneWord || stopsTheWork(clause) || clause.words.count > 1 && !transcript.mayBeTheLoudspeaker && StopPhrases.onlyStopsTheWork(clause.text) else { return nil }
         var stop = transcript
         stop.text = clause.text
+        return [LiveSpeechRequest(kind: .stop(stop), detail: localizedText("Parando", "Stopping"), clause: .other),
+                turn(of: transcript, in: tokens, from: end)]
+    }
+
+    /// A mid-sentence stop before an imperative in a final that had no earlier clause run:
+    /// emits the stop at once and turns only what follows into the next request.
+    private func midSentenceStopAtRelease(of transcript: Transcript, in tokens: LiveSpeechTokens) -> [LiveSpeechRequest]? {
+        let protected = RequestSpans(words: tokens.words, original: tokens.text, apps: fastPath.appResolver)
+        guard let index = StopPhrases.midSentenceStopIndex(in: tokens.words, protected: protected, tokens: tokens.tokens, text: tokens.text) else { return nil }
+        let end = StopPhrases.repeatedStopEnd(in: tokens.words, from: index)
+        var stop = transcript
+        stop.text = tokens.text(of: index..<end)
         return [LiveSpeechRequest(kind: .stop(stop), detail: localizedText("Parando", "Stopping"), clause: .other),
                 turn(of: transcript, in: tokens, from: end)]
     }

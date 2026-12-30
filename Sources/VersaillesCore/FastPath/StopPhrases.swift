@@ -91,6 +91,206 @@ public enum StopPhrases: Sendable {
         bareStop(TextNormalizer.normalize(text), config: .default).map(assistantStopWords.contains) == true
     }
 
+    /// Imperative verb forms (normalized) that may follow the stop word "para"/"pare" in Portuguese.
+    /// Infinitives and 3rd-person plural forms are not orders after "para".
+    private static let imperativeFormsAfterPara: Set<String> = {
+        let infinitives = [
+            "abrir", "fechar", "colocar", "botar", "mover", "arrastar", "minimizar", "maximizar", "restaurar",
+            "ocultar", "esconder", "entrar", "acessar", "mostrar", "desativar", "desligar", "reiniciar",
+            "encerrar", "bloquear", "trancar", "destravar", "rolar", "pular", "tocar", "continuar",
+            "silenciar", "mutar", "aumentar", "diminuir", "abaixar", "recarregar", "atualizar", "selecionar",
+            "clicar", "apertar", "pressionar", "avancar", "criar", "escrever", "digitar", "preencher",
+            "anotar", "redigir", "apagar", "excluir", "deletar", "remover", "eliminar", "esvaziar",
+            "limpar", "desfazer", "refazer", "recortar", "salvar", "imprimir", "traduzir", "resumir",
+            "organizar", "ordenar", "filtrar", "renomear", "arquivar", "enviar", "mandar", "responder",
+            "encaminhar", "compartilhar", "conectar", "desconectar", "instalar", "desinstalar", "corrigir",
+            "verificar", "checar", "comecar", "iniciar", "terminar", "inserir", "duplicar", "adicionar",
+            "tirar", "parar", "cancelar", "abortar", "interromper",
+            // Forms that are also nouns or 3rd-person present: an object after them makes the order.
+            "ajudar", "buscar", "procurar", "pesquisar", "comprar", "contar", "copiar", "colar", "listar",
+            "notar", "marcar", "falar", "trocar", "mudar", "ligar", "voltar", "esperar", "guardar", "travar",
+            "baixar", "trazer", "pausar", "ativar", "visitar", "reservar", "consultar", "entregar",
+            "agendar", "escutar", "completar", "publicar", "vender", "pagar", "subir", "descer",
+        ]
+        let generated = ActionVerbs.forms(infinitives).filter { form in
+            !["ar", "er", "ir", "or"].contains(where: form.hasSuffix) && !form.hasSuffix("em") && !form.hasSuffix("am")
+        }
+        let irregular: Set<String> = [
+            "poe", "ponha", "vai", "va", "desce", "desca", "sobe", "suba", "sai", "saia",
+            "faz", "faca", "le", "leia", "veja", "ouve", "ouca", "diz", "diga", "traga",
+            "segue", "siga", "desfaz", "desfaca", "refaz", "refaca", "confere", "confira",
+            "traduz", "reduz", "bloqueia", "bloqueie", "renomeia", "renomeie", "corrija",
+            "volte", "ative", "pare", "para",
+        ]
+        return generated.union(irregular)
+    }()
+
+    /// Imperative forms that are also common nouns or third-person forms ("pesquisa", "liga", "volta").
+    /// After "para" they are an order only with an object: "para pesquisa o preço", never "para pesquisa".
+    private static let ambiguousAfterPara: Set<String> = [
+        "ajuda", "busca", "procura", "pesquisa", "compra", "conta", "copia", "cola", "lista",
+        "nota", "marca", "fala", "troca", "muda", "liga", "volta", "espera", "guarda", "trava",
+        "baixa", "entre", "ve", "traz", "pausa", "ativa", "limpa", "visita", "reserva",
+        "consulta", "entrega", "agenda", "escuta", "completa", "publica",
+    ]
+
+    /// Words that cannot open the object of an imperative after "para": a complement or another clause.
+    private static let noObjectStartsWith: Set<String> = [
+        "de", "do", "da", "dos", "das", "em", "no", "na", "nos", "nas", "para", "pra", "pro", "por",
+        "pelo", "pela", "com", "sem", "sobre", "entre", "ate", "e", "ou", "mas", "que", "se",
+        "quando", "onde", "como", "of", "to", "for", "with", "from", "in", "on", "at", "by", "about",
+        "and", "or", "but", "if", "when", "where", "how",
+    ]
+
+    /// Imperative verbs (normalized) that unmistakably open a new order right after "stop" in English.
+    private static let imperativesAfterEnglishStop: Set<String> = [
+        "open", "close", "put", "set", "move", "scroll", "click", "press", "type", "write", "fill",
+        "send", "create", "make", "delete", "remove", "show", "hide", "play", "pause", "mute", "unmute",
+        "turn", "switch", "go", "navigate", "visit", "search", "find", "launch", "start", "quit", "exit",
+        "minimize", "maximize", "refresh", "reload", "copy", "paste", "cut", "undo", "redo", "save",
+        "print", "zoom", "cancel", "abort", "halt", "stop", "skip", "enter", "read", "translate",
+        "summarize", "rename", "lock", "select", "resume", "increase", "decrease", "lower", "raise",
+    ]
+
+    /// Verbs whose words are dictation from anywhere before "para": writing and typing.
+    private static let writingDictationVerbs: Set<String> = [
+        "digita", "digite", "digitar", "escreve", "escreva", "escrever",
+        "preenche", "preencha", "preencher", "anota", "anote", "anotar",
+        "redige", "redija", "redigir", "type", "write", "fill", "jot", "draft", "compose",
+    ]
+
+    /// Sending verbs protect only when what they carry is a message, not a window or another thing moved.
+    private static let sendingDictationVerbs: Set<String> = [
+        "envia", "envie", "enviar", "manda", "mande", "mandar", "send",
+    ]
+
+    /// Words that say a sent text is a message, so its content is never cut at "para".
+    private static let messageContentWords: Set<String> = [
+        "mensagem", "mensagens", "message", "messages", "email", "emails", "texto", "text",
+        "recado", "recados", "aviso", "avisos", "resposta", "reply", "oi", "ola", "beijo", "abraco",
+        "aspas", "dizendo", "saying", "contando", "telling",
+    ]
+
+    /// Things a sending verb moves instead of writing: a window, page or file going somewhere is not dictation.
+    private static let movedObjects: Set<String> = [
+        "janela", "janelas", "window", "windows", "tela", "telas", "screen", "screens",
+        "aba", "abas", "tab", "tabs", "pagina", "paginas", "page", "pages",
+        "arquivo", "arquivos", "file", "files", "pasta", "pastas", "folder", "folders",
+    ]
+
+    /// Short Portuguese infinitives not covered by `SearchSites.isInfinitive` (`count > 3`).
+    /// "por" is excluded so "para por favor" stays a stop command.
+    private static let shortPortugueseInfinitives: Set<String> = ["ir", "ver", "ler", "dar", "ter", "ser", "vir", "rir"]
+
+    private static func isPortugueseInfinitive(_ word: String) -> Bool {
+        shortPortugueseInfinitives.contains(word) || SearchSites.isInfinitive(word)
+    }
+
+    /// Whether `words[index]` is a stop order sitting immediately before an imperative verb
+    /// ("para abre", "para fecha", "para coloca", "pare abre", "stop open").
+    ///
+    /// In Portuguese the preposition "para" takes an infinitive ("para ver") or a noun/pronoun
+    /// ("para o João", "para mim"), never an imperative. Forms that are also nouns or third-person
+    /// present ("pesquisa", "liga") only count as the order when an object follows them.
+    public static func isStopBeforeImperative(in words: [String], at index: Int) -> Bool {
+        isStopBeforeImperative(in: words, at: index, tokens: nil)
+    }
+
+    static func isStopBeforeImperative(in words: [String], at index: Int, tokens: [LiveSpeechToken]?) -> Bool {
+        guard words.indices.contains(index), index + 1 < words.count else { return false }
+        let word = recognizerSpellings[words[index]] ?? words[index]
+        let next = words[index + 1]
+        switch word {
+        case "para", "pare":
+            // "ve" is how the recognizer writes the infinitive "ver" without its final r.
+            if next == "ve" { return false }
+            if ambiguousAfterPara.contains(next) {
+                return hasObject(afterVerbAt: index + 1, in: words, tokens: tokens)
+            }
+            return imperativeFormsAfterPara.contains(next)
+        case "stop":
+            return imperativesAfterEnglishStop.contains(next)
+        default:
+            return false
+        }
+    }
+
+    private static func hasObject(afterVerbAt verb: Int, in words: [String], tokens: [LiveSpeechToken]?) -> Bool {
+        guard verb + 1 < words.count else { return false }
+        if let tokens, tokens.indices.contains(verb), tokens[verb].punctuationAfter { return false }
+        return !noObjectStartsWith.contains(words[verb + 1])
+    }
+
+    private static func dictated(_ words: [String], before stopIndex: Int, text: String?) -> Bool {
+        for index in 0..<stopIndex {
+            let word = words[index]
+            if writingDictationVerbs.contains(word) { return true }
+            if sendingDictationVerbs.contains(word), sendCarriesText(words, from: index, before: stopIndex, text: text) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func sendCarriesText(_ words: [String], from verb: Int, before stopIndex: Int, text: String?) -> Bool {
+        let carried = words[(verb + 1)..<stopIndex]
+        if carried.contains(where: messageContentWords.contains) { return true }
+        if let text, text.contains(where: { "\"“”«»:".contains($0) }) { return true }
+        if carried.contains(where: movedObjects.contains) { return false }
+        return false
+    }
+
+    /// The index of the first mid-sentence stop before an imperative verb in `words` (`index > 0`),
+    /// skipping quoted/protected spans, negated stops ("não para"), and any text dictated or sent.
+    static func midSentenceStopIndex(
+        in words: [String],
+        protected: RequestSpans? = nil,
+        tokens: [LiveSpeechToken]? = nil,
+        text: String? = nil
+    ) -> Int? {
+        guard words.count >= 3 else { return nil }
+        for index in words.indices where index > 0 {
+            if let protected, protected.holds(index) || protected.contains(index) { continue }
+            if let tokens, DeniedOrder.opens(tokens, at: index - 1) { continue }
+            if tokens == nil, WithheldRequestData.negations.contains(words[index - 1]) { continue }
+            guard isStopBeforeImperative(in: words, at: index, tokens: tokens) else { continue }
+            if dictated(words, before: index, text: text) { continue }
+            return index
+        }
+        return nil
+    }
+
+    /// Whether `word` is one of the stop words that may repeat together as one stop ("para para abre").
+    static func isRepeatedStopWord(_ word: String) -> Bool {
+        ["para", "pare", "stop"].contains(recognizerSpellings[word] ?? word)
+    }
+
+    /// The exclusive end of a stop phrase that starts at `index`: consecutive para/pare/stop words are one stop.
+    static func repeatedStopEnd(in words: [String], from index: Int) -> Int {
+        var end = index + 1
+        while end < words.count, isRepeatedStopWord(words[end]) { end += 1 }
+        return end
+    }
+
+    /// Splits a transcript containing a mid-sentence stop before an imperative verb
+    /// (e.g. "abre o terminal na direita para abre o bloco de notas na esquerda.") into the
+    /// stop word and the new request that follows it. Returns nil for prepositions, quotes,
+    /// negated stops, or dictated and sent text.
+    public static func splitMidSentenceStop(
+        _ text: String,
+        apps: (any FastPathApplicationResolving)? = nil
+    ) -> (stop: String, after: String)? {
+        let tokens = LiveSpeechTokens(text)
+        let protected = RequestSpans(words: tokens.words, original: text, apps: apps)
+        guard let index = midSentenceStopIndex(in: tokens.words, protected: protected, tokens: tokens.tokens, text: text) else {
+            return nil
+        }
+        let end = repeatedStopEnd(in: tokens.words, from: index)
+        let after = tokens.text(from: end)
+        guard !after.isEmpty else { return nil }
+        return (stop: tokens.text(of: index..<end), after: after)
+    }
+
     /// What a person says to end a conversation left open. "Para" is only about the request that runs. The Mac's panel reads the same
     /// phrases from its own list.
     private static let endOfConversation: Set<String> = [
@@ -581,8 +781,10 @@ public enum StopPhrases: Sendable {
             let second = words[1]
             let articles: Set<String> = ["o", "a", "os", "as", "um", "uma", "uns", "umas", "este", "esta", "esse", "essa", "aquele", "aquela"]
             let verbs: Set<String> = ["abre", "abrir", "fecha", "fechar", "clica", "digita", "rola", "volte", "volta", "para", "pare", "deixa", "mostra", "liga", "desliga", "manda", "cria", "apaga", "copia", "cola", "salva", "imprime", "busca", "procura", "toca", "mova", "arrasta"]
-            // "Para baixo" and "para trás" say where to.
-            if pronouns.contains(second) || ways.contains(second) { return false }
+            // "Para baixo" and "para trás" say where to; an infinitive with a complement ("para ver o jogo",
+            // "para abrir o Gmail") is a preposition, while a bare "para cancelar" or "para começar" stays a stop.
+            if pronouns.contains(second) || ways.contains(second) || second == "ve" { return false }
+            if isPortugueseInfinitive(second), words.count > 2 { return false }
             if articles.contains(second), !isWhatIsBeingDone(words) {
                 // "para o café fica longe?" / "para o Safari" → preposition.
                 // "para a aba" alone is injected after stripping in-session

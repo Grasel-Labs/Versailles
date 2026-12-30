@@ -64,6 +64,8 @@ enum CompoundRequest {
         }
         let alignment = OriginalAlignment(words: words, original: original)
         let protected = spans ?? RequestSpans(words: words, original: original)
+        // A mid-sentence stop before an imperative cancels what came before it, so nothing opens locally ahead of it.
+        guard StopPhrases.midSentenceStopIndex(in: words, protected: protected, text: original) == nil else { return nil }
         // Only speculative prefixes are bounded. A known name can be as long as the catalog says.
         let lastPrefixEnd = min(words.count - 1, max(6, protected.application?.upperBound ?? 0))
         guard lastPrefixEnd >= 2 else { return nil }

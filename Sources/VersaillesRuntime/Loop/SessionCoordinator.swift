@@ -1999,7 +1999,7 @@ public actor SessionCoordinator {
     /// weighed may be another. `span`: when they were said. `isARequest`: they answer no question that is over.
     private func processIncomingTranscript(
         _ transcript: Transcript, awaitCompletion: Bool, saidTo question: UUID?, createdItemApplication: AppRef? = nil,
-        during span: SpeechSpan, isARequest: Bool = false
+        during span: SpeechSpan, isARequest: Bool = false, isSameFinal: Bool = false
     ) async {
         // Before anything is waited for: a refusal waits for nothing.
         if !hasStopped, let question, question == pendingConfirmation?.id { heard(transcript) }
@@ -2039,14 +2039,14 @@ public actor SessionCoordinator {
         // The microphone of the shortcut hears this computer too: what it played is told apart before anything is done with it.
         var transcript = transcript
         let stopsBefore = interruptions
-        if let verdict = verdict(on: transcript) {
+        if !isSameFinal, let verdict = verdict(on: transcript) {
             measuringShortcuts += 1
             if await verdict.saysSo() { transcript.measured = .loudspeaker }
             if interruptions == stopsBefore { measuringShortcuts -= 1 }
         }
         guard interruptions == stopsBefore, !hasStopped else { return diagnose("transcript dropped: stopped while its sound was read") }
 
-        finalTranscriptsReceived += 1
+        if !isSameFinal { finalTranscriptsReceived += 1 }
         ownSpeech = UUID()
         currentMentionedApplications = transcript.mentionedApplications
         let pendingSpeculation = self.pendingPreparedRoute
@@ -2090,6 +2090,41 @@ public actor SessionCoordinator {
         var stops = false
         // "Abre o Notas… não, pode parar": what is over has nothing to stop, and is taken back.
         let takesBack = openingOfThisSentence(transcript).map { takenBack($0, by: transcript) != nil } ?? false
+        // A mid-sentence stop before an imperative ("abre o terminal na direita para abre o bloco de notas")
+        // interrupts what is running right away and treats what follows as a new request, matching "para, abre o Safari".
+        if !unfollows, !isUnaddressed, !takesBack,
+           let midStop = StopPhrases.splitMidSentenceStop(transcript.text, apps: applicationResolver) {
+            if transcript.measured == .loudspeaker {
+                diagnose("stop ignored reason=loudspeaker")
+                return
+            }
+            // Over sound with no measure, this "para" may be the loudspeaker's: do not cut here; the words go on as any request.
+            if !transcript.mayBeTheLoudspeaker {
+                let mayStop = pendingConfirmation == nil ? true : await !mayBeThisMacsOwnSound(transcript)
+                if mayStop {
+                    await dependencies.executor.forgetWindows()
+                    openQuestion = nil
+                    var stopTranscript = transcript
+                    stopTranscript.text = midStop.stop
+                    await dependencies.eventBus.publish(.transcript(stopTranscript))
+                    if let heard = heardStopInterrupt, pendingConfirmation?.id == heard.question {
+                        heardStopInterrupt = nil
+                        await heard.task.value
+                    } else if isInterruptibleState || activeTurnTask != nil {
+                        await interrupt(source: .voice,
+                                        keepsMicrophone: transcript.providerID == LiveSpeechCoordinator.clauseProviderID || dependencies.keepsMicrophoneOnVoiceStop?() == true,
+                                        saidAt: transcript.updatedAt)
+                    }
+                    guard !hasStopped else { return }
+                    var next = transcript
+                    next.id = UUID()
+                    next.text = midStop.after
+                    await processIncomingTranscript(next, awaitCompletion: awaitCompletion, saidTo: nil,
+                                                    createdItemApplication: nil, during: span, isARequest: isARequest, isSameFinal: true)
+                    return
+                }
+            }
+        }
         if !unfollows, !isUnaddressed, !takesBack {
             stops = StopPhrases.isStop(normalized: normalized, config: .default, isAtWork: hasWorkToStop,
                                        isQuestion: StopPhrases.endsAsAQuestion(transcript.text))

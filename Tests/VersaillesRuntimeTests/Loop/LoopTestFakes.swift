@@ -869,6 +869,8 @@ struct LoopTestHarness {
             interruptedDisplayDuration: .milliseconds(120)
         ),
         diagnostics: (@Sendable (String) -> Void)? = nil,
+        measureVoice: (@Sendable (_ words: String, _ times: [UInt64], _ began: UInt64?) async -> MeasuredVoice?)? = nil,
+        peekVoice: (@Sendable (_ words: String, _ times: [UInt64], _ began: UInt64?) async -> MeasuredVoice?)? = nil,
         mediaPlayback: (any MediaPlaybackProbing)? = nil,
         applications: (any ApplicationController)? = nil,
         newItemMenuProbe: (any NewItemMenuProbing)? = nil,
@@ -911,6 +913,8 @@ struct LoopTestHarness {
             newItemMenuProbe: newItemMenuProbe,
             mediaPlayback: mediaPlayback,
             recentRequest: recentRequest,
+            measureVoice: measureVoice,
+            peekVoice: peekVoice,
             hostTime: { time.host },
             applications: applications,
             clipboardChanges: clipboardChanges

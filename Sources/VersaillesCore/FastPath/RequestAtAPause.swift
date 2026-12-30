@@ -53,6 +53,13 @@ public struct RequestAtAPause: Sendable {
         return !holding.isDisjoint(with: words) || zip(words, words.dropFirst()).contains { OpeningTakenBack.corrections.contains([$0, $1]) }
     }
 
+    /// Whether `sentence` has a mid-sentence stop before an imperative, outside quoted/dictated spans.
+    private static func hasMidSentenceStop(_ sentence: String, apps: (any FastPathApplicationResolving)?) -> Bool {
+        let tokens = LiveSpeechTokens(sentence)
+        let protected = RequestSpans(words: tokens.words, original: sentence, apps: apps)
+        return StopPhrases.midSentenceStopIndex(in: tokens.words, protected: protected, tokens: tokens.tokens, text: sentence) != nil
+    }
+
     /// The next order of `sentence`, still being said, that is over and may run now: the person went on to another one. The same
     /// orders as at a pause, and none once anything is denied or taken back. `done`: those that ran already, as they were told.
     public func mayRunAlready(in sentence: String, after done: [String]) -> String? {
@@ -62,7 +69,7 @@ public struct RequestAtAPause: Sendable {
                 if isSiteCorrection(said, from: read.count, after: last) { return said.text(from: read.count) }
             }
         }
-        guard !Self.held(sentence, locale: locale) else { return nil }
+        guard !Self.held(sentence, locale: locale), !Self.hasMidSentenceStop(sentence, apps: fastPath.appResolver) else { return nil }
         if !SpokenWindow.prefix(of: SpokenImperatives.canonical(sentence), using: fastPath).isEmpty {
             guard var live = coordinator(after: done, in: sentence) else { return nil }
             return orders(live.atRest(transcript(sentence))).first
@@ -85,7 +92,7 @@ public struct RequestAtAPause: Sendable {
     /// has a sure way back (`mayRun`, a whole order such as the volume, or a window sent to a side). Never words said after
     /// something else, which may be about the order and not an order.
     public func mayRunInTheOpenWindow(in sentence: String, after done: [String]) -> String? {
-        guard !Self.held(sentence, locale: locale) else { return nil }
+        guard !Self.held(sentence, locale: locale), !Self.hasMidSentenceStop(sentence, apps: fastPath.appResolver) else { return nil }
         let said = LiveSpeechTokens(sentence).words
         var live = openWindowCoordinator()
         if let last = done.last {
