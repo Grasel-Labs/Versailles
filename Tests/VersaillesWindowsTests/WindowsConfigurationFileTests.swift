@@ -53,6 +53,41 @@ struct WindowsConfigurationFileTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["providers.json"])
     }
 
+    @Test func aSaveHeldUntilTheEndFailsWithTheCodeAndLeavesTheOldFile() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("versailles-busy-save-fails-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("providers.json")
+        let store = ConfigurationStore(fileURL: file)
+        try store.save(.defaults)
+
+        let handle = CreateFileW(wideString(file.path), DWORD(GENERIC_READ), 0, nil, DWORD(OPEN_EXISTING), DWORD(FILE_ATTRIBUTE_NORMAL), nil)
+        try #require(handle != INVALID_HANDLE_VALUE)
+        let held = HeldFile(handle)
+        defer { held.close() }
+        let waits = Locked<[Int]>([])
+
+        var changed = ProvidersConfiguration.defaults
+        changed.providers = []
+        do {
+            try store.save(changed, sleep: { milliseconds in
+                waits.update { $0.append(milliseconds) }
+            })
+            Issue.record("Expected busy save to fail")
+        } catch let failure as SettingsFileFailure {
+            #expect(failure.step == .replace)
+            #expect([5, 32, 33].contains(failure.code))
+            #expect(failure.message == "Failed to replace providers configuration")
+        } catch {
+            Issue.record("Expected SettingsFileFailure, got \(error)")
+        }
+        #expect(waits.value == [10, 20, 40, 80, 160, 320])
+        held.close()
+        #expect(try store.load() == .defaults)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["providers.json"])
+    }
+
     @Test func aReadWaitsForTheOtherProgramToLetTheFileGo() throws {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("versailles-busy-read-\(UUID().uuidString)", isDirectory: true)
