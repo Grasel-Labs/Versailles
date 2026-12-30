@@ -165,8 +165,13 @@ struct AnswerToItsOwnQuestionTests {
             playback.play(false)
             let before = playback.timesAsked
             #expect(await waitUntil { playback.timesAsked > before + 1 })
+            guard await coordinator.pendingQuestion != nil else { return }
+            guard let watch = soundWatch else {
+                Issue.record("Bench.isQuiet could not read the sound watch from pendingConfirmation.quiet: that private state changed")
+                return
+            }
             // Wait for every reading asked before the clock moved to be recorded, and take one more now.
-            await soundWatch?.look()
+            await watch.look()
         }
 
         func runs(_ count: Int = 1) async -> Bool { await waitUntil { await executor.executedSteps.count == count } }
