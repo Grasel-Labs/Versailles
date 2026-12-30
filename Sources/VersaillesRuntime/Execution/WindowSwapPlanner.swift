@@ -107,9 +107,8 @@ public enum WindowSwapPlanner {
         // The two windows the app placed last. A window the person dragged is still the same one; if one of them
         // is gone and three or more windows are open, no other pair is guessed.
         if let last = lastPlacedPair(recent) {
-            if let first = matchingSameApp(last.first, among: windows), let second = matchingSameApp(last.second, among: windows),
-               first.id != second.id {
-                return pair(first, second)
+            if let chosen = recentPairChoice(last, among: windows) {
+                return pair(chosen.first, chosen.second)
             }
             if windows.count >= 3 { return .notEnough }
         }
@@ -201,10 +200,36 @@ public enum WindowSwapPlanner {
         _ recent: [RecentlyPlacedWindow], among windows: [SwappableWindow]
     ) -> (first: SwappableWindow, second: SwappableWindow)? {
         guard let last = lastPlacedPair(recent),
-              let first = matchingSameApp(last.first, among: windows),
+              let chosen = recentPairChoice(last, among: windows),
+              !chosen.replaced else { return nil }
+        return (chosen.first, chosen.second)
+    }
+
+    /// The pair from the last placement among `windows`. When one of the two is in view and the other hidden by a
+    /// window of the visible one's own program that splits the screen with it, that visible pair is the one.
+    private static func recentPairChoice(
+        _ last: (first: RecentlyPlacedWindow, second: RecentlyPlacedWindow), among windows: [SwappableWindow]
+    ) -> (first: SwappableWindow, second: SwappableWindow, replaced: Bool)? {
+        guard let first = matchingSameApp(last.first, among: windows),
               let second = matchingSameApp(last.second, among: windows),
               first.id != second.id else { return nil }
-        return (first, second)
+        let firstVisible = isVisible(first, among: windows)
+        let secondVisible = isVisible(second, among: windows)
+        if firstVisible != secondVisible {
+            let visible = firstVisible ? first : second
+            if let other = windows.first(where: { window in
+                window.id != visible.id && sameApp(window.app, visible.app)
+                    && isVisible(window, among: windows) && divides(visible, window)
+            }) {
+                return (visible, other, true)
+            }
+        }
+        return (first, second, false)
+    }
+
+    private static func isVisible(_ window: SwappableWindow, among windows: [SwappableWindow]) -> Bool {
+        guard let index = windows.firstIndex(where: { $0.id == window.id }) else { return false }
+        return isVisible(window, at: index, among: windows)
     }
 
     private static func sameWindow(_ first: RecentlyPlacedWindow, _ second: RecentlyPlacedWindow) -> Bool {

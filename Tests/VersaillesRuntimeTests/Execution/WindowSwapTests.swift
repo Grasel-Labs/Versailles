@@ -392,6 +392,39 @@ struct WindowSwapTests {
         #expect(pair?.first.id == safari.id && pair?.second.id == dragged.id)
     }
 
+    @Test("A hidden placed window yields to two visible windows of the same program that split the screen")
+    func hiddenPairYieldsToVisibleSameAppPair() {
+        let otherApp = AppRef(bundleID: "com.example.other", name: "Outro", pid: 21)
+        let browser = AppRef(bundleID: "com.google.Chrome", name: "Navegador", pid: 23)
+        let otherLeft = Self.window(1, otherApp, Self.leftHalf)
+        let browserLeft = Self.window(2, browser, Self.leftHalf, front: true)
+        let browserRight = Self.window(3, browser, Self.rightHalf)
+        let recent = [RecentlyPlacedWindow(app: browser, frame: Self.rightHalf),
+                      RecentlyPlacedWindow(app: otherApp, frame: Self.leftHalf)]
+        let windows = [browserLeft, browserRight, otherLeft]
+        let plan = WindowSwapPlanner.plan(WindowSwap(), windows: windows, recent: recent)
+        guard case let .swaps(moves) = plan else { Issue.record("not a swap: \(plan)"); return }
+        #expect(Set(moves.map(\.id)) == [browserLeft.id, browserRight.id])
+        #expect(WindowSwapPlanner.recentPairWindows(recent, among: windows) == nil)
+    }
+
+    @Test("When both placed windows are visible, another visible window of the same program does not replace the pair")
+    func visiblePairKeepsPairWhenSameAppWindowAlsoVisible() {
+        let otherApp = AppRef(bundleID: "com.example.other", name: "Outro", pid: 21)
+        let browser = AppRef(bundleID: "com.google.Chrome", name: "Navegador", pid: 23)
+        let browserLeft = Self.window(1, browser, Self.leftHalf)
+        let browserRight = Self.window(3, browser, Self.rightHalf)
+        let other = Self.window(2, otherApp, Rect(x: 600, y: 350, width: 240, height: 200))
+        let recent = [RecentlyPlacedWindow(app: browser, frame: Self.rightHalf),
+                      RecentlyPlacedWindow(app: otherApp, frame: nil)]
+        let windows = [browserLeft, browserRight, other]
+        let plan = WindowSwapPlanner.plan(WindowSwap(), windows: windows, recent: recent)
+        guard case let .swaps(moves) = plan else { Issue.record("not a swap: \(plan)"); return }
+        #expect(Set(moves.map(\.id)) == [browserRight.id, other.id])
+        let pair = WindowSwapPlanner.recentPairWindows(recent, among: windows)
+        #expect(pair?.first.id == browserRight.id && pair?.second.id == other.id)
+    }
+
     @Test("After placing two windows, damaged or cut place words still swap them locally", arguments: [
         "Troca eles de Possalo.", "Troca eles de Possanalo.", "Troca eles de Pos",
         "Troca elas de Possalo.", "Troca os dois de Pos", "Troca as duas de Possanalo",
