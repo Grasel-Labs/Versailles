@@ -450,12 +450,33 @@ public struct SafetyGate: Sendable {
             // Their words, or only a listing. The grammar types what was dictated; a model's command is held to more.
             let isDictated = step.origin != .planner
             let isTheirs = intent.said(everyWordOf: text, asCommand: !isDictated)
+                || step.origin == .fastPath && !runs && step.provenance?.textFromScreen != true
+                    && Self.isDictatedToTerminal(text, in: requestText, target: target, now: context.now)
                 || text.split(whereSeparator: \.isNewline).allSatisfy {
                     SafetyTextAnalysis.isSimpleReadOnlyShellCommand(String($0), allowlist: policy.readOnlyShellAllowlist)
                 }
             return isTheirs && !((runs || !isDictated) && waits((target.shellLine ?? "") + text))
         default:
             return false
+        }
+    }
+
+    /// Confirms that `text` is what the local grammar itself writes from `requestText` in this terminal,
+    /// reusing `TerminalDictation` instead of keeping a second table of misheard words.
+    private static func isDictatedToTerminal(_ text: String, in requestText: String, target: TargetContext, now: Date) -> Bool {
+        guard let app = target.app else { return false }
+        let snapshot = AccessibilitySnapshot(app: app, windowTitle: target.windowTitle ?? "", elements: [], capturedAt: now)
+        let transcript = Transcript(
+            id: UUID(), text: requestText, isFinal: true, locale: "",
+            startedAt: now, updatedAt: now, providerID: FastPathEngine.typedProviderID, origin: .typed
+        )
+        let decision = FastPathEngine(system: target.system).evaluate(
+            transcript: transcript, sessionOpen: true, snapshot: snapshot, lastActionLine: nil
+        )
+        guard decision.route == .local else { return false }
+        return decision.actions.contains {
+            guard case let .typeText(typed, into) = $0 else { return false }
+            return typed == text && (into == nil || into == .focused)
         }
     }
 

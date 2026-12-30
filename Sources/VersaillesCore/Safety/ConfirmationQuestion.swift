@@ -58,6 +58,7 @@ public enum ConfirmationQuestion {
         }
         let question = ComputerPower.ended(by: action, context.target)?.question(english: isEnglish)
             ?? sending(context.target, reasons, quotesTheScreen: quotesTheScreen, english: isEnglish)
+            ?? terminalLine(action, context.target, system, quotesTheScreen: quotesTheScreen, english: isEnglish)
             ?? inThePlace(of: replaced, action, context, quotesTheScreen: quotesTheScreen, english: isEnglish, system)
             ?? overASelection(action, context.target, quotesTheScreen: quotesTheScreen, english: isEnglish, system)
             ?? (isEnglish ? english(action, context: context, system, quotesTheScreen: quotesTheScreen)
@@ -325,6 +326,22 @@ public enum ConfirmationQuestion {
         // There the text comes after, and "e mais campos" would follow the place.
         let beside = message.hasAttachment || more.isEmpty ? more : english ? " with more fields" : " com mais campos"
         return "\(verb)\(to ?? "")\(end)\(beside.isEmpty ? "" : ",\(beside)"): \(what)?"
+    }
+
+    /// The question about pressing Enter in a terminal when a known command line is waiting to run.
+    /// Shown on the pill only (`quotesTheScreen`): never spoken or logged, so a line containing "não" or "pode" cannot hide an answer.
+    private static func terminalLine(
+        _ action: Action, _ target: TargetContext, _ system: HostSystem, quotesTheScreen: Bool, english: Bool
+    ) -> String? {
+        guard quotesTheScreen, target.isShellSurface, !target.shellLineIsUnread,
+              !SafetyTextAnalysis.isSecureTextField(target), !target.isFocusedElementSecure,
+              case let .press(combo) = action, combo.key == "return", combo.modifiers.isEmpty,
+              let line = excerpt(target.shellLine, limit: valueLimit) else { return nil }
+        let names = SystemNames.on(system)
+        let place = inPlace(target, english: english) ?? ""
+        return english
+            ? "Press \(names.returnKey) to run “\(line)”\(place)?"
+            : "Apertar \(names.returnKey) para rodar “\(line)”\(place)?"
     }
 
     /// Of a message whose receiver the screen does not say for certain. Only drawn: said aloud, its "não" would be taken for the person's.
