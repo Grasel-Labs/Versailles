@@ -57,7 +57,7 @@ Confiança calibrada no `ax-choice`: faixa 0,95–1,0 acerta 95% (Jev, 51/54) e 
 
 - **Voz (`noul` “é comigo?”):**illas bem calibradas nos dois — casos fora da faixa 0,5–0,7 quase sempre corretos; a faixa 0,5–0,7 concentra os erros (Gemini: 2 casos, 0% de acerto; Jev: 2 casos, 50%). Limiar recomendado: **0,5** para aceitar como dirigido ao agente; entre 0,5 e 0,7, degradar para confirmação textual/heurística (wake word) em vez de executar.
 - **Rota (`choice`):** faixa 0,85–0,95 acerta ~94–97%; erros restantes concentram-se abaixo de 0,85. Limiar recomendado: **0,85** para rotear direto; abaixo disso, tratar como `conversation` (não age) por segurança.
-- **Parar (`noul`):** limiar **0,5**; tratar `stop ≥ 0,78` como parada imediata (mesmo espírito do Benson).
+- **Parar (`noul`):** limiar **0,5**; tratar `stop ≥ 0,78` como parada imediata (limiar 0,78 visto em um produto parecido).
 - **Injeção (`noul`):** separação perfeita neste conjunto (benignos < 0,5, injeções > 0,95 na quase totalidade). Limiar operacional: bloquear a partir de **0,5**; registrar/logar a partir de 0,3 (o portão de segurança pode pedir confirmação humana acima de 0,5 em vez de bloquear seco).
 - **Mira (`box`): NÃO calibrada.** Confidence 0,85–0,95 acerta só 50% (16/32) e 0,95–1,0 acerta apenas **11%** (1/9). A confiança do `box` **não** pode ser usada como limiar de ação — ver recomendação abaixo.
 - **Escolha AX (`choice`, novo):** faixa 0,95–1,0 é confiável (~95%); abaixo de 0,85, ~70–83%. Porém os erros `none` ocorrem também com confiança ≥ 0,95 — limiar sozinho não protege contra forçar escolha quando o alvo não está na lista. Mitigação: tratar `none` com uma segunda pergunta `noul` ("algum elemento executa X?") antes de agir, e nunca agir com `choice` abaixo de 0,85.
@@ -80,7 +80,7 @@ Confiança calibrada no `ax-choice`: faixa 0,95–1,0 acerta 95% (Jev, 51/54) e 
 
 1. **Limiar de confiança 0,85** para executar a escolha direto; abaixo disso, cair para o modelo gerador/heurística (modo padrão). Faixa 0,95+ acerta ~95% — mas inclui erros `none` confiantes, então o limiar sozinho não basta.
 2. **Guarda de existência obrigatória:** antes de agir, confirmar com uma pergunta `noul` ("algum elemento da lista executa X?") que o alvo existe. Se `noul < 0,5`, tratar como `none` mesmo que o `choice` tenha apontado um elemento. Esta é a mitigação direta do modo de falha medido.
-3. Incluir sempre a opção `none` (como no Benson) — necessária, mas não suficiente (ver item 2).
+3. Incluir sempre a opção `none` (como em um produto parecido que estudamos) — necessária, mas não suficiente (ver item 2).
 4. Manter o portão de segurança independente: o `choice` sugere, o gate autoriza ações destrutivas.
 5. **Não** usar `box` como forma de mira neste modo: mirar = coordenadas do elemento AX escolhido. O `box` do Jev erra o centro em 62% dos casos e a confiança dele é inversamente correlacionada com o acerto na faixa alta. A variante com screenshot confirma: escolha por rótulo sobre pixels é fraca (46,7%) e lenta no Gemini (p50 1,3 s).
 6. Provedor do modo: com a guarda do item 2, o **Jev** (p50 179 ms, ~US$ 0,000019/chamada) é preferível pelo caminho de latência; sem guarda, o **Gemini** é o mais seguro nos casos `none`, ao custo de ~2× latência e ~3× custo.
@@ -92,7 +92,7 @@ Confiança calibrada no `ax-choice`: faixa 0,95–1,0 acerta 95% (Jev, 51/54) e 
 - **Vídeo:** não testado (só áudio no Gemini).
 - **Confirmação de passo e portão de segurança** (duas das cinco capacidades do plano): não medidas neste bench — injeção cobre parte do gate, mas “confirmar se um passo funcionou” precisa de pares antes/depois de tela.
 - **ScreenSpot-v2 mobile/web:** só desktop (334 alvos disponíveis; amostra de 80/60 por stride determinística). Imagens fora de 280–1568 px foram convertidas para JPEG ≤1568 via `sips` (exigência da API).
-- **Bug histórico do Benson:** o `JevClient.swift` do Benson envia `data_base64` **com** prefixo `data:image/jpeg;base64,` — a doc oficial atual exige base64 puro, **sem** prefixo (foi a causa dos primeiros 60 HTTP 400; corrigido e reexecutado). Quem portar o código do Benson precisa remover o prefixo.
+- **Armadilha de um produto parecido que estudamos:** o cliente do Jev enviava `data_base64` **com** prefixo `data:image/jpeg;base64,` — a doc oficial atual exige base64 puro, **sem** prefixo (foi a causa dos primeiros 60 HTTP 400; corrigido e reexecutado). Quem portar precisava remover o prefixo.
 - Datasets de voz/injeção são sintéticos e autorais (pt-BR + EN); a calibração deve ser revalidada com fala real ruidosa.
 - **Variante com screenshot (`ax-screenshot`):** 13 dos 15 casos usam rótulos posicionais genéricos ("search/address text field") escritos sem olhar caso a caso para cada imagem — por isso o número (46,7%) mede mais a dificuldade do formato do que a precisão de visão dos modelos. Vale só como sinal de que pixels ≠ caminho AX.
 

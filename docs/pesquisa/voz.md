@@ -1,11 +1,11 @@
 # Voz — pilha, modelos locais e tempo real (19/12/2026)
 
-Convenções: **[FATO]** = fonte citada (código Benson, docs oficiais ou medição publicada);
+Convenções: **[FATO]** = fonte citada (código de um produto parecido, docs oficiais ou medição publicada);
 **[INFERÊNCIA]** = minha avaliação. Preços em USD; datas de verificação ao lado das fontes.
 
 ## 1. STT local — o que existe e quanto custa em bytes
 
-### No Benson (verificado no código — detalhe em `benson.md §6`)
+### Em um produto parecido que estudamos (verificado no código — detalhe em `estudo-de-arquitetura.md §6`)
 
 - Era local padrão: Earlybird-29M (streaming, MIT/Moonshine), Parakeet Ultra ANE
   (`parakeet-tdt-0.6b-ultra`, ~600 MB classe, descarregável só com ação explícita), Apple Speech
@@ -36,8 +36,8 @@ Convenções: **[FATO]** = fonte citada (código Benson, docs oficiais ou mediç
 
 ### TTS
 
-- **[FATO]** Benson: **Darian Voice** (binários standalone, pico/nano/clear, 24 kHz) **não versionados
-  no git** — a UI exige colocado manualmente em `Resources/Darian/` (MIT; `DarianTTSPlayer.swift:1-33`).
+- **[FATO]** Produto parecido: TTS offline com binários standalone (24 kHz) **não versionados
+  no git** — a UI exige colocá-los manualmente em uma pasta de recursos (MIT).
   Como fallback de sistema existe **AVSpeechSynthesizer** (nativo, $0, offline no macOS).
 - **[INFERÊNCIA]** Para o Versailles: AVSpeechSynthesizer como base imediata ($0, zero download) e
   modelo neural local (ex. Kokoro/Piper/KittenTTS via sherpa-onnx/FluidAudio) como upgrade opt-in —
@@ -48,7 +48,7 @@ Convenções: **[FATO]** = fonte citada (código Benson, docs oficiais ou mediç
 
 | Provedor | Modelo | Preço **[FATO]** | Latência/fato |
 |---|---|---|---|
-| OpenAI | `gpt-4o-mini-transcribe` | ~$0,006/min (estimativa de mercado, out/2026 — Forasoft) | refinamento típico 150–300 ms (Benson) |
+| OpenAI | `gpt-4o-mini-transcribe` | ~$0,006/min (estimativa de mercado, out/2026 — Forasoft) | refinamento típico 150–300 ms (produto parecido) |
 | Groq | `whisper-large-v3-turbo` | ~$0,0000x/min (promocional) | idem |
 | Deepgram | Nova-3 streaming | **$0,0077/min** ($0,0048 promo); Flux EN idem, com **turn-detection embutida** em vez de VAD separado | melhor opção citada para agentes em 2026 (Forasoft) |
 | Google | `gemini-transcribe-live-1` | por token (Live API) | 88 idiomas, 1.000 termos de vocabulário custom (Google Live docs) |
@@ -89,17 +89,17 @@ Dois modos de interação de fato em 2026 **[FATOS]** (Google Live docs, tabelas
 
 ## 4. AEC, VAD, turn-taking e wake word
 
-- **[FATO]** **VAD em dois estágios** é o padrão do Benson: palavra-gatilho rápida (Earlybird, 80 ms de
-  hop) dispara a sessão; Silero VAD (CoreML via FluidAudio, carregado **só do cache local**, zero download
-  silencioso) decide atividade; **Smart Turn v3.2** (~16 MB, opt-in) decide fim de turno por prosódia
-  sobre 8 s de áudio e **falha aberta** para timers de silêncio (ver `benson.md §6`).
+- **[FATO]** **VAD em dois estágios** é o padrão de um produto parecido que estudamos: palavra-gatilho rápida
+  (hop de 80 ms) dispara a sessão; VAD leve (carregado **só do cache local**, zero download silencioso)
+  decide atividade; detector de fim de turno (~16 MB, opt-in) decide por prosódia sobre 8 s de áudio e
+  **falha aberta** para timers de silêncio (ver `estudo-de-arquitetura.md` §6).
 - **[FATO]** **AEC (cancelamento de eco)**: LocalVQE v1.3 do FluidAudio (realtime 16 ms, CPU-only, opt-in)
   usa o loopback do áudio do sistema (Core Audio Process Tap, macOS 14.2+) como referência; 0% de CPU
   quando desligado ou sem fone conectado. Em telefonia, a ausência de AEC faz o LLM ouvir a si mesmo e
   travar em loop (Forasoft, "pitfall #1") — no desktop, o microfone pode captar o TTS e virar falso turno.
 - **[FATO]** **Barge-in por desenho do Versailles**: em vez de esperar o ecossistema STS, o mic **fica
   mudo** enquanto o TTS fala (meio-duplex por construção) e o stop por voz/mouse/teclado é tratado como
-  evento físico (`Option+Esc`, `Esc×2`, movimento de mouse — Benson hardware monitor) — a versão "desktop"
+  evento físico (`Option+Esc`, `Esc×2`, movimento de mouse — monitor de hardware visto em um produto parecido) — a versão "desktop"
   do barge-in, sem depender de detecção de voz sobre a própria voz.
 - **[INFERÊNCIA]** Sem AEC dedicado, qualquer modo "escuta enquanto fala" (full-duplex ou dictation
   enquanto TTS toca) exige LocalVQE-equivalente; com mic-mudo-durante-TTS esse requisito some. É o
@@ -129,7 +129,7 @@ Evidência de três produtos independentes, mesmo padrão:
    se RAM é curta) — baixar **só** esse, com progresso e SHA-256; SpeechAnalyzer entra como "zero
    download" quando disponível.
 3. Mostrar por que ("Neural Engine capaz · 16 GB · inglês+português") e permitir trocar depois em
-   Ajustes; nunca baixar modelo silenciosamente (lição de política do Benson: todo download é explícito).
+   Ajustes; nunca baixar modelo silenciosamente (lição de política de um produto parecido: todo download é explícito).
 
 **[FATO]** Nenhuma fonte pública descreve o onboarding interno específico do "Soto" com mais detalhe
 que as três acima; a recomendação por hardware está documentada nos READMEs citados.

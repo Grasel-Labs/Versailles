@@ -52,18 +52,18 @@ You: Esc twice / mouse / keyboard ──(stop or pause)──► Executor
 - **[FATO]** **Modos de entrada do Mac**: Dry-run, Background (padrão; age dentro de outro app sem mover
   o ponteiro), Drive e Guide (nunca age, só aponta/desenha) (`README.md`).
 - **[INFERÊNCIA]** A separação planner/decider é a mesma tese do Plano do Versailles ("o modelo grande só
-  planeja"), mas o Freefall separa **processos** (brain server × client) onde o Benson separa **classes**
-  no mesmo app. Para o Versailles (SwiftPM, um binário), a separação em alvos do Plano é mais próxima do Benson.
+  planeja"), mas o Freefall separa **processos** (brain server × client), enquanto um produto parecido que estudamos separa **classes**
+  no mesmo app. Para o Versailles (SwiftPM, um binário), a separação em alvos do Plano é mais próxima desse produto.
 - **[INFERÊNCIA]** O protocolo linha-a-linha do planejador é mais simples de testar/registrar que o
-  streaming JSON do Benson — vale como ideia para o `VersaillesCore` (diário de ações auditável por linha).
+  streaming JSON de um produto parecido que estudamos — vale como ideia para o `VersaillesCore` (diário de ações auditável por linha).
 
 ## 3. Estratégia de captura de quadros
 
 - **[FATO]** "Continuous screen. ScreenCaptureKit capture that **only sends changed frames,
   downscaled and timestamped**. Retina and multi-display aware. Hide any app from capture with
   `--exclude-app <bundle id>`." (`README.md` Features). O Diagrama chama de "change-gated".
-- **[FATO]** Equivalência com o Benson: lá o SCStream entrega `.idle` quando nada mudou e o ring buffer
-  fica em 2 FPS ocioso / 12 FPS agindo (`ScreenVisionEngine.swift:553-660`); no Freefall o gating é
+- **[FATO]** Equivalência com um produto parecido que estudamos: o SCStream entrega `.idle` quando nada mudou e o ring buffer
+  fica em 2 FPS ocioso / 12 FPS agindo (ver `estudo-de-arquitetura.md` §4.1); no Freefall o gating é
   no **envio ao modelo** ("only sends changed frames"), não na captura local.
 - **[FATO]** Consentimento antes do primeiro frame (Windows/Linux) e disclosure nomeando cada serviço
   hospedado; menu bar mostra "Screen → OpenAI" enquanto trabalha (`README.md` Safety/Privacy).

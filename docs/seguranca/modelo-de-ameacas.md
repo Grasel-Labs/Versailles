@@ -227,7 +227,7 @@ As mitigações são independentes de adversário:
 
 - `docs/PLANO.md` — objetivo, decisões, arquitetura por alvos e fases.
 - `docs/arquitetura/contratos.md` — `RiskLevel`, `ActionStep.origin`, `ConfirmationRequest`, `Secret`, `Redactor`, `InputDriver`, `Overlay` e contratos de provedores.
-- `docs/pesquisa/benson.md` §2 e §5 — SafetyGate fora do modelo, taint persistente, hard-blocks, confirmação de 15 s, PrivacyRedactor e Keychain.
+- `docs/pesquisa/estudo-de-arquitetura.md` §2 e §5 — portão de segurança fora do modelo, taint persistente, hard-blocks, confirmação de 15 s, redação de privacidade e Keychain.
 - `docs/pesquisa/freefall.md` §2 — gate em todo comando, testes de paridade, kill switch com tag de evento e separação planner/decider.
 - `docs/pesquisa/benchmark-decisao.md` — detecção de injeção 50/50 no conjunto inicial, limiares operacionais e limitações de calibração.
 - `docs/pesquisa/latencia-jev.md` — necessidade de caminho local para parada e orçamento de latência.

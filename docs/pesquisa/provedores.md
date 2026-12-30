@@ -16,14 +16,14 @@ ao adicionar perguntas (Google AI Studio, Decisions API).
 
 | Provedor | Endpoint | Modelo(s) | Tipos | Máx. perguntas | Preço in/out | Latência publicada | Auth |
 |---|---|---|---|---|---|---|---|
-| **TypeSafe Jev** | `POST https://api.typesafe.ai/v1/systemone` | `jev-latest` (texto), `jev-preview` (com imagem/`box`) | noul, choice, score, **box** | — (não publicado) | **$0,042 / $0** (preço no código do Benson `JevClient.swift:44`) | timeout 8–12 s no client | `Authorization: Bearer` + `TypeSafe-Danger-Zone-Images: true` com imagem |
+| **TypeSafe Jev** | `POST https://api.typesafe.ai/v1/systemone` | `jev-latest` (texto), `jev-preview` (com imagem/`box`) | noul, choice, score, **box** | — (não publicado) | **$0,042 / $0** (preço no código de um produto parecido que estudamos) | timeout 8–12 s no client | `Authorization: Bearer` + `TypeSafe-Danger-Zone-Images: true` com imagem |
 | **Google Gemini Decisions** | `POST https://generativelanguage.googleapis.com/v1beta/decisions` (Developer API) ou `aiplatform.googleapis.com/v1beta1/.../decisions` (Vertex, header `X-Vertex-AI-LLM-Shared-Request-Type: priority` p/ Priority PayGo) | `gemini-decision-2` / `-1` | noul, choice, score (**sem `box`**) | **1–1.000**, janela 262.144 tokens | **$0,10 / $0** (global; US/EU $0,11) | OpenRouter mede 0,12 s (AI Studio) / 0,27 s (Vertex) | `x-goog-api-key` |
 | **OpenAI Decisions** | `POST https://api.openai.com/v1/decisions` | `gpt-6-luna` (único GA) | `predicate`, `choice`, `score` (**sem `box`**) | **1–400** (subiu de 200) | **$0,10 / $0** (cache com desconto; ZDR/HIPAA elegíveis) | ~10× mais rápido que Responses (OpenAI); OpenRouter mede 0,16–0,19 s | `Bearer` |
 | **OpenRouter Decisions** | `POST https://openrouter.ai/api/v1/decisions` | `google/gemini-decision-2`, `openai/gpt-6-luna-decisions`, `liquid/d1.2`, Cloudflare Clef, Inception Mercury Decide, TypeSafe Jev… | julgamentos (noul/choice/score/box/multi_choice) **+ extrações** (`extract_*`, `multi_extract_*`): 16 tipos num pedido | depende do modelo | vários ($0,10 típico) | quadro de latência por provedor na página do modelo | `Bearer` (chave única OpenRouter) |
 
 Fontes: Google AI Studio (`aistudio.google.com/docs/decisions-api`, `learn/getting-started-with-gemini-decisions-api`),
 OpenAI Developers (`/api/docs/guides/decisions`), OpenRouter docs (`/docs/guides/features/decisions`, páginas de modelo),
-Benson (`Sources/Jarvis/Brain/JevClient.swift`).
+um produto parecido que estudamos (`docs/pesquisa/estudo-de-arquitetura.md`).
 
 ## 3. Diferenças que importam
 
@@ -32,7 +32,7 @@ Benson (`Sources/Jarvis/Brain/JevClient.swift`).
 - **[FATO] TypeSafe/OpenRouter**: campo **`state`** com o conteúdo (texto/JSON/imagens); perguntas num mapa
   `{ "key": { "type", "instructions", "criteria" } }`.
 - **[FATO] Google**: campo **`input`** (string ou blocos de conteúdo text/image/audio/video/PDF, schema do
-  Interactions API), mesmas chaves de perguntas. Áudio inline aceito (caso do Benson: WAV 16 kHz real).
+  Interactions API), mesmas chaves de perguntas. Áudio inline aceito (caso de um produto parecido: WAV 16 kHz real).
 - **[FATO] OpenAI**: campo **`input`** (string ou array de mensagens/tool calls/outputs + `input_json`), mas
   perguntas como **array ordenado** com `name` — a resposta vem **na mesma ordem**, não por chave.
 - **[INFERÊNCIA]** Para o `DecisionProvider` do Versailles: normalizar para `state`-map (chaves nomeadas)
@@ -41,8 +41,8 @@ Benson (`Sources/Jarvis/Brain/JevClient.swift`).
 ### 3.2 Tipos e caixa
 
 - **[FATO] `box`** (rect `[x,y,w,h]` normalizado) só existe no **TypeSafe Jev** (e no OpenRouter para modelos
-  que o servem). O Benson usa `jev-preview` + asset `screen_img` para localizar elemento; sem Jev, a mira
-  cai para OCR+AX (§4 de `benson.md`).
+  que o servem). Um produto parecido usa `jev-preview` com imagem da tela para localizar elemento; sem Jev, a mira
+  cai para OCR+AX (§4 de `estudo-de-arquitetura.md`).
 - **[FATO] Nenhum dos outros três publica `box`** — Google Decision 2 e OpenAI Luna são só noul/choice/score.
 - **[INFERÊNCIA]** `box` não pode ser contrato obrigatório do `DecisionProvider`: é capacidade extra do
   Jev. O contrato certo é "noul/choice/score sempre; box opcional com fallback OCR/AX".
@@ -56,23 +56,23 @@ Benson (`Sources/Jarvis/Brain/JevClient.swift`).
   pergunta pode voltar `refusal` sem derrubar as outras.
 - **[FATO]** OpenRouter: rejeita com **400 pré-cobrança** quando o modelo não serve o tipo pedido
   (capability errors) — falha rápido e de graça.
-- **[FATO]** TypeSafe: `score`/`choice`/`noul` documentados na página pública; preço $0,042/1M no código do
-  Benson; **sem teto público de perguntas** localizado nesta pesquisa.
+- **[FATO]** TypeSafe: `score`/`choice`/`noul` documentados na página pública; preço $0,042/1M no código de
+  um produto parecido; **sem teto público de perguntas** localizado nesta pesquisa.
 
 ### 3.4 Autenticação, chaves e custo
 
 - **[FATO]** Quatro esquemas: Jev `Bearer` (+ header de imagem), Google `x-goog-api-key` (Developer API) ou
   IAM Vertex, OpenAI `Bearer`, OpenRouter `Bearer` único para todos os modelos.
-- **[FATO]** No Benson as chaves vivem no Keychain (`jev_api_key`, `gemini_decision_api_key`, …) e a ausência
-  de chave desliga o acelerador silenciosamente (`benson.md §3`).
+- **[FATO]** Em um produto parecido as chaves vivem no Keychain e a ausência
+  de chave desliga o acelerador silenciosamente (`estudo-de-arquitetura.md` §3).
 - **[INFERÊNCIA]** O Versailles (BYOK, regra da casa) deve tratar cada chave como opcional e independente:
   chave ausente → aceleração desligada, nunca erro visível ao usuário. Uma chave OpenRouter pode cobrir
   vários provedores — vantagem prática para o onboarding.
 
 ## 4. Quem já usa o quê (evidência)
 
-- **[FATO] Benson**: Jev `jev-latest` (triagem/injeção/choice AX) + `jev-preview` (`box`), Gemini Decision 2
-  com áudio nativo como primeira opção, Jev-texto como fallback. Cascata em `JarvisOrchestrator.swift:6073`.
+- **[FATO] Produto parecido que estudamos**: Jev `jev-latest` (triagem/injeção/choice AX) + `jev-preview` (`box`), Gemini Decision 2
+  com áudio nativo como primeira opção, Jev-texto como fallback (ver `estudo-de-arquitetura.md` §3).
 - **[FATO] Freefall**: backend de decisão configurável (`--decider openai:gpt-6-luna`, TypeSafe, structured
   output genérico ou heurística offline) + medição de **736 ms (5 julgamentos, OpenAI Decisions) vs 2.619 ms
   (primeiro texto, Responses API)** no README.
@@ -83,13 +83,13 @@ Benson (`Sources/Jarvis/Brain/JevClient.swift`).
 
 1. **Contrato mínimo comum**: `noul`/`choice`/`score` sobre evidência `state` (mapa nomeado), confiança
    calibrada, zero output. `box` como capacidade opcional (só Jev hoje).
-2. **Ordem de tentativa** (espelhando o Benson, que é o deploy mais completo): Gemini Decision 2
+2. **Ordem de tentativa** (espelhando um produto parecido que estudamos, o deploy mais completo entre os avaliados): Gemini Decision 2
    (áudio real quando disponível) → Jev (texto/`box`) → OpenAI Luna → heurísticas locais; sem chave,
    `nil` e o loop principal segue — decisão **acelera**, nunca bloqueia.
-3. **Limiares no código**, não no prompt (Benson: side-chatter <0,25; sleep ≥0,78; injeção ≥0,72) — e
+3. **Limiares no código**, não no prompt (visto em um produto parecido: side-chatter <0,25; sleep ≥0,78; injeção ≥0,72) — e
    recalibrar ao trocar de modelo (doc Google: Decision 1→2 muda o range do noul).
-4. **Contabilidade por turno**: registrar tokens de entrada e custo estimado (Benson já faz em
-   `recordJevUsage`/`recordGeminiDecisionUsage`); cache de prompt quando o provedor suporta (OpenAI).
+4. **Contabilidade por turno**: registrar tokens de entrada e custo estimado (um produto parecido já registra
+   o custo por turno); cache de prompt quando o provedor suporta (OpenAI).
 5. **Capability check barato**: antes de montar o pedido, confirmar que o modelo escolhido serve os tipos
    (o fail-fast do OpenRouter é o padrão a copiar; no client, tabela estática de capacidades).
 6. **Offline-first**: heurística local (regras como as do Freefall) como último degrau — decisão nunca

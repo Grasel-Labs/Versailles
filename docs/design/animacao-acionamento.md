@@ -16,7 +16,7 @@ Inspiração: a animação de acionamento da Siri no iPadOS 27. Os quadros da Ap
 - **Gatilhos:** palavra de ativação, atalho ou clique no ícone da barra de menus.
   - Por voz, a gota já nasce "ouvindo" e mostra a onda da voz dentro da pílula.
   - Por atalho, ela expande até o campo de texto.
-- **Estados da pílula:** ouvindo, pensando e agindo (como as pílulas do Benson), com transições do tipo morph entre eles, nunca troca seca.
+- **Estados da pílula:** ouvindo, pensando e agindo (como as pílulas de um produto parecido que estudamos), com transições do tipo morph entre eles, nunca troca seca.
 - **Durante a ação:** a pílula pode encolher e voltar para perto do notch, para não cobrir a tela que o agente está usando. Ela nunca aparece nas capturas do próprio app.
 - **Requisitos:**
   - SwiftUI e AppKit com Liquid Glass do macOS 26.

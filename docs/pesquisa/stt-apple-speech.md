@@ -52,7 +52,7 @@ spikes/SpeechSpike/.build/speech-spike tts
 | `SFSpeechRecognizer` pt-BR | disponível, **sem** `supportsOnDeviceRecognition` |
 | `SFSpeechRecognizer` en-US | disponível, **com** on-device |
 
-Leitura: o onboarding precisa tratar a **primeira** sessão de um locale não instalado como uma operação de ~10 s com progresso (ou baixar em segundo plano no setup), nunca bloquear o primeiro uso. Para pt-BR, felizmente, já vem instalado nesta máquina — mas isso pode variar por máquina/região; o desenho deve consultar `AssetInventory.status(forModules:)` e oferecer instalação explícita (a política do Benson: download só com ação do usuário).
+Leitura: o onboarding precisa tratar a **primeira** sessão de um locale não instalado como uma operação de ~10 s com progresso (ou baixar em segundo plano no setup), nunca bloquear o primeiro uso. Para pt-BR, felizmente, já vem instalado nesta máquina — mas isso pode variar por máquina/região; o desenho deve consultar `AssetInventory.status(forModules:)` e oferecer instalação explícita (política vista em um produto parecido: download só com ação do usuário).
 
 ## 2. Streaming em ritmo real (métrica principal)
 
@@ -158,7 +158,7 @@ Sem mudança no número total: o medido confirma a suposição de 80 ms para pt-
 
 ## 10. Detecção de fim de turno (curto, sem medição)
 
-O tempo de silêncio do VAD historicamente domina o fim→ação: um silêncio de 300–500 ms engoliria todo o orçamento acima. Conforme `voz.md` §4, a abordagem do Versailles deve ser em estágios, herdando o desenho do Benson:
+O tempo de silêncio do VAD historicamente domina o fim→ação: um silêncio de 300–500 ms engoliria todo o orçamento acima. Conforme `voz.md` §4, a abordagem do Versailles deve ser em estágios, herdando o desenho de um produto parecido que estudamos:
 
 1. **Wake word rápida** (Earlybird, hop de ~80 ms) abre a sessão e mantém o `SpeechAnalyzer` preparado — o `prepare` nunca entra no caminho.
 2. **Silero VAD** (CoreML) decide atividade frame a frame; o fim de turno começa como **timer de silêncio adaptativo** (ex.: 250 ms de silêncio sustentado, encurtando para comandos curtos conhecidos).

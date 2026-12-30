@@ -314,7 +314,7 @@ func runGroundingChoice(limit: Int = 80) async {
         }
         var options = distractors + [s.instruction]
         options.shuffle(using: &rng)
-        // map option index -> id_<n> like Benson AX picker
+        // map option index -> id_<n> like a similar product's AX picker
         var criteria: [String: String] = ["none": "None of the listed elements match"]
         for (i, opt) in options.enumerated() { criteria["id_\(i)"] = opt }
         let goldKey = "id_\(options.firstIndex(of: s.instruction)!)"

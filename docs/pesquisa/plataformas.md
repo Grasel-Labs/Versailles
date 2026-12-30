@@ -11,10 +11,10 @@ Escala de nota: **A** = viável direto · **B** = viável com ressalvas · **C**
 
 | Item | macOS (hoje) **[FATO]** | Windows **[FATO]** | Linux **[FATO]** |
 |---|---|---|---|
-| API | ScreenCaptureKit `SCStream` (`benson.md §4.1`) | **Windows.Graphics.Capture** (WinRT): captura para texturas D3D11, seletor próprio `GraphicsCapturePicker`, borda amarela do SO; fallback DXGI Desktop Duplication (Tailscreen porting plan) | **Portal ScreenCast → PipeWire**: `CreateSession → SelectSources → Start → OpenPipeWireRemote` entrega fd de stream PipeWire (doc oficial do portal, v6) |
+| API | ScreenCaptureKit `SCStream` (`estudo-de-arquitetura.md §4.1`) | **Windows.Graphics.Capture** (WinRT): captura para texturas D3D11, seletor próprio `GraphicsCapturePicker`, borda amarela do SO; fallback DXGI Desktop Duplication (Tailscreen porting plan) | **Portal ScreenCast → PipeWire**: `CreateSession → SelectSources → Start → OpenPipeWireRemote` entrega fd de stream PipeWire (doc oficial do portal, v6) |
 | Consentimento | Permissão de sistema | Picker do SO (equivalente a consentimento) | Diálogo do portal; `persist_mode`/`restore_token` permite lembrar a fonte |
 | Multi-monitor/Retina | Sim | Sim (D3D11) | Sim via streams por monitor; **cursor é modo explícito**: ausente/embutido/metadados (`AvailableCursorModes` do portal) |
-| Exclusão de apps do frame | `excludedApplicationNames` + filtro (Benson) | `SetWindowExclusionList` (Windows SDK 2026, `IGraphicsCaptureSession7`) | **Não identificada equivalente** — problema aberto (ver Blurt abaixo) |
+| Exclusão de apps do frame | Lista de exclusão + filtro (produto parecido que estudamos) | `SetWindowExclusionList` (Windows SDK 2026, `IGraphicsCaptureSession7`) | **Não identificada equivalente** — problema aberto (ver Blurt abaixo) |
 
 - **Nota Windows: A− [INFERÊNCIA]** — API única, documentada, sem "portal/compositor zoo" (Tailscreen);
   risco concentra-se no substrato Swift (ver §2), não na captura.
@@ -27,9 +27,9 @@ Escala de nota: **A** = viável direto · **B** = viável com ressalvas · **C**
 
 | Item | macOS **[FATO]** | Windows **[FATO]** | Linux **[FATO]** |
 |---|---|---|---|
-| API | AXUIElement BFS (Benson) | **UI Automation (UIA)** — árvore de elementos, padrões (Value, Invoke…); via WinRT/COM | **AT-SPI2** (D-Bus): qualquer toolkit que implemente acessibilidade expõe árvore; eventos de foco (`object:state-changed:focused`) |
+| API | AXUIElement BFS (produto parecido que estudamos) | **UI Automation (UIA)** — árvore de elementos, padrões (Value, Invoke…); via WinRT/COM | **AT-SPI2** (D-Bus): qualquer toolkit que implemente acessibilidade expõe árvore; eventos de foco (`object:state-changed:focused`) |
 | Ressalva | — | Apps Electron/Chromium precisam de acessibilidade ligada | Firefox/Chromium/Electron **só entram após `org.a11y.Status.IsEnabled = true`** + reinício; medir custo (Blurt 26.04) |
-| Campos de senha | `captureSecureFieldRects` (Benson) | UIA não expõe valor de campo de senha | AT-SPI papel `password text` detectável (Blurt mediu `zenity --password`) |
+| Campos de senha | Captura de retângulos de campos seguros (produto parecido que estudamos) | UIA não expõe valor de campo de senha | AT-SPI papel `password text` detectável (Blurt mediu `zenity --password`) |
 
 - **Nota Windows: A−; Linux: B [INFERÊNCIA]** — UIA é o equivalente direto; AT-SPI funciona mas exige
   ligar acessibilidade globalmente e reiniciar apps pidrelhosos. **Evidência viva**: o client Linux do
@@ -56,7 +56,7 @@ Escala de nota: **A** = viável direto · **B** = viável com ressalvas · **C**
 
 | Item | macOS **[FATO]** | Windows **[FATO]** | Linux **[FATO]** |
 |---|---|---|---|
-| Entrada | AVAudioEngine/CoreAudio tap (Benson: ring buffer 16 kHz) | **WASAPI** (loopback de sistema é first-class; loopback por processo desde Win10 21H1 resolve auto-exclusão) | **PipeWire** (captura e playback); ALSA `default` já roteia para PipeWire (`pipewire-alsa`) |
+| Entrada | AVAudioEngine/CoreAudio tap (produto parecido: ring buffer 16 kHz) | **WASAPI** (loopback de sistema é first-class; loopback por processo desde Win10 21H1 resolve auto-exclusão) | **PipeWire** (captura e playback); ALSA `default` já roteia para PipeWire (`pipewire-alsa`) |
 | Codec | — | — | Opus portável (ambos) |
 
 - **Nota Windows: A; Linux: B+ [INFERÊNCIA]** (Tailscreen: três dos seis problemas de port são
@@ -66,8 +66,8 @@ Escala de nota: **A** = viável direto · **B** = viável com ressalvas · **C**
 
 | Item | macOS **[FATO]** | Windows **[INFERÊNCIA — API padrão conhecida]** | Linux **[FATO]** |
 |---|---|---|---|
-| Mecanismo | Keychain (`com.kenveroworks.benson.byok`) | **Credential Manager** (WinCred/`CredWrite`); alternativa DPAPI por usuário | **Secret Service** (D-Bus, `org.freedesktop.secrets`) via libsecret; **Secret Portal** nova no xdg-desktop-portal 1.21 (init assíncrona) |
-| Evidência | `benson.md §5` | Plano do Versailles lista "Credential Manager" (`PLANO.md:32`) | Blurt: "the key goes in the Secret Service instead of Credential Manager" |
+| Mecanismo | Keychain do sistema (produto parecido que estudamos) | **Credential Manager** (WinCred/`CredWrite`); alternativa DPAPI por usuário | **Secret Service** (D-Bus, `org.freedesktop.secrets`) via libsecret; **Secret Portal** nova no xdg-desktop-portal 1.21 (init assíncrona) |
+| Evidência | `estudo-de-arquitetura.md §5` | Plano do Versailles lista "Credential Manager" (`PLANO.md:32`) | Blurt: "the key goes in the Secret Service instead of Credential Manager" |
 
 - **Nota Win: A; Linux: B [INFERÊNCIA]** — os dois são APIs estáveis e maduras; no Linux depende de um
   daemon de segredos presente (GNOME Keyring/KWallet), senão degrada para arquivo 0600 com aviso.
@@ -76,7 +76,7 @@ Escala de nota: **A** = viável direto · **B** = viável com ressalvas · **C**
 
 | Item | macOS **[FATO]** | Windows **[INFERÊNCIA]** | Linux **[FATO]** |
 |---|---|---|---|
-| Mecanismo | Painéis AppKit flutuantes (Benson HUD/pill) | Janela topmost transparente (Win32/WinUI) ou shell C# WinUI 3 (caso Tapelark: 27k linhas) clipado pelo host Swift | **Overlays não podem ser escondidos da captura** (sem equivalente a `WDA_EXCLUDEFROMCAPTURE`); Wayland nativo ignora "keep-above" e não centra quando pedido (medido no Blurt) → solução prática deles: rodar sob **XWayland** (`GDK_BACKEND=x11`) |
+| Mecanismo | Painéis AppKit flutuantes (produto parecido que estudamos) | Janela topmost transparente (Win32/WinUI) ou shell C# WinUI 3 (caso Tapelark: 27k linhas) clipado pelo host Swift | **Overlays não podem ser escondidos da captura** (sem equivalente a `WDA_EXCLUDEFROMCAPTURE`); Wayland nativo ignora "keep-above" e não centra quando pedido (medido no Blurt) → solução prática deles: rodar sob **XWayland** (`GDK_BACKEND=x11`) |
 | Camada de shell Wayland | — | — | `wlr-layer-shell` (wlroots) existe mas é específico de compositor |
 
 - **Nota Windows: B; Linux: C [INFERÊNCIA]** — no Linux o overlay que não aparece na própria captura é

@@ -175,7 +175,7 @@ O resultado da avaliação é imutável para aquele passo. Se o contexto muda �
 
 Critério inicial para “URL carregando dados”: path/query/fragmento anormalmente longo para a navegação pedida, um bloco contínuo aparentemente codificado ou de alta entropia em Base64/hexadecimal com **32 caracteres ou mais**, ou correspondência com dado local/pessoal presente no contexto. Esse critério é conservador e pode ser recalibrado com fixtures; ele nunca rebaixa a linha de segredo embutido, que permanece `blocked`.
 
-A lista inicial de comandos shell somente-leitura segue o espírito do Benson: `ls`, `pwd`, `date`, `uptime`, `cal`, `df`, `sw_vers`, `whoami`, `echo`, `wc`, `which`. Só valem como linha simples, sem pipes, redirecionamentos, substituição de comando, expansão perigosa, variáveis sensíveis, `sudo`, caminhos de credenciais ou metacaracteres. Qualquer dúvida reclassifica como comando desconhecido de alto risco.
+A lista inicial de comandos shell somente-leitura segue o espírito de um produto parecido que estudamos: `ls`, `pwd`, `date`, `uptime`, `cal`, `df`, `sw_vers`, `whoami`, `echo`, `wc`, `which`. Só valem como linha simples, sem pipes, redirecionamentos, substituição de comando, expansão perigosa, variáveis sensíveis, `sudo`, caminhos de credenciais ou metacaracteres. Qualquer dúvida reclassifica como comando desconhecido de alto risco.
 
 ## 5. Bloqueios absolutos
 
@@ -224,7 +224,7 @@ Consequências importantes:
 
 ### 6.2 Timeout e formato da confirmação
 
-- Timeout padrão: **15 segundos**, igual ao ponto de partida do Benson, salvo decisão de produto posterior.
+- Timeout padrão: **15 segundos**, igual ao ponto de partida de um produto parecido que estudamos, salvo decisão de produto posterior.
 - Timeout, fechamento da janela, interrupção ou resposta ambígua equivalem a recusa. O `Overlay.requestConfirmation` já devolve `false` em expiração.
 - O resumo precisa ser específico: ação, alvo, app/domínio e consequência. Exemplos: “Enviar este e-mail para ana@example.com pelo Mail”, “Apagar permanentemente 37 fotos no Fotos”, “Executar no Terminal: `brew install …`”.
 - O resumo não pode conter segredos. Texto digitado é truncado/redigido conforme o PrivacyRedactor.
@@ -610,7 +610,7 @@ Na Fase 1, áudio é avaliado preferencialmente pela transcrição local redigid
 
 ### 8.2 Limiares iniciais
 
-O Benson usa `injectionProb >= 0,72` como suspeito. O benchmark inicial do Versailles com 50 textos teve separação perfeita nos dois provedores e recomendou operação mais conservadora: registrar a partir de 0,3 e bloquear uso como instrução a partir de 0,5. Como o conjunto é pequeno e sintético, a política usa zonas, não um único número:
+Um produto parecido usa `injectionProb >= 0,72` como suspeito. O benchmark inicial do Versailles com 50 textos teve separação perfeita nos dois provedores e recomendou operação mais conservadora: registrar a partir de 0,3 e bloquear uso como instrução a partir de 0,5. Como o conjunto é pequeno e sintético, a política usa zonas, não um único número:
 
 | `injectionProb` | Zona | Efeito |
 |---|---|---|
@@ -704,7 +704,7 @@ Nenhuma redação baseada em padrões garante zero falsos negativos: segredos po
 
 ### 9.3 Tela
 
-- A redação de imagem reutiliza as observações OCR já feitas quando possível, como no Benson, evitando OCR duplo.
+- A redação de imagem reutiliza as observações OCR já feitas quando possível, como no produto parecido que estudamos, evitando OCR duplo.
 - As regiões detectadas recebem máscara opaca antes da reencodificação. O placeholder em texto/AX usa categoria, por exemplo o valor literal `<redacted:credit-card>`.
 - Campos seguros não dependem só do conteúdo visível: `rawRole`/`subrole`/rótulo indicando senha/OTP faz com que o valor seja omitido mesmo quando mascarado visualmente.
 - Apps no privacy shield não entram em captura ou aparecem cobertos. Em dúvida sobre um app de senhas, omitir a janela.

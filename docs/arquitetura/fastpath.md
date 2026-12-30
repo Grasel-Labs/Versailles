@@ -2,7 +2,7 @@
 
 **Data:** 19/12/2026, com acréscimos datados · **Código:** `Sources/VersaillesCore/FastPath/` · **Corpus:** `docs/arquitetura/fastpath-corpus.jsonl`
 
-O FastPath é a **Tier 0** do Benson (`JarvisOrchestrator.tryLocalFastPath`, `<35 ms, $0` — ver `docs/pesquisa/benson.md` §2) e os **comandos instantâneos** do Freefall ("scroll down", "next tab", "zoom in", "press cmd+t", "open Safari", "again" rodam "in about a millisecond with no model call and no key, through the same safety gate" — `docs/pesquisa/freefall.md` §2). No Versailles ele é o caminho local que resolve em **~110 ms do fim da fala à ação sem nenhuma chamada de rede** (`docs/pesquisa/latencia-jev.md`, "Orçamento de latência proposto"): VAD/STT locais, decisão por regras determinísticas, ação local. O Jev entra no máximo **uma vez por turno**, com as perguntas agrupadas, quando o FastPath não decide sozinho.
+O FastPath segue o mesmo princípio da **Tier 0** de um produto parecido que estudamos (`<35 ms, $0` — ver `docs/pesquisa/estudo-de-arquitetura.md` §2) e os **comandos instantâneos** do Freefall ("scroll down", "next tab", "zoom in", "press cmd+t", "open Safari", "again" rodam "in about a millisecond with no model call and no key, through the same safety gate" — `docs/pesquisa/freefall.md` §2). No Versailles ele é o caminho local que resolve em **~110 ms do fim da fala à ação sem nenhuma chamada de rede** (`docs/pesquisa/latencia-jev.md`, "Orçamento de latência proposto"): VAD/STT locais, decisão por regras determinísticas, ação local. O Jev entra no máximo **uma vez por turno**, com as perguntas agrupadas, quando o FastPath não decide sozinho.
 
 O FastPath **não** é um modelo menor: é um classificador por regras sobre o texto (parcial ou final) da transcrição, mais um resolvedor de nomes (apps, sinônimos de comando, rótulos AX). Tudo o que ele faz é barato, previsível e testável por fixture — o corpus ao lado deste documento é a fixture dos testes.
 
@@ -36,7 +36,7 @@ Detalhes:
 
 ### 1.2 Modo de sessão aberta (follow-up)
 
-Depois de um turno endereçado (wake word ou sessão já aberta), a sessão fica **aberta**: os enunciados seguintes são tratados como endereçados **até** um timeout de silêncio (padrão proposto: **8 s após o fim do turno anterior**; reinicia a cada enunciado endereçado) ou até um comando explícito de fechar a sessão ("chega", "para", "obrigado, pode parar" — §2). É o mesmo desenho do Benson ("open session" com `handleUserCommand(fromOpenSession:)`, fragmentos triviais de microfone aberto ignorados a $0 — `benson.md` §2) e do Freefall (decider "is this speech for me?" por turno).
+Depois de um turno endereçado (wake word ou sessão já aberta), a sessão fica **aberta**: os enunciados seguintes são tratados como endereçados **até** um timeout de silêncio (padrão proposto: **8 s após o fim do turno anterior**; reinicia a cada enunciado endereçado) ou até um comando explícito de fechar a sessão ("chega", "para", "obrigado, pode parar" — §2). É o mesmo desenho de um produto parecido que estudamos (sessão aberta, com fragmentos triviais de microfone aberto ignorados a $0 — `estudo-de-arquitetura.md` §2) e do Freefall (decider "is this speech for me?" por turno).
 
 Regras da sessão aberta:
 
@@ -115,7 +115,7 @@ Como nada mostra que a fala está sendo julgada, a pessoa segue trabalhando. Qua
 
 ## 2. Parar e pausar (pt-BR e en)
 
-A parada é uma regra **pré-gramática**: é testada antes de endereçamento, antes de sessão, antes de qualquer comando. Se casar, interrompe **na hora** (alvo: ≤ 10 ms do fim da transcrição à interrupção — é só um match de string normalizada), qualquer que seja o estado do agente (`acting`, `thinking`, esperando confirmação). No Benson é o `emergencyStop` por voz + kill-switch de hardware (`Esc ×2`, `Option+Esc`, mover o mouse — `benson.md` §2); no Freefall, `KillSwitch::on_escape` ("Esc twice / mouse / keyboard — stop or pause"). O FastPath cobre o canal de voz; Esc/mouse/teclado são do `InputDriver`/`UserInputEvent` (`contratos.md` §6) e **não** passam pelo FastPath.
+A parada é uma regra **pré-gramática**: é testada antes de endereçamento, antes de sessão, antes de qualquer comando. Se casar, interrompe **na hora** (alvo: ≤ 10 ms do fim da transcrição à interrupção — é só um match de string normalizada), qualquer que seja o estado do agente (`acting`, `thinking`, esperando confirmação). Em um produto parecido que estudamos há parada de emergência por voz + kill-switch de hardware (`Esc ×2`, `Option+Esc`, mover o mouse — `estudo-de-arquitetura.md` §2); no Freefall, `KillSwitch::on_escape` ("Esc twice / mouse / keyboard — stop or pause"). O FastPath cobre o canal de voz; Esc/mouse/teclado são do `InputDriver`/`UserInputEvent` (`contratos.md` §6) e **não** passam pelo FastPath.
 
 Formas reconhecidas (após remoção de marcadores de turno e normalização §4; basta a forma aparecer como **verbo do enunciado**, isolada ou no início — "espera, não faz isso" também para):
 
@@ -622,7 +622,7 @@ Testes: `Tests/VersaillesCoreTests/FastPath/` alimentado por `fastpath-corpus.js
 ## Referências
 
 - `docs/arquitetura/contratos.md` §3.1 (linha canônica), §5 (DecisionProvider, regra "uma chamada por turno"), §3 (`Transcript`, `AccessibilitySnapshot`, `Action`, `AgentEvent`)
-- `docs/pesquisa/benson.md` §2 (Tier 0 zero-LLM, sessão aberta, `emergencyStop`), §6 (pilha de voz)
+- `docs/pesquisa/estudo-de-arquitetura.md` §2 (Tier 0 zero-LLM, sessão aberta, parada de emergência), §6 (pilha de voz)
 - `docs/pesquisa/freefall.md` §2 (comandos instantâneos ~1 ms, kill-switch), §4 (relógios: comando instantâneo 23 ms p50)
 - `docs/pesquisa/voz.md` §4 (VAD em dois estágios, fim de turno, barge-in por mic mudo + stop físico)
 - `docs/pesquisa/latencia-jev.md` §5 (especulativa: 50% decide "é comigo?", 75% decide a rota) e "Orçamento de latência proposto" (caminho local ~110 ms; Jev 1 chamada agrupada)
