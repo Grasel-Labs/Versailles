@@ -7,6 +7,8 @@ $repo = 'Grasel-Labs/Versailles'
 $scratch = 'C:\ci\cache'
 if ($Ref -eq 'queue') {
     $branch = 'refs/heads/queue'
+    # Always compiled from nothing: git clean below empties this folder.
+    $scratch = 'C:\ci\src\.build'
 } else {
     $pr = Invoke-RestMethod "https://api.github.com/repos/$repo/pulls/$Ref" -TimeoutSec 15
     # Ids survive a change of owner or name. A deleted fork has no head repository.

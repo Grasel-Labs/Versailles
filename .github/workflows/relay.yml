@@ -1,11 +1,11 @@
 name: Relay
 
 # The small server that receives "Report a problem". It has its own run, so a change in it does not wait for the
-# Mac build, and the rest of the project does not start this one.
+# Mac build, and pull requests that leave it alone do not start this one.
 on:
   push:
-    branches: [main]
-    paths: ['relay/**', '.github/workflows/relay.yml']
+    # No paths here: GitHub compares a push with the one before it, and the queue moves back and forth between batches.
+    branches: [queue]
   pull_request:
     paths: ['relay/**', '.github/workflows/relay.yml']
 
