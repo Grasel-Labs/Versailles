@@ -12,15 +12,14 @@ struct AXSwappingTests {
         var now: Rect
         var roundsHeightTo: Double?
         var isDeaf = false
-        /// How many times it is looked at before it does what it was told, as a busy program.
-        var looksToAnswer = 0
+        /// How long after it is first told it does what it was told, as a busy program. By the clock and not by how often it is
+        /// looked at: on a busy computer the looks come far apart.
+        var answersAfter: Duration?
+        private var firstTold: ContinuousClock.Instant?
         private var asked: Rect
         init(_ frame: Rect) { (now, asked) = (frame, frame) }
         var frame: Rect? {
-            if looksToAnswer > 0 {
-                looksToAnswer -= 1
-                if looksToAnswer == 0 { now = asked }
-            }
+            if let answersAfter, let firstTold, firstTold.duration(to: .now) >= answersAfter { now = asked }
             return now
         }
         var isShown = true
@@ -28,14 +27,17 @@ struct AXSwappingTests {
         func move(to origin: Point) {
             guard !isDeaf else { return }
             asked.origin = origin
-            if looksToAnswer == 0 { now = asked }
+            told()
         }
         func resize(to size: Size) {
             guard !isDeaf else { return }
             var size = size
             if let step = roundsHeightTo { size.height = (size.height / step).rounded(.down) * step }
             asked.size = size
-            if looksToAnswer == 0 { now = asked }
+            told()
+        }
+        private func told() {
+            if answersAfter == nil { now = asked } else if firstTold == nil { firstTold = .now }
         }
     }
 
@@ -93,7 +95,7 @@ struct AXSwappingTests {
     func swapWithSlowWindow() {
         let small = Rect(x: 720, y: 25, width: 720, height: 600)
         let first = Window(Self.left), second = Window(small)
-        first.looksToAnswer = 12
+        first.answersAfter = .milliseconds(120)
         let windows: [UInt64: Window] = [1: first, 2: second]
         let outcome = AXMenuCommand.moveTogether([
             WindowMove(id: 1, app: Self.firstApp, from: Self.left, to: small, place: .topRight, area: Self.area),
