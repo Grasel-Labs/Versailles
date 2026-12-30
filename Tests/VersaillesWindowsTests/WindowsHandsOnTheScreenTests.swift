@@ -21,6 +21,12 @@ final class TouchedWindow: @unchecked Sendable {
     private let className: String
     /// The height of a line of text, for a window that only takes whole ones, as a terminal does.
     private let line: Int32?
+    private var refusesMoveFlag = false
+    /// Turned on after the window is placed, so it refuses to leave where it is.
+    var refusesMove: Bool {
+        get { lock.withLock { refusesMoveFlag } }
+        set { lock.withLock { refusesMoveFlag = newValue } }
+    }
 
     /// Whether there is a desktop to touch: a service has none, and neither has a computer that is locked.
     static let hasScreen: Bool = {
@@ -44,9 +50,14 @@ final class TouchedWindow: @unchecked Sendable {
                 kind.lpfnWndProc = { window, message, wide, long in
                     if let window, let owner = TouchedWindow.table.withLock({ TouchedWindow.byHandle[handleValue(window)] }) {
                         owner.lock.withLock { owner.recorded.append(Heard(message: message, wide: wide, long: long)) }
-                        if let line = owner.line, message == UINT(WM_WINDOWPOSCHANGING),
-                           let asked = UnsafeMutablePointer<WINDOWPOS>(bitPattern: Int(long)), asked.pointee.flags & UINT(SWP_NOSIZE) == 0 {
-                            asked.pointee.cy -= asked.pointee.cy % line
+                        if message == UINT(WM_WINDOWPOSCHANGING),
+                           let asked = UnsafeMutablePointer<WINDOWPOS>(bitPattern: Int(long)) {
+                            if owner.refusesMove {
+                                asked.pointee.flags |= UINT(SWP_NOMOVE)
+                            }
+                            if let line = owner.line, asked.pointee.flags & UINT(SWP_NOSIZE) == 0 {
+                                asked.pointee.cy -= asked.pointee.cy % line
+                            }
                         }
                     }
                     if message == UINT(WM_DESTROY) { PostQuitMessage(0) }
@@ -545,6 +556,26 @@ extension WindowsPillTests {
         try await Task.sleep(for: .milliseconds(200))
         #expect(abs(WindowsWindowPlacement.visibleFrame(of: first).maxX - right.maxX) <= 2)
         #expect(abs(WindowsWindowPlacement.visibleFrame(of: second).minX - left.minX) <= 2)
+    }
+
+    /// A swap that runs out of time puts both windows back before reporting the refusal.
+    @Test func aRefusedSwapLeavesBothWindowsWhereTheyWere() async throws {
+        let stuck = TouchedWindow(isSizable: true), plain = TouchedWindow(isSizable: true)
+        defer { stuck.close(); plain.close() }
+        let first: HWND = try #require(stuck.window), second: HWND = try #require(plain.window)
+        #expect(try await WindowsWindowPlacement.place(first, at: .left))
+        #expect(try await WindowsWindowPlacement.place(second, at: .right))
+        let left = WindowsWindowPlacement.visibleFrame(of: first), right = WindowsWindowPlacement.visibleFrame(of: second)
+        let area = try #require(WindowsWindowPlacement.workArea(of: first)), app = AppRef(bundleID: nil, name: "Versailles test", pid: 1)
+        stuck.refusesMove = true
+
+        let outcome = await WindowsWindowPlacement.swap([
+            WindowMove(id: UInt64(handleValue(first)), app: app, from: left, to: right, place: .right, area: area),
+            WindowMove(id: UInt64(handleValue(second)), app: app, from: right, to: left, place: .left, area: area),
+        ])
+        #expect(outcome == .refused(app: app))
+        #expect(WindowsWindowPlacement.visibleFrame(of: first) == left)
+        #expect(WindowsWindowPlacement.visibleFrame(of: second) == right)
     }
 
     /// Of two windows of a program, what is said is about the one in front, not about the largest.

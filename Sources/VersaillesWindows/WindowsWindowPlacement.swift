@@ -185,6 +185,9 @@ enum WindowsWindowPlacement {
             }
         }
         for entry in entries { _ = try? move(entry.window, to: entry.original.whole, resizing: true) }
+        _ = await settles(timeout: .milliseconds(300)) {
+            entries.allSatisfy { Rect(frames(of: $0.window).seen) == Rect($0.original.seen) }
+        }
         return .refused(app: entries[done.firstIndex(of: false) ?? 0].move.app)
     }
 
@@ -194,13 +197,14 @@ enum WindowsWindowPlacement {
              right: LONG(seen.maxX) + (now.whole.right - now.seen.right), bottom: LONG(seen.maxY) + (now.whole.bottom - now.seen.bottom))
     }
 
-    /// The program gets to it when it can: up to a second.
-    private static func settles(_ isDone: () -> Bool) async -> Bool {
-        for _ in 0..<50 {
+    /// The program gets to it when it can: up to `timeout`, one second by default.
+    private static func settles(timeout: Duration = .seconds(1), _ isDone: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        while true {
             if isDone() { return true }
+            guard ContinuousClock.now < deadline else { return false }
             guard (try? await Task.sleep(for: .milliseconds(20))) != nil else { return false }
         }
-        return isDone()
     }
 }
 
