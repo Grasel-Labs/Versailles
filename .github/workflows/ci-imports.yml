@@ -1,8 +1,10 @@
 name: CI Linux imports
 
 on:
+  # Nothing reaches main without passing here. The queue pushes the exact commit to this branch, the three systems
+  # test it, and main only moves forward to a commit that passed. So main itself does not run again.
   push:
-    branches: [main]
+    branches: [queue]
   pull_request:
 
 concurrency:

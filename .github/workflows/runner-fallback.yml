@@ -15,7 +15,7 @@ jobs:
     if: >-
       github.event.workflow_run.head_repository.full_name == github.repository &&
       (github.event.workflow_run.event == 'pull_request' ||
-       (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')) &&
+       (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'queue')) &&
       ((github.event.action == 'requested' && github.event.workflow_run.run_attempt == 1) ||
        (github.event.action == 'completed' && github.event.workflow_run.name == 'CI Mac' &&
         github.event.workflow_run.conclusion == 'cancelled' && github.event.workflow_run.run_attempt < 5))
@@ -39,7 +39,7 @@ jobs:
           api="repos/$GITHUB_REPOSITORY/actions"
           run="$api/runs/$RUN"
           latest() {
-            # Pushes on main own their runs. A pull request only needs its newest commit.
+            # Pushes of the queue own their runs. A pull request only needs its newest commit.
             if [[ $EVENT == push ]]; then
               gh api "$run" --jq '[.id, .run_attempt] | join(":")'
               return

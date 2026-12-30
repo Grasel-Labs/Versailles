@@ -29,7 +29,7 @@ try {
         $request = $context.Request
         $response = $context.Response
         try {
-            if ($request.RawUrl -notmatch '^/([0-9]{1,20}-[0-9]{1,5}-([a-f0-9]{40}))(?:/(main|[0-9]{1,10}))?$') {
+            if ($request.RawUrl -notmatch '^/([0-9]{1,20}-[0-9]{1,5}-([a-f0-9]{40}))(?:/(queue|[0-9]{1,10}))?$') {
                 $response.StatusCode = 404
                 continue
             }

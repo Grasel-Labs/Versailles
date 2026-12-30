@@ -1,8 +1,10 @@
 name: CI Mac
 
 on:
+  # Nothing reaches main without passing here. The queue pushes the exact commit to this branch, the three systems
+  # test it, and main only moves forward to a commit that passed. So main itself does not run again.
   push:
-    branches: [main]
+    branches: [queue]
   pull_request:
 
 concurrency:
@@ -69,11 +71,11 @@ jobs:
             sh "scripts/tests/$test.sh" || failed=1
           done
           exit $failed
-      # On main everything is always compiled from nothing: what main keeps never comes from an older build.
+      # In the queue everything is always compiled from nothing: what it keeps never comes from an older build.
       - name: Build the app and the tests
         run: swift build --build-tests $SWIFT_FLAGS
       - name: Keep the build for the pull requests
-        if: steps.kept.outputs.name && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: steps.kept.outputs.name && github.event_name == 'push' && github.ref == 'refs/heads/queue'
         uses: actions/cache/save@v4
         with:
           path: .build

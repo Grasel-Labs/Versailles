@@ -2,12 +2,13 @@ name: CI Windows
 
 # Each external job has its own run. Falling back to GitHub leaves the other jobs alone.
 on:
+  # Nothing reaches main without passing here. The queue pushes the exact commit to this branch, the three systems
+  # test it, and main only moves forward to a commit that passed. So main itself does not run again.
   push:
-    branches: [main]
+    branches: [queue]
   pull_request:
 
-# A newer commit on a pull request cancels the run still going for the older one. Runs on main are never
-# cancelled: each merge keeps its own result.
+# A newer commit on a pull request cancels the run still going for the older one. The queue cancels its own.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -28,7 +29,7 @@ jobs:
         env:
           URL: ${{ secrets.WINDOWS_CI_URL }}
           AUTH: ${{ secrets.WINDOWS_CI_TOKEN }}
-          PR: ${{ github.event.pull_request.number || 'main' }}
+          PR: ${{ github.event.pull_request.number || 'queue' }}
         run: |
           if [[ -z $URL || -z $AUTH ]]; then echo "Desktop not configured"; exit 0; fi
           id="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_SHA"
@@ -105,7 +106,7 @@ jobs:
           curl.exe -sSfL --retry 3 -o $installer https://download.swift.org/swift-6.4.4-release/windows10/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-windows10.exe
           if ((Get-FileHash $installer).Hash -ne 'ead2fd8269437d2fbb993f076f05d04824a93b685f0d290d0cedf4c35a51a525') { throw 'This is not the Swift installer this job expects.' }
           exit (Start-Process $installer -ArgumentList '/quiet', '/norestart' -Wait -PassThru).ExitCode
-      # Only main writes a clean build. Match the image (including the SDK), checkout path, compiler and flags.
+      # Only the queue writes a clean build. Match the image (including the SDK), checkout path, compiler and flags.
       - name: Name the Windows build
         if: runner.os == 'Windows'
         id: kept
@@ -128,7 +129,7 @@ jobs:
         if: runner.os == 'Windows'
         run: scripts\build-windows.cmd build --build-system native --build-tests -j 4
       - name: Save the Windows build for pull requests
-        if: runner.os == 'Windows' && matrix.part == 'desktop' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: runner.os == 'Windows' && matrix.part == 'desktop' && github.event_name == 'push' && github.ref == 'refs/heads/queue'
         uses: actions/cache/save@v4
         with:
           path: .build

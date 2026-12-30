@@ -5,9 +5,8 @@ Set-Location C:\ci\src
 $watch = [Diagnostics.Stopwatch]::StartNew()
 $repo = 'Grasel-Labs/Versailles'
 $scratch = 'C:\ci\cache'
-if ($Ref -eq 'main') {
-    $branch = 'refs/heads/main'
-    $scratch = 'C:\ci\src\.build'
+if ($Ref -eq 'queue') {
+    $branch = 'refs/heads/queue'
 } else {
     $pr = Invoke-RestMethod "https://api.github.com/repos/$repo/pulls/$Ref" -TimeoutSec 15
     # Ids survive a change of owner or name. A deleted fork has no head repository.
