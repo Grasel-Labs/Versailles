@@ -565,8 +565,17 @@ public struct OnboardingStateStore: Sendable {
     }
 
     public func loadIfPresent() throws -> OnboardingState? {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
-        let data = try SecureFileStorage.readData(at: fileURL, errorLabel: "onboarding state")
+        try loadIfPresent(sleep: { Thread.sleep(forTimeInterval: Double($0) / 1000) })
+    }
+
+    func loadIfPresent(sleep: (Int) -> Void) throws -> OnboardingState? {
+        guard let data = try SecureFileStorage.readDataIfPresent(
+            at: fileURL,
+            errorLabel: "onboarding state",
+            sleep: sleep
+        ) else {
+            return nil
+        }
         return try Self.decode(data)
     }
 
