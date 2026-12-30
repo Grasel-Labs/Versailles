@@ -406,7 +406,7 @@ if arguments.contains("--dry-run") {
     exit(0)
 }
 let entries = providers.compactMap(configuration(for:))
-let built = await ProviderFactory(secretStore: EnvironmentSecretStore(), transport: transport, platformFactories: jevFactory)
+let built = await ProviderFactory(secretStore: EnvironmentSecretStore(), transport: transport, platformFactories: jevFactory, screenOutOfReach: nil)
     .build(configuration: ProvidersConfiguration(providers: entries))
 for issue in built.issues {
     print("provider issue: \(issue.providerID.rawValue) \(issue.kind.rawValue)")

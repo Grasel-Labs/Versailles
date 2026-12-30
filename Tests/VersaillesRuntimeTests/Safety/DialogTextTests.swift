@@ -99,4 +99,32 @@ struct DialogTextTests {
             #expect(try await asks(screen("com.example.calculator"), line, said: said), "\(line): another program")
         }
     }
+
+    /// The 800-character cut still applies to the gate and to the dialog's own words; only the comparison after the
+    /// yes stays whole.
+    @Test func aLongDialogIsCutForTheGateAndWholeOnlyForComparison() async throws {
+        let app = Self.finder
+        let button = Self.element("b", .button, "AXButton", "OK", in: "s", app: app)
+        let fromText = Self.element("s", .group, "AXSheet", nil, in: "w", app: app)
+        defer { _ = (button, fromText) }
+        func snapshot(prefix: String) -> AccessibilitySnapshot {
+            var elements = [
+                Self.element("w", .window, "AXWindow", "Documentos", app: app),
+                Self.element("s", .group, "AXSheet", nil, in: "w", app: app),
+                Self.element("t", .staticText, "AXStaticText", nil, in: "s", value: prefix, app: app),
+                Self.element("u", .staticText, "AXStaticText", nil, in: "s", value: "Excluir 1 item para sempre?", app: app),
+                Self.element("b", .button, "AXButton", "OK", in: "s", app: app),
+            ]
+            elements[2] = Self.element("t", .staticText, "AXStaticText", nil, in: "s", value: prefix, app: app)
+            return AccessibilitySnapshot(app: app, windowTitle: "Documentos", elements: elements, capturedAt: Date())
+        }
+        let long = snapshot(prefix: String(repeating: "a ", count: 1500))
+        let short = snapshot(prefix: "Resumo curto")
+        #expect(try await asks(short, "click @b", said: "clica em ok"), "controle: o mesmo fim num diálogo curto é lido")
+        #expect(try await !asks(long, "click @b", said: "clica em ok"), "o portão não lê depois de 800 letras")
+        let longButton = try #require(long.elements.first { $0.id.rawValue == "b" })
+        #expect((DialogText.around(longButton, in: long)?.count ?? 0) <= 800)
+        #expect((DialogText.ownWords(around: longButton, in: long)?.count ?? 0) <= 800)
+        #expect(DialogText.reading(around: longButton, in: long)?.contains("Excluir 1 item para sempre?") == true)
+    }
 }

@@ -663,8 +663,21 @@ struct QuebraGalhoSignInTests {
         #expect(await server.requests.count == 1)
 
         // A refusal that was a stumble of the service: the test in Settings asks again, and commands work once more.
-        _ = await ProviderConnectionTester(secretStore: vault, transport: server).test(.quebraGalho())
+        _ = await ProviderConnectionTester(secretStore: vault, transport: server, configuration: nil).test(.quebraGalho())
         #expect(await server.requests.count == 2)
         #expect(!QuebraGalhoAPI.isRefused(issued))
+    }
+
+    @Test func signingInAndOutDropTheSavedOrigin() async throws {
+        let originRef = SecretRef(name: "origin/\(ref.name)")
+        let origin = try #require(SecretOrigin(url: URL(string: "https://api.quebragalho.dev/v1")!))
+        try await SecretOriginBinding.bind(origin, to: ref, in: vault)
+        let server = DeviceServer([discovery, code, success])
+        _ = try await client(server).signIn(clock: clock) { _ in }
+        #expect(try await vault.secret(for: originRef) == nil)
+        try await SecretOriginBinding.bind(origin, to: ref, in: vault)
+        let out = DeviceServer([discovery, response(204)])
+        _ = try await client(out).signOut()
+        #expect(try await vault.secret(for: originRef) == nil)
     }
 }

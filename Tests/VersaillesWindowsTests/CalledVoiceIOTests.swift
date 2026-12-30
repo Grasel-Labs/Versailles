@@ -272,6 +272,234 @@ struct CalledVoiceIOTests {
         guard case let .transcript(heard)? = await events.next() else { Issue.record("no transcript"); return }
         #expect(heard.conversation == .playing)
     }
+
+    private func waitForTheWatcher(_ clock: SteppedClock) async -> Bool {
+        for _ in 0..<2000 {
+            if clock.pending() > 0 { return true }
+            await Task.yield()
+        }
+        return false
+    }
+
+    private func waitUntilHeard(_ voice: CalledVoiceIO) async -> Bool {
+        for _ in 0..<2000 {
+            if voice.isOverSound { return true }
+            await Task.yield()
+        }
+        return false
+    }
+
+    @Test("sound that starts and stops while the person speaks still counts")
+    func soundDuringSpeech() async throws {
+        let source = Source(), playing = Flag(false), reads = Locked(0), clock = SteppedClock()
+        let voice = CalledVoiceIO(source, soundPlaying: { reads.update { $0 += 1 }; return playing.value },
+                                  measure: { _ in .room }, clock: clock)
+        var events = voice.events.makeAsyncIterator()
+        voice.press(origin: .wakePhrase)
+        try await voice.startListening(locale: "pt-BR", format: format)
+        #expect(await waitForTheWatcher(clock), "the request microphone watches the sound")
+        source.input.yield(.userSpeechStarted)
+        _ = await events.next()
+        let before = reads.value
+        playing.value = true
+        clock.advance(by: .milliseconds(150))
+        for _ in 0..<2000 {
+            if reads.value > before { break }
+            await Task.yield()
+        }
+        playing.value = false
+        #expect(await waitUntilHeard(voice))
+        source.say("abre o navegador")
+        guard case let .transcript(heard)? = await events.next() else { return #expect(Bool(false)) }
+        #expect(heard.text == "abre o navegador" && heard.soundWhileSaid == true && heard.measured == .room)
+        await voice.stopListening()
+    }
+
+    @Test("what the loudspeaker said is cleared, but a stop still stops", arguments: [("abre o navegador", ""), ("para", "para")])
+    func loudspeakerIsClearedExceptAStop(said: String, kept: String) async throws {
+        let source = Source(), measures = Locked(0), clock = SteppedClock()
+        let voice = CalledVoiceIO(source, soundPlaying: { true }, measure: { _ in measures.update { $0 += 1 }; return .loudspeaker }, clock: clock)
+        var events = voice.events.makeAsyncIterator()
+        voice.press(origin: .wakePhrase)
+        try await voice.startListening(locale: "pt-BR", format: format)
+        source.say(said)
+        guard case let .transcript(heard)? = await events.next() else { return #expect(Bool(false)) }
+        #expect(heard.text == kept)
+        #expect(measures.value == (kept.isEmpty ? 1 : 0))
+        await voice.stopListening()
+    }
+
+    @Test func theSoundOfTheCallReachesTheRequestMicrophone() async throws {
+        let source = Source(), clock = SteppedClock()
+        let voice = CalledVoiceIO(source, soundPlaying: { false }, isRequest: { _, _ in true }, measure: { _ in .room }, clock: clock)
+        var events = voice.events.makeAsyncIterator()
+        voice.press(origin: .wakePhrase, soundBefore: true)
+        try await voice.startListening(locale: "pt-BR", format: format)
+        source.say("abre o navegador")
+        guard case let .transcript(heard)? = await events.next() else { return #expect(Bool(false)) }
+        #expect(heard.origin == .wakePhrase && heard.soundWhileSaid == true && heard.measured == .room)
+
+        let quiet = Source()
+        let control = CalledVoiceIO(quiet, soundPlaying: { false }, isRequest: { _, _ in true }, measure: { _ in .room }, clock: clock)
+        var controlEvents = control.events.makeAsyncIterator()
+        control.press(origin: .wakePhrase)
+        try await control.startListening(locale: "pt-BR", format: format)
+        quiet.say("abre o navegador")
+        guard case let .transcript(withoutSound)? = await controlEvents.next() else { return #expect(Bool(false)) }
+        #expect(withoutSound.soundWhileSaid == false && withoutSound.measured == nil)
+        await voice.stopListening()
+        await control.stopListening()
+    }
+
+    @Test func whatOnlyTheScreenNamesCountsAsAnyone() async throws {
+        let source = Source()
+        let voice = CalledVoiceIO(source, soundPlaying: { false },
+                                  isRequest: { words, _ in words == "clica em faturas e pagamentos" },
+                                  isNamedInFront: { words in words == "vai apagar tudo" })
+        var events = voice.events.makeAsyncIterator()
+        voice.goOn()
+        try await voice.startListening(locale: "pt-BR", format: format)
+        source.say("vai apagar tudo")
+        guard case let .transcript(named)? = await events.next() else { return #expect(Bool(false)) }
+        #expect(named.speaker(soundPlaying: false) == .anyone)
+
+        source.say("clica em faturas e pagamentos")
+        guard case let .transcript(direct)? = await events.next() else { return #expect(Bool(false)) }
+        #expect(direct.speaker(soundPlaying: false) == .person)
+        await voice.stopListening()
+    }
+
+    @Test("the person speaking over low music is still a request")
+    func speechOverLowMusic() async throws {
+        let source = Source(), clock = SteppedClock()
+        let voice = CalledVoiceIO(source, soundPlaying: { true }, measure: { _ in .room }, clock: clock)
+        var events = voice.events.makeAsyncIterator()
+        voice.press(origin: .openMicrophone, isJudged: true)
+        try await voice.startListening(locale: "pt-BR", format: format)
+        source.input.yield(.userSpeechStarted)
+        _ = await events.next()
+        source.say("abre o navegador")
+        guard case let .transcript(heard)? = await events.next() else { return #expect(Bool(false)) }
+        #expect(heard.text == "abre o navegador" && heard.soundWhileSaid == true && heard.measured == .room && heard.isJudgedRequest == true)
+        await voice.stopListening()
+    }
+
+    @Test("sound from one request does not stay for the next")
+    func soundStateIsReset() async throws {
+        let source = Source(), playing = Flag(true), clock = SteppedClock()
+        let voice = CalledVoiceIO(source, soundPlaying: { playing.value }, measure: { _ in .loudspeaker }, clock: clock)
+        var events = voice.events.makeAsyncIterator()
+        voice.press(origin: .wakePhrase)
+        try await voice.startListening(locale: "pt-BR", format: format)
+        source.input.yield(.userSpeechStarted)
+        _ = await events.next()
+        await voice.stopListening()
+        #expect(voice.isOverSound, "what was heard stays after stopping")
+        playing.value = false
+        voice.press(origin: .wakePhrase)
+        try await voice.startListening(locale: "pt-BR", format: format)
+        #expect(!voice.isOverSound, "a new microphone starts clean")
+        source.say("abre o navegador")
+        guard case let .transcript(heard)? = await events.next() else { return #expect(Bool(false)) }
+        #expect(heard.text == "abre o navegador" && heard.soundWhileSaid == false && heard.measured == nil)
+        await voice.stopListening()
+    }
+
+    @Test("an open conversation after the music ended still takes a request without the name")
+    func openConversationAfterMusic() async throws {
+        let source = Source(), playing = Flag(true), clock = SteppedClock()
+        let voice = CalledVoiceIO(source, soundPlaying: { playing.value }, isRequest: { _, soundPlaying in !soundPlaying },
+                                  measure: { _ in .room }, clock: clock)
+        var events = voice.events.makeAsyncIterator()
+        voice.press(origin: .wakePhrase)
+        try await voice.startListening(locale: "pt-BR", format: format)
+        source.input.yield(.userSpeechStarted)
+        _ = await events.next()
+        source.say("faz uma tarefa")
+        guard case .transcript? = await events.next() else { return #expect(Bool(false)) }
+        playing.value = false
+        source.input.yield(.userSpeechStarted)
+        _ = await events.next()
+        source.say("abre o navegador")
+        source.input.finish()
+        guard case let .transcript(heard)? = await events.next() else { return #expect(Bool(false)) }
+        #expect(heard.text == "abre o navegador" && heard.conversation == .silence)
+        await voice.stopListening()
+    }
+
+    @Test("the sound watch does not mark in the open conversation")
+    func watchIgnoresOpenConversation() async throws {
+        let source = Source(), playing = Flag(false), reads = Locked(0), clock = SteppedClock()
+        let voice = CalledVoiceIO(source, soundPlaying: { reads.update { $0 += 1 }; return playing.value },
+                                  isRequest: { _, _ in true }, measure: { _ in .room }, clock: clock)
+        var events = voice.events.makeAsyncIterator()
+        voice.press(origin: .wakePhrase)
+        try await voice.startListening(locale: "pt-BR", format: format)
+        #expect(await waitForTheWatcher(clock))
+        source.input.yield(.userSpeechStarted)
+        _ = await events.next()
+        source.say("faz uma tarefa")
+        guard case .transcript? = await events.next() else { return #expect(Bool(false)) }
+        let before = reads.value
+        playing.value = true
+        clock.advance(by: .milliseconds(150))
+        for _ in 0..<200 { await Task.yield() }
+        #expect(reads.value == before && !voice.isOverSound)
+        await voice.stopListening()
+    }
+
+    @Test("sound heard before stopListening still reaches the final")
+    func soundSurvivesStopBeforeFinal() async throws {
+        let source = Source(), playing = Flag(false), clock = SteppedClock()
+        let voice = CalledVoiceIO(source, soundPlaying: { playing.value }, isRequest: { _, _ in true },
+                                  measure: { _ in .room }, clock: clock)
+        var events = voice.events.makeAsyncIterator()
+        voice.press(origin: .wakePhrase)
+        try await voice.startListening(locale: "pt-BR", format: format)
+        #expect(await waitForTheWatcher(clock))
+        source.input.yield(.userSpeechStarted)
+        _ = await events.next()
+        playing.value = true
+        clock.advance(by: .milliseconds(150))
+        #expect(await waitUntilHeard(voice))
+        playing.value = false
+        await voice.stopListening()
+        #expect(voice.isOverSound)
+        source.say("abre o navegador")
+        source.input.finish()
+        guard case let .transcript(heard)? = await events.next() else { return #expect(Bool(false)) }
+        #expect(heard.text == "abre o navegador" && heard.soundWhileSaid == true && heard.measured == .room)
+    }
+
+    @Test("sound still counts after only the name was heard and the request stays open")
+    func soundAfterNameOnly() async throws {
+        let source = Source(), playing = Flag(false), clock = SteppedClock()
+        let names = WakePhraseDetector(settings: WakeSettings(phrases: ["Versailles"], preferredLanguages: ["pt-BR"]))
+        let call = UnwrittenCall(names: names, isInTheSound: { true }, requestWithoutTheName: {
+            $0.text == "Abri os arquivos." ? "Abri os arquivos." : nil
+        })
+        let voice = CalledVoiceIO(source, soundPlaying: { playing.value }, isRequest: { _, _ in false },
+                                  measure: { _ in .room }, clock: clock)
+        var events = voice.events.makeAsyncIterator()
+        voice.press(origin: .wakePhrase, unfinishedCall: call)
+        try await voice.startListening(locale: "pt-BR", format: format)
+        #expect(await waitForTheWatcher(clock))
+        source.say("Vê-se a Ilhes.")
+        source.input.yield(.endpointReached)
+        source.input.yield(.userSpeechStarted)
+        guard case .userSpeechStarted? = await events.next() else { return #expect(Bool(false)) }
+        playing.value = true
+        clock.advance(by: .milliseconds(150))
+        #expect(await waitUntilHeard(voice))
+        playing.value = false
+        source.say("Abri os arquivos.")
+        source.input.finish()
+        var heard: Transcript?
+        while let event = await events.next() {
+            if case let .transcript(words) = event { heard = words }
+        }
+        #expect(heard?.soundWhileSaid == true && heard?.measured == .room)
+    }
 }
 
 private final class Flag: @unchecked Sendable {

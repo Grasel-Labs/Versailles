@@ -451,6 +451,7 @@ extension WindowsSessionAssembly {
             isJudgedRequest: call.isJudgedRequest, wordTimes: call.wordTimes)
         (transcript.measured, transcript.wasRaised) = (call.measured, call.wasRaised)
         transcript.goesOn = call.goesOn
+        transcript.wasNamedOnScreen = call.isNamedOnScreen
         await current.runTurn(transcript: transcript)
         guard currentSession() === current else {
             wake.inDoubt.end(ticket)
@@ -500,6 +501,7 @@ extension WindowsSessionAssembly {
                 isJudgedRequest: call.isJudgedRequest, wordTimes: call.wordTimes)
             (transcript.measured, transcript.wasRaised) = (call.measured, call.wasRaised)
             transcript.goesOn = call.goesOn
+            transcript.wasNamedOnScreen = call.isNamedOnScreen
             transcript.continuesLastAction = call.continuesLastAction
             transcript.isStillBeingSaid = call.isStillBeingSaid
             uiHost?.hideInvocation()
@@ -524,7 +526,8 @@ extension WindowsSessionAssembly {
         let origin: RequestOrigin = isByTheSound ? .openMicrophone : .wakePhrase
         let unfinished = call.isUnfinished ? makeUnwrittenCall(call) : nil
         if let called = stateLock.withLock({ voiceState.called }) { await called.expectVoice(like: call.voiceLevel) }
-        let listens = await stateLock.withLock { voiceState.called }?.press(origin: origin, isJudged: isByTheSound, unfinishedCall: unfinished) {
+        let listens = await stateLock.withLock { voiceState.called }?.press(origin: origin, isJudged: isByTheSound, unfinishedCall: unfinished,
+                                                                           soundBefore: call.soundWhileSaid) {
             await session.beginListening(locale: Self.speechLocale(), cutsARequest: false)
         }
         await requests.cameBack(goesOn: false)

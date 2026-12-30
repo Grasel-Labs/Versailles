@@ -17,11 +17,30 @@ enum ReplacedField {
               // A document never takes over from a field of one line.
               other.role != .textArea || approved.role == .textArea,
               FieldFinder.takesOrdinaryText(other, app: app) else { return false }
-        let isNamesake = !Set(FieldFinder.names(of: approved)).isDisjoint(with: FieldFinder.names(of: other))
+        let approvedNames = names(of: approved), otherNames = names(of: other)
+        let isNamesake = !approvedNames.isDisjoint(with: otherNames)
+        let bothSearch = FieldFinder.isSearch(approved) && FieldFinder.isSearch(other)
+        let bothUnnamed = approvedNames.isEmpty && otherNames.isEmpty
+        let isSameType = approved.role == other.role
+        let isInPlace = covers(approved.frame, other.frame)
+        // The same purpose: both search in the same place, the same name, label or hint, or both unnamed of
+        // one type in one place. A search field elsewhere with another name is not the one asked for.
+        guard byName || isInPlace else { return false }
         // The next page of a form may have the amount where the message was.
         if ConfirmationCategoryPolicy.isPaymentDetail(other), !isNamesake { return false }
-        if covers(approved.frame, other.frame) { return true }
-        return byName && isNamesake
+        if isNamesake { return true }
+        if isInPlace, bothSearch { return true }
+        return isInPlace && bothUnnamed && isSameType
+    }
+
+    /// The names a field answers to: title, label, placeholder and help, normalized as `FieldFinder` does.
+    private static func names(of field: ScreenElement) -> Set<String> {
+        var all = Set(FieldFinder.names(of: field))
+        if let help = field.help {
+            let name = FieldTypingRequest.normalizedName(help)
+            if !name.isEmpty { all.insert(name) }
+        }
+        return all
     }
 
     /// Whether `text` is in `field`, letters and digits only (`WrittenTextCheck`).

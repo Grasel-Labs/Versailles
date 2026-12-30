@@ -215,7 +215,7 @@ struct AnswerParsingTests {
 
     @Test func aLetterCutBetweenPiecesIsNeverShownBroken() {
         var core = PlannerStreamCore(snapshot: RoutingFixtures.snapshot(named: "mail-compose-pt")!, snapshotGeneration: 1,
-                                     configuration: StreamingPlanParserConfiguration())
+                                     configuration: StreamingPlanParserConfiguration(), screenInRequest: false)
         for character in "answer \"é ção 👩‍💻 fim\"" {
             for step in core.append(String(character)).steps {
                 if case let .answering(answer) = step { #expect(!answer.text.contains("\u{FFFD}")) }

@@ -113,7 +113,7 @@ enum PermanentErasure {
             // "Exclui o projeto" ends in the key that deletes the selected item.
             if let role = target.element?.role, textRoles.contains(role) {
                 // Return in a field presses the default button of its window; in a search field it searches.
-                return combo.key != "space" && !SafetyTextAnalysis.isSearchField(target.element)
+                return combo.key != "space" && !target.isInASearchField
                     && RequestIntent(requestText).asksToEraseForGood
             }
         default:

@@ -318,12 +318,60 @@ struct QuestionNamesWhoAndWhatTests {
     func watched() throws {
         func watched(_ screen: StepScreen, _ id: String) throws -> [String] {
             let snapshot = screen.snapshot, target = try #require(snapshot.elements.first { $0.id.rawValue == id })
-            return StepSurroundingsReader.fieldsSent(by: ActionStep(id: UUID(), action: .on(id), origin: .planner), from: target, in: snapshot).map(\.id.rawValue)
+            return StepSurroundingsReader.fieldsSent(by: ActionStep(id: UUID(), action: .on(id), origin: .planner), from: target, flows: screen.flows, in: snapshot).map(\.id.rawValue)
         }
         for id in ["send", "box"] {
             #expect(try watched(Self.chat(), id) == ["box", "header"], "\(id)")
             #expect(try watched(Self.chat(title: "Lívia", header: nil), id) == ["box", "row1"], "\(id)")
             #expect(try watched(Self.chat(header: nil), id) == ["box"], "\(id)")
+        }
+    }
+
+
+    /// What is watched after the yes: every composer field, the conversation header and attachments.
+    @Test("all fields of the composer, the conversation header and attachments are watched")
+    func watchedAllFieldsAndHeaderAndAttachments() throws {
+        let papo = AppRef(bundleID: "com.example.papo", name: "Papo", pid: 8)
+        let list = StepScreen.group("list", "AXTable", frame: Rect(x: 0, y: 60, width: 300, height: 500), [
+            StepScreen.group("row0", "AXRow", frame: Rect(x: 0, y: 60, width: 300, height: 50), [
+                StepScreen.text("name0", "Ana", at: 10, 70).with { $0.frame.size.width = 200 },
+            ]).with { $0.isSelected = true },
+        ])
+        let chat = StepScreen(app: papo, title: "Papo", nodes: [
+            list,
+            StepScreen.Node(id: "header", role: .other, raw: "AXHeading", name: "Ana", frame: Rect(x: 320, y: 10, width: 400, height: 30)),
+            StepScreen.box("box", "Reply", "Oi", at: 320, 600, width: 500).with { $0.isFocused = true },
+            StepScreen.button("send", "Enviar", at: 830, 600),
+        ])
+        let chatSnap = chat.snapshot
+        let chatSend = try #require(chatSnap.elements.first { $0.id.rawValue == "send" })
+        let chatFields = StepSurroundingsReader.fieldsSent(
+            by: ActionStep(id: UUID(), action: .on("send"), origin: .planner), from: chatSend, flows: [.messaging], in: chatSnap
+        ).map(\.id.rawValue)
+        #expect(chatFields.contains("box") && (chatFields.contains("row0") || chatFields.contains("header")), "\(chatFields)")
+
+        let mailApp = AppRef(bundleID: "com.example.correio", name: "Correio", pid: 9)
+        let attachment = StepScreen.group("anexo", "AXGroup", frame: Rect(x: 100, y: 520, width: 400, height: 40), [
+            StepScreen.text("file", "contrato.pdf", at: 110, 530),
+            StepScreen.button("remove", "Remover anexo", at: 420, 530),
+        ])
+        let composer = StepScreen(app: mailApp, title: "Nova mensagem", nodes: [
+            StepScreen.line("from", "De", "eu@example.invalid", at: 100, 100),
+            StepScreen.line("to", "Para", "ana@example.invalid", at: 100, 140),
+            StepScreen.line("cc", "CC", "bia@example.invalid", at: 100, 180),
+            StepScreen.line("bcc", "BCC", "caio@example.invalid", at: 100, 220),
+            StepScreen.line("subject", "Assunto", "Reunião", at: 100, 260),
+            StepScreen.box("body", "Corpo", "Texto do e-mail", at: 100, 320, width: 500, height: 150),
+            attachment,
+            StepScreen.button("send", "Enviar", at: 100, 650),
+        ])
+        let mailSnap = composer.snapshot
+        let mailSend = try #require(mailSnap.elements.first { $0.id.rawValue == "send" })
+        let mailFields = StepSurroundingsReader.fieldsSent(
+            by: ActionStep(id: UUID(), action: .on("send"), origin: .planner), from: mailSend, flows: [], in: mailSnap
+        ).map(\.id.rawValue)
+        for id in ["from", "to", "cc", "bcc", "subject", "body", "anexo", "file", "remove"] {
+            #expect(mailFields.contains(id), "missing \(id) in \(mailFields)")
         }
     }
 

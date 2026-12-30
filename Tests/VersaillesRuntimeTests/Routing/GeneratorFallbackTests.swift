@@ -59,8 +59,8 @@ struct GeneratorFallbackTests {
         for (name, value) in extraSecrets { secrets[SecretRef(name: name)] = Secret(value) }
         let factory = ProviderFactory(
             secretStore: InMemorySecretStore(secrets: secrets), transport: MockHTTPTransport(),
-            platformFactories: PlatformProviderFactories(makeJev: { _, _, _ in FakeDecisionProvider() })
-        )
+            platformFactories: PlatformProviderFactories(makeJev: { _, _, _ in FakeDecisionProvider() }),
+            screenOutOfReach: nil)
         return await factory.build(configuration: configuration).registry
     }
 

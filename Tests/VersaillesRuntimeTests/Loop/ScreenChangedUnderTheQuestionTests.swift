@@ -130,4 +130,87 @@ struct ScreenChangedUnderTheQuestionTests {
         let asked = Self.conversation(with: "Ana Luz", "Já chego"), now = Self.conversation(with: "Ana Luz", "Já chego, e levo o bolo")
         #expect(await stepsDone(.pressing("cmd+w"), askedOn: asked, answeredOn: now, isWatched: false) == (1, 1))
     }
+
+    /// A heavier evaluation, or another attachment or extra field, is not what the first yes covered.
+    private func escalatedRun(escalate: Bool) async -> (questions: Int, evaluations: Int, steps: Int) {
+        let time = ManualTimeSource()
+        let first = Self.conversation(with: "Ana Luz", "Já chego")
+        let second = Self.conversation(with: "Ana Luz", "Já chego").with { $0.title = "Ana Luz — nova mensagem" }
+        let firstRead = Self.reading(of: first), secondRead = Self.reading(of: second)
+        let executor = FakeStepExecutor(), overlay = LoopFakeOverlay(confirmationBehavior: .hang)
+        let observer = FakeObserver(snapshot: first.snapshot, reobserveHandler: { _, _ in secondRead })
+        await observer.setObservation(firstRead)
+        await observer.answerFields()
+        let count = PortableLock(initialState: 0)
+        let gate = FakeStepGate { step, _ in
+            let n = count.withLock { $0 += 1; return $0 }
+            let summary = "Enviar “Já chego” para Ana Luz?"
+            let first = SafetyEvaluation(verdict: .confirm, risk: .medium, reasons: [.send], summary: summary,
+                                         requiresPhysicalConfirmation: false, voiceConfirmationAllowed: true, sessionRememberAllowed: false)
+            let second = escalate
+                ? SafetyEvaluation(verdict: .confirm, risk: .high, reasons: [.send, .injectionObserved], summary: summary,
+                                   requiresPhysicalConfirmation: true, voiceConfirmationAllowed: false, sessionRememberAllowed: false)
+                : first
+            let evaluation = n == 1 ? first : second
+            let request = ConfirmationRequest(id: UUID(), summary: summary, risk: evaluation.risk, step: step, expiresAt: Date().addingTimeInterval(600))
+            return .confirm(request: request, evaluation: evaluation, voiceConfirmationAllowed: evaluation.voiceConfirmationAllowed)
+        }
+        let coordinator = SessionCoordinator(
+            dependencies: .init(
+                router: FakeTurnRouter { _, _ in .planner(stream: makePlannedStream([.action(LoopTestFixtures.step(.pressing("return"))), .control(.done)])) },
+                gate: gate, executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
+                gateContextEnrichmentProvider: Enrichment(), mediaPlayback: SilentMac()),
+            configuration: SessionCoordinatorConfiguration(), timeSource: time.source)
+        var said = LoopTestFixtures.transcript("envia a mensagem")
+        said.origin = .wakePhrase
+        said.soundWhileSaid = false
+        let turn = Task { await coordinator.runTurn(transcript: said) }
+        #expect(await waitUntil {
+            guard await overlay.confirmationRequests.count >= 1 else { return false }
+            return await !observer.fieldsWatched.isEmpty
+        })
+        await observer.setSnapshot(second.snapshot)
+        if let id = await overlay.confirmationRequests.first?.id { await coordinator.resolveConfirmation(id: id, approved: true) }
+        _ = await waitUntil {
+            if await overlay.confirmationRequests.count >= 2 { return true }
+            if await !executor.executedSteps.isEmpty { return true }
+            if await coordinator.state == .idle { return true }
+            return false
+        }
+        let observed = (await overlay.confirmationRequests.count, count.withLock { $0 }, await executor.executedSteps.count)
+        await coordinator.stop()
+        await turn.value
+        return observed
+    }
+
+    @Test("an evaluation heavier than the one answered asks again")
+    func heavierEvaluationAsksAgain() async {
+        let bug = await escalatedRun(escalate: true)
+        let control = await escalatedRun(escalate: false)
+        #expect(control == (1, 2, 1), "\(control)")
+        #expect(bug == (2, 2, 0), "\(bug)")
+    }
+
+    private static func withExtras(attachment name: String? = nil, note: String? = nil) -> StepScreen {
+        var kids = Self.conversation(with: "Ana Luz", "Já chego").nodes
+        if let name {
+            kids.append(StepScreen.group("file", "AXGroup", frame: Rect(x: 320, y: 550, width: 300, height: 30), [
+                StepScreen.text("filename", name, at: 330, 555), StepScreen.button("remove", "Remover anexo", at: 560, 555),
+            ]))
+        }
+        if let note { kids.append(StepScreen.line("note", "Nota", note, at: 650, 550)) }
+        return StepScreen(app: StepScreen.messages, title: "Ana Luz", nodes: kids, flows: [.messaging])
+    }
+
+    @Test("swapping an attachment or an extra field asks again")
+    func swappedExtrasAskAgain() async {
+        let attachment = await stepsDone(.pressing("return"), askedOn: Self.withExtras(attachment: "contrato.pdf"), answeredOn: Self.withExtras(attachment: "foto.png"))
+        #expect(attachment.steps == 0 && attachment.questions == 2, "\(attachment)")
+        let note = await stepsDone(.pressing("return"), askedOn: Self.withExtras(note: "primeiro"), answeredOn: Self.withExtras(note: "segundo"))
+        #expect(note.steps == 0 && note.questions == 2, "\(note)")
+        // Control: the same attachment and note still take one yes.
+        let same = await stepsDone(.pressing("return"), askedOn: Self.withExtras(attachment: "contrato.pdf", note: "primeiro"),
+                                   answeredOn: Self.withExtras(attachment: "contrato.pdf", note: "primeiro"))
+        #expect(same.steps == 1 && same.questions == 1, "\(same)")
+    }
 }

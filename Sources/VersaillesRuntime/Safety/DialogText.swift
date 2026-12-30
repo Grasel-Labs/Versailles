@@ -4,11 +4,53 @@ import VersaillesCore
 /// The words of the dialog a step answers: the sheet, the alert or the popover around its target, or the one open in front
 /// when the target is outside every dialog's tree (a key, or a reader that lost the parents).
 enum DialogText {
-    /// A dialog asks in a few lines; past this it is a whole panel.
+    /// A dialog asks in a few lines; past this it is a whole panel, and the gate only reads its beginning.
     private static let limit = 800
 
     static func around(_ element: ScreenElement?, in snapshot: AccessibilitySnapshot) -> String? {
         dialog(around: element, in: snapshot) { $0.role == .staticText }.flatMap { found in words(of: [found.itself] + found.inside.map(\.item)) }
+    }
+
+    /// Everything the dialog says and holds, for telling one reading from another: the whole text, without the
+    /// 800-character cut kept for showing it, and the state of its controls. Focus, position and a progress
+    /// indicator are left out: they change while the person answers and ask nothing new.
+    static func reading(around element: ScreenElement?, in snapshot: AccessibilitySnapshot) -> String? {
+        dialog(around: element, in: snapshot) { !isTransient($0) }.flatMap { found in
+            readingWords(of: [found.itself] + found.inside.map(\.item))
+        }
+    }
+
+    private static let transientRoles: Set<String> = [
+        "axprogressindicator", "axbusyindicator", "axprogressbar",
+        "axscrollbar", "scrollbar", "axscroller", "axvalueindicator", "valueindicator",
+    ]
+
+    private static func isTransient(_ element: ScreenElement) -> Bool {
+        let raw = element.rawRole.lowercased(), subrole = (element.subrole ?? "").lowercased()
+        return transientRoles.contains(raw) || transientRoles.contains(subrole)
+    }
+
+    private static func readingWords(of elements: [ScreenElement]) -> String? {
+        var parts: [String] = [], seen = Set<String>()
+        func add(_ text: String) { if !text.isEmpty && seen.insert(text).inserted { parts.append(text) } }
+        for item in elements where !isTransient(item) {
+            let said = [item.title, item.label, item.value, item.placeholder, item.help].compactMap { $0 }.filter { !$0.isEmpty }
+            switch item.role {
+            case .staticText:
+                for text in said { add(text) }
+            case .checkbox, .radio, .popUpButton, .comboBox, .textField, .textArea, .link, .list, .row, .cell, .menuItem, .slider:
+                var state: [String] = []
+                if let value = item.value, !value.isEmpty { state.append(value) }
+                if [.checkbox, .radio, .list, .row, .cell].contains(item.role) {
+                    state.append(item.isSelected ? "selected" : "unselected")
+                }
+                add("\(item.role.rawValue)[\(said.joined(separator: " | "))]{\(state.joined(separator: ","))}")
+            default:
+                for text in said { add(text) }
+            }
+        }
+        let text = parts.joined(separator: "\n")
+        return text.isEmpty ? nil : text
     }
 
     /// What that dialog says by itself: not what people wrote, which a page puts in a field, a post, a list or a log, nor the names of

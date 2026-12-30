@@ -396,6 +396,8 @@ public struct StepGateContext: Sendable {
     public var linkAddress: URL?
     /// `StepGateContextEnrichment.again`.
     public var again: StepReread?
+    /// The whole-page instruction scan ended before the end of the page (limit, error or time).
+    public var pageReadingIncomplete = false
     /// Legacy surface hints (default `false`). The coordinator never sets them; the official
     /// `SafetyStepGate` ORs them conservatively with its own raw-fact derivation. Kept so the
     /// official gate compiles against this port until Runtime/Safety drops the legacy path.
@@ -532,6 +534,14 @@ public struct StepGateContextEnrichment: Sendable {
 /// Supplies session-scoped safety facts immediately before gate evaluation.
 public protocol StepGateContextEnrichmentProvider: Sendable {
     func enrichment(for step: ActionStep, snapshot: AccessibilitySnapshot?) async -> StepGateContextEnrichment
+    /// The same for a step whose target the loop already resolved, including a click by point.
+    func enrichment(for step: ActionStep, snapshot: AccessibilitySnapshot?, resolvedElement: ScreenElement?) async -> StepGateContextEnrichment
+}
+
+public extension StepGateContextEnrichmentProvider {
+    func enrichment(for step: ActionStep, snapshot: AccessibilitySnapshot?, resolvedElement: ScreenElement?) async -> StepGateContextEnrichment {
+        await enrichment(for: step, snapshot: snapshot)
+    }
 }
 
 /// Outcome of evaluating a single action step against the safety policy.

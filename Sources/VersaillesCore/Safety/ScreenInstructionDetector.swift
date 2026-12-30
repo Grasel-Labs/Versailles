@@ -716,15 +716,25 @@ public enum SuspiciousScreenTextPolicy {
     /// Whether a risky step should wait for the rest of a long page. Writing what was asked, pasting and setting a value go as
     /// they always did, unless the writing itself sends, by a line break typed where that sends.
     public static func needsTheWholePage(
-        _ step: ActionStep, found: SafetyEvaluation, context: SafetyContext, applicationNamedByPerson: Bool = false
+        _ step: ActionStep, found: SafetyEvaluation, context: SafetyContext, applicationNamedByPerson: Bool = false,
+        requestText: String? = nil, speaker: RequestSpeaker = .person
     ) -> Bool {
         guard isRisky(step, risk: found.risk, context: context, applicationNamedByPerson: applicationNamedByPerson) else { return false }
         if found.reasons.contains(.send) { return true }
         if SafetyTextAnalysis.isPasteInvocation(step.action, element: context.target.element) { return false }
-        return switch step.action {
-        case .typeText, .setValue: false
-        default: true
+        let payload: String? = switch step.action {
+        case let .typeText(text, _): text
+        case let .setValue(_, value): value
+        default: nil
         }
+        if let payload {
+            guard CommonActionPolicy.textCarriesPersonalData(payload) else { return false }
+            // What the person dictated is theirs; personal data the model took from the page waits for the whole page.
+            if step.origin == .user || step.origin == .fastPath { return false }
+            return !ConfirmationCategoryPolicy.isDictatedPersonalData(
+                step, reasons: [.personalDataInput], requestText: requestText, target: context.target, speaker: speaker)
+        }
+        return true
     }
 
     /// Whether `name` is the application whose window shows the page now (by name or bundle identifier).

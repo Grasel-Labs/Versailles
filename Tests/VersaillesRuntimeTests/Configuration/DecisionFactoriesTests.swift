@@ -15,7 +15,7 @@ struct DecisionFactoriesTests {
         entry.limits = ProviderLimits(maxQuestions: 3, contextTokens: 9_000, timeoutSeconds: 4)
         let secrets = InMemorySecretStore(), transport = MockHTTPTransport()
         try await secrets.setSecret(Secret("chave-inventada"), for: #require(entry.secretRef))
-        let built = await ProviderFactory(secretStore: secrets, transport: transport, platformFactories: .decisions)
+        let built = await ProviderFactory(secretStore: secrets, transport: transport, platformFactories: .decisions, screenOutOfReach: nil)
             .build(configuration: ProvidersConfiguration(providers: [entry]))
         #expect(built.issues.isEmpty)
 

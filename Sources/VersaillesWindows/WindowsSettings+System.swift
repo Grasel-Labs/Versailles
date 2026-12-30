@@ -81,8 +81,14 @@ extension WindowsSettings {
             reportVoice: { await assembly.voiceForFailureReport() },
             reportSender: sender,
             setupFinished: { assembly.historySites.setupFinished() },
-            test: { await ProviderConnectionTester(secretStore: assembly.secrets, transport: transport).test($0) },
-            testPaid: { await ProviderConnectionTester(secretStore: assembly.secrets, transport: transport).testJevWithRealCall($0) }),
+            test: { entry, configuration in
+                await ProviderConnectionTester(secretStore: assembly.secrets, transport: transport,
+                                               configuration: configuration).test(entry)
+            },
+            testPaid: { entry, configuration in
+                await ProviderConnectionTester(secretStore: assembly.secrets, transport: transport,
+                                               configuration: configuration).testJevWithRealCall(entry)
+            }),
                   transport: transport)
     }
 

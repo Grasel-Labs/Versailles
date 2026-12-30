@@ -76,7 +76,7 @@ public enum AbsoluteBlockDetector {
             }
         }
 
-        if target.sensitiveFlows.contains(.authentication), isAuthenticationApproval(action, elementText: elementText) {
+        if target.sensitiveFlows.contains(.authentication), isAuthenticationApproval(action, element: target.element, elementText: elementText) {
             reasons.append(.authenticationApproval)
         }
 
@@ -200,13 +200,16 @@ public enum AbsoluteBlockDetector {
         }
     }
 
-    private static func isAuthenticationApproval(_ action: Action, elementText: String) -> Bool {
+    private static func isAuthenticationApproval(_ action: Action, element: ScreenElement?, elementText: String) -> Bool {
         let approvalText = [
             "approve", "aprovar", "allow", "permitir", "yes", "sim", "it was me", "fui eu",
             "sign in", "entrar", "log in", "login", "passkey", "unlock", "desbloquear", "continue", "continuar",
         ]
         let rejectionText = ["cancel", "cancelar", "deny", "negar", "not now", "agora nao", "don't", "nao"]
-        if rejectionText.contains(where: { elementText.contains($0) }) {
+        // Only the button's own name (title or label, or value if unnamed) can decline, matched by whole words.
+        let names = [element?.title, element?.label].compactMap { $0 }.filter { !$0.isEmpty }
+        let primaryText = SafetyTextAnalysis.normalized((names.isEmpty ? [element?.value].compactMap { $0 } : names).joined(separator: " "))
+        if SafetyTextAnalysis.containsAnyTerm(primaryText, rejectionText) {
             return false
         }
         guard approvalText.contains(where: { elementText.contains($0) }) else { return false }
@@ -226,7 +229,8 @@ public enum AbsoluteBlockDetector {
         if case let .press(combo) = action, SafetyTextAnalysis.isCopy(combo) || SafetyTextAnalysis.isCut(combo) {
             return true
         }
-        if case let .performElementAction(_, name) = action, ["axcut", "cut", "cut:"].contains(SafetyTextAnalysis.normalized(name)) {
+        if case let .performElementAction(_, name) = action,
+           ["axcut", "cut", "cut:", "axcopy", "copy", "copy:"].contains(SafetyTextAnalysis.normalized(name)) {
             return true
         }
         let copyLike = SafetyTextAnalysis.isCutControl(element)
@@ -245,27 +249,181 @@ public enum AbsoluteBlockDetector {
         }
     }
 
-    /// Returns absolute-block reasons for one normalized shell line.
+    /// Returns absolute-block reasons across all logical shell lines.
     static func shellAbsoluteBlockReasons(_ command: String, on system: HostSystem = .current) -> [SafetyReason] {
-        var readings = [command]
-        // A terminal of Windows separates folders with "\", which escapes a letter in the others, and escapes one with "^".
-        if system == .windows { readings.append(command.replacingOccurrences(of: "\\", with: "/").replacingOccurrences(of: "^", with: "")) }
-        readings = readings.map(SafetyTextAnalysis.normalizedShell).filter { !$0.isEmpty }
+        var lines = logicalShellLines(command, on: system, stripComments: true)
+        // Interactive zsh does not treat `#` as a comment, and Windows `cmd` does not treat `'` as a quote.
+        let alternate = system != .windows
+            ? logicalShellLines(command, on: system, stripComments: false)
+            : logicalShellLines(command, on: system, allowSingleQuote: false)
+        var seen = Set(lines)
+        for line in alternate where seen.insert(line).inserted {
+            lines.append(line)
+        }
         var reasons: [SafetyReason] = []
+        for line in lines {
+            var readings = [line]
+            // A terminal of Windows separates folders with "\", which escapes a letter in the others, and escapes one with "^".
+            if system == .windows { readings.append(line.replacingOccurrences(of: "\\", with: "/").replacingOccurrences(of: "^", with: "")) }
+            readings = readings.map(SafetyTextAnalysis.normalizedShell).filter { !$0.isEmpty }
+            if readings.contains(where: { isRemoteCodeExecution($0, on: system) }) {
+                reasons.append(.remoteCodeExecution)
+            }
+            if readings.contains(where: { isSecretExtraction($0, on: system) }) {
+                reasons.append(.secretExfiltration)
+            }
+            if readings.contains(where: { isSecurityTampering($0, on: system) }) {
+                reasons.append(.securityTampering)
+            }
+            if readings.contains(where: { isCatastrophicDestruction($0, on: system) }) {
+                reasons.append(.catastrophicDestruction)
+            }
+        }
+        return SafetyEvaluation.uniqued(reasons)
+    }
 
-        if readings.contains(where: { isRemoteCodeExecution($0, on: system) }) {
-            reasons.append(.remoteCodeExecution)
+    /// Splits shell text into logical commands across line breaks while folding continuations,
+    /// keeping multiline quoted strings on their opening command, and skipping here-doc bodies.
+    private static func logicalShellLines(
+        _ text: String, on system: HostSystem, stripComments: Bool = true, allowSingleQuote: Bool = true
+    ) -> [String] {
+        let physicalLines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+        var result: [String] = []
+        var current = ""
+        var quote: Character?
+        var pendingHereDocs: [(delimiter: String, stripTabs: Bool, isInterpreter: Bool, skipped: [String])] = []
+        var arithmeticDepth = 0
+
+        for rawLine in physicalLines {
+            if current.isEmpty, quote == nil, !pendingHereDocs.isEmpty {
+                let expected = pendingHereDocs[0]
+                let candidate = expected.stripTabs ? String(rawLine.drop { $0 == "\t" }) : rawLine
+                if candidate == expected.delimiter {
+                    pendingHereDocs.removeFirst()
+                    continue
+                }
+                if !expected.isInterpreter {
+                    pendingHereDocs[0].skipped.append(rawLine)
+                    continue
+                }
+            }
+
+            let chars = Array(rawLine)
+            var index = 0
+            var escaped = false
+            while index < chars.count {
+                let char = chars[index]
+                if escaped {
+                    current.append(char)
+                    escaped = false
+                    index += 1
+                    continue
+                }
+                if let active = quote {
+                    if active == "\"" && ((system != .windows && char == "\\") || (system == .windows && char == "`")) {
+                        escaped = true
+                    } else {
+                        current.append(char)
+                        if char == active { quote = nil }
+                    }
+                    index += 1
+                    continue
+                }
+                if stripComments && system != .windows && char == "#" && (index == 0 || chars[index - 1].isWhitespace) {
+                    break
+                }
+                if (allowSingleQuote && char == "'") || char == "\"" {
+                    quote = char
+                    current.append(char)
+                    index += 1
+                    continue
+                }
+                if (system != .windows && char == "\\") || (system == .windows && (char == "^" || char == "`")) {
+                    escaped = true
+                    index += 1
+                    continue
+                }
+                if system != .windows {
+                    if char == "(", index + 1 < chars.count, chars[index + 1] == "(" {
+                        arithmeticDepth += 1
+                        current.append("((")
+                        index += 2
+                        continue
+                    }
+                    if arithmeticDepth > 0, char == ")", index + 1 < chars.count, chars[index + 1] == ")" {
+                        arithmeticDepth -= 1
+                        current.append("))")
+                        index += 2
+                        continue
+                    }
+                    if char == "<", index + 1 < chars.count, chars[index + 1] == "<",
+                       index + 2 >= chars.count || chars[index + 2] != "<" {
+                        if arithmeticDepth == 0, let hereDoc = parseHereDoc(in: chars, from: index + 2) {
+                            let segmentStart = current.lastIndex(where: { ";|&".contains($0) }).map { current.index(after: $0) } ?? current.startIndex
+                            let leadingTokens = SafetyTextAnalysis.shellTokens(String(current[segmentStart...]))
+                            let targetShells = system == .linux ? shells.union(["dash", "ash", "ksh", "fish"]) : shells
+                            let isInterpreter = invokesShellDirectly(leadingTokens, named: targetShells, on: system, processSubstitution: true)
+                            pendingHereDocs.append((hereDoc.delimiter, hereDoc.stripTabs, isInterpreter, []))
+                        }
+                        current.append("<<")
+                        index += 2
+                        continue
+                    }
+                }
+                current.append(char)
+                index += 1
+            }
+
+            if quote != nil {
+                if !escaped { current.append(" ") }
+                continue
+            }
+            if escaped { continue }
+            let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { result.append(trimmed) }
+            current = ""
+            arithmeticDepth = 0
         }
-        if readings.contains(where: { isSecretExtraction($0, on: system) }) {
-            reasons.append(.secretExfiltration)
+
+        let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { result.append(trimmed) }
+        // If a here-doc delimiter never closed before EOF, replay its skipped lines as commands.
+        let unclosed = pendingHereDocs.flatMap(\.skipped)
+        if !unclosed.isEmpty {
+            result.append(contentsOf: logicalShellLines(
+                unclosed.joined(separator: "\n"), on: system, stripComments: stripComments, allowSingleQuote: allowSingleQuote
+            ))
         }
-        if readings.contains(where: { isSecurityTampering($0, on: system) }) {
-            reasons.append(.securityTampering)
+        return result
+    }
+
+    private static func parseHereDoc(in chars: [Character], from start: Int) -> (delimiter: String, stripTabs: Bool)? {
+        var index = start
+        var stripTabs = false
+        if index < chars.count, chars[index] == "-" {
+            stripTabs = true
+            index += 1
         }
-        if readings.contains(where: { isCatastrophicDestruction($0, on: system) }) {
-            reasons.append(.catastrophicDestruction)
+        while index < chars.count, chars[index] == " " || chars[index] == "\t" { index += 1 }
+        var delimiter = ""
+        var quote: Character?
+        while index < chars.count {
+            let char = chars[index]
+            if let active = quote {
+                if char == active { quote = nil } else { delimiter.append(char) }
+            } else if char == "'" || char == "\"" {
+                quote = char
+            } else if char == "\\" {
+                index += 1
+                if index < chars.count { delimiter.append(chars[index]) }
+            } else if char.isWhitespace || ";|&<>()".contains(char) {
+                break
+            } else {
+                delimiter.append(char)
+            }
+            index += 1
         }
-        return reasons
+        return delimiter.isEmpty ? nil : (delimiter, stripTabs)
     }
 
     /// Programs that take something away for good, end what is running or change the system.
@@ -284,9 +442,173 @@ public enum AbsoluteBlockDetector {
     private static let runningAnother: Set<String> =
         ["nice", "time", "timeout", "caffeinate", "watch", "stdbuf", "setsid", "ionice", "powershell", "pwsh"]
 
+    /// Programs that always fetch or run packages from a registry.
+    static let packageRunners: Set<String> = ["npx", "pnpx", "bunx", "uvx", "pipx"]
+
+    /// Whether any invocation in `command` installs, fetches, or runs a package from a registry.
+    static func hasPackageInstall(in command: String, on system: HostSystem = .current) -> Bool {
+        if invocations(in: command, on: system).contains(where: { installsPackages($0.0, $0.1) }) {
+            return true
+        }
+        guard command.contains("\\") || command.contains("\"") || command.contains("'") else { return false }
+        return rawShellSegmentTokens(command)
+            .compactMap { executableInvocation(of: $0, on: system) }
+            .contains { installsPackages($0.0, $0.1) }
+    }
+
     /// One line of a shell that loses nothing and installs nothing: what may be pasted into a terminal with nobody reading it.
     public static func isHarmlessShellLine(_ text: String, on system: HostSystem = .current) -> Bool {
-        !text.contains(where: \.isNewline) && !cannotBeUndone(text, on: system) && !SafetyTextAnalysis.normalizedShell(text).contains("install")
+        !text.contains(where: \.isNewline) && !cannotBeUndone(text, on: system)
+            && !SafetyTextAnalysis.shellTokens(text).contains { $0 != "--no-install" && $0.contains("install") }
+            && !pipelineInvokesShell(text, named: shells.union(powerShells).union(["dash", "ash", "ksh", "fish"]), on: system)
+            && !hasPackageInstall(in: text, on: system)
+    }
+
+    private static let npmOptions: Set<String> = [
+        "--prefix", "-c", "--registry", "--cache", "--loglevel", "--userconfig", "--workspace", "-w", "--scope",
+    ]
+    private static let npxOptions: Set<String> = npmOptions.union(["-p", "--package"])
+
+    private static func installsPackages(_ executable: String, _ arguments: [String], depth: Int = 0) -> Bool {
+        if packageRunners.contains(executable) {
+            if executable == "npx" {
+                return !(hasNoInstallFlag(in: arguments, valueOptions: npxOptions)
+                    && !hasYesFlag(in: arguments, valueOptions: npxOptions))
+            }
+            return true
+        }
+        if runningAnother.contains(executable), depth < 3 {
+            return arguments.indices.contains {
+                installsPackages(executableName(arguments[$0]), Array(arguments.dropFirst($0 + 1)), depth: depth + 1)
+            }
+        }
+        if isVersioned(executable, prefix: "pip") {
+            return subcommand(in: arguments, valueOptions: ["--index-url", "-i", "--extra-index-url", "--find-links", "-f", "--target", "-t", "--python", "--proxy", "--timeout"])
+                .map { ["download", "wheel"].contains($0) } == true
+        }
+        if isVersioned(executable, prefix: "python") || executable == "py" {
+            guard let moduleIndex = arguments.firstIndex(where: { $0 == "-m" || ($0.hasPrefix("-m") && $0.count > 2) }) else {
+                return false
+            }
+            let flag = arguments[moduleIndex]
+            let module: String
+            let rest: [String]
+            if flag == "-m" {
+                guard moduleIndex + 1 < arguments.count else { return false }
+                module = arguments[moduleIndex + 1]
+                rest = Array(arguments.dropFirst(moduleIndex + 2))
+            } else {
+                module = String(flag.dropFirst(2))
+                rest = Array(arguments.dropFirst(moduleIndex + 1))
+            }
+            return installsPackages(executableName(module), rest, depth: depth + 1)
+        }
+        return switch executable {
+        case "npm":
+            subcommandIndex(in: arguments, valueOptions: npmOptions).map { index in
+                let sub = arguments[index]
+                let rest = Array(arguments.dropFirst(index + 1))
+                if sub == "init" {
+                    return subcommand(in: rest, valueOptions: npmOptions) != nil
+                }
+                if sub == "exec" {
+                    let noInstall = (hasNoInstallFlag(in: arguments, valueOptions: npmOptions)
+                        || hasNoInstallFlag(in: rest, valueOptions: npmOptions))
+                        && !hasYesFlag(in: arguments, valueOptions: npmOptions)
+                        && !hasYesFlag(in: rest, valueOptions: npmOptions)
+                    return !noInstall
+                }
+                return ["i", "in", "inst", "insta", "instal", "ci", "add", "update", "upgrade", "link", "ln", "create", "rebuild"].contains(sub)
+            } == true
+        case "pnpm":
+            subcommand(in: arguments, valueOptions: ["--dir", "-c", "--filter", "-f", "--store-dir", "--registry"])
+                .map { ["i", "add", "update", "up", "dlx", "exec", "create", "link"].contains($0) } == true
+        case "yarn":
+            {
+                let options: Set<String> = ["--cwd", "--registry", "--cache-folder"]
+                guard let index = subcommandIndex(in: arguments, valueOptions: options) else { return arguments.isEmpty }
+                let sub = arguments[index]
+                let effective = sub == "global"
+                    ? subcommand(in: Array(arguments.dropFirst(index + 1)), valueOptions: options)
+                    : sub
+                return effective.map { ["add", "upgrade", "up", "dlx", "create", "link"].contains($0) } == true
+            }()
+        case "bun":
+            subcommand(in: arguments, valueOptions: ["--cwd", "--registry"])
+                .map { ["i", "add", "update", "link", "create", "x"].contains($0) } == true
+        case "gem":
+            subcommand(in: arguments, valueOptions: ["--source", "-s", "--bindir", "--platform"])
+                .map { ["i", "fetch", "update", "pristine"].contains($0) } == true
+        case "brew":
+            subcommand(in: arguments)
+                .map { ["reinstall", "upgrade", "fetch", "bundle", "tap", "link", "unlink"].contains($0) } == true
+        case "cargo":
+            subcommand(in: arguments, valueOptions: ["--manifest-path", "--target-dir", "-p", "--package"])
+                .map { ["binstall", "add", "update"].contains($0) } == true
+        case "pacman":
+            pacmanInstallsPackage(arguments)
+        case "winget", "choco", "scoop":
+            subcommand(in: arguments) == "install"
+        default:
+            false
+        }
+    }
+
+    private static func isVersioned(_ executable: String, prefix: String) -> Bool {
+        guard executable.hasPrefix(prefix) else { return false }
+        let suffix = executable.dropFirst(prefix.count)
+        return suffix.isEmpty || (suffix.first?.isNumber == true && suffix.allSatisfy { $0.isNumber || $0 == "." })
+    }
+
+    private static func pacmanInstallsPackage(_ arguments: [String]) -> Bool {
+        // `shellTokens` lowercases flags, so `-S` arrives as `-s` and `-Ss`/`-Si` as `-ss`/`-si`.
+        let flags = arguments.filter { $0.hasPrefix("-") }
+        let syncs = flags.contains { $0 == "--sync" || ($0.hasPrefix("-s") && !$0.hasPrefix("--")) }
+        let readsOnly = flags.contains { flag in
+            if ["--search", "--info", "--groups", "--list", "--print", "--help", "-i", "-l", "-g", "-p", "-h"].contains(flag) {
+                return true
+            }
+            return flag.hasPrefix("-s") && !flag.hasPrefix("--") && flag.dropFirst(2).contains { "silgph".contains($0) }
+        }
+        // Require a package argument so bare `pacman -Syu` system updates stay untouched.
+        return syncs && !readsOnly && arguments.contains { !$0.hasPrefix("-") }
+    }
+
+    private static func hasNoInstallFlag(in arguments: [String], valueOptions: Set<String>) -> Bool {
+        hasLeadingFlag(in: arguments, matching: ["--no", "--no-install"], valueOptions: valueOptions)
+    }
+
+    private static func hasYesFlag(in arguments: [String], valueOptions: Set<String>) -> Bool {
+        hasLeadingFlag(in: arguments, matching: ["-y", "--yes"], valueOptions: valueOptions)
+    }
+
+    private static func hasLeadingFlag(in arguments: [String], matching wanted: Set<String>, valueOptions: Set<String>) -> Bool {
+        var index = 0
+        while index < arguments.count {
+            let argument = arguments[index]
+            if argument == "--" || !argument.hasPrefix("-") { return false }
+            if wanted.contains(argument) { return true }
+            index += valueOptions.contains(argument) ? 2 : 1
+        }
+        return false
+    }
+
+    private static func subcommand(in arguments: [String], valueOptions: Set<String> = []) -> String? {
+        subcommandIndex(in: arguments, valueOptions: valueOptions).map { arguments[$0] }
+    }
+
+    private static func subcommandIndex(in arguments: [String], valueOptions: Set<String> = []) -> Int? {
+        var index = 0
+        while index < arguments.count {
+            let argument = arguments[index]
+            if argument == "--" { return nil }
+            if argument.hasPrefix("-") {
+                index += valueOptions.contains(argument) ? 2 : 1
+                continue
+            }
+            return index
+        }
+        return nil
     }
 
     /// Whether a command line may lose what does not come back, or change the system: asked about even with the terminal line off.
@@ -316,18 +638,79 @@ public enum AbsoluteBlockDetector {
     }
 
     private static func isRemoteCodeExecution(_ command: String, on system: HostSystem) -> Bool {
+        let windowsShells = shells.union(powerShells).union(["cmd", "iex", "invoke-expression"])
+        let fetchers = system == .windows ? ["curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod"] : ["curl", "wget"]
         if system == .windows {
             if runsWhatItFetches(command) { return true }
-            if pipelineInvokesShell(command, named: shells.union(powerShells).union(["cmd", "iex", "invoke-expression"]), on: system)
+            if pipelineInvokesShell(command, named: windowsShells, on: system)
                 || invokesAnyExecutable(command, on: system, names: ["iex", "invoke-expression"]),
-               invokesAnyExecutable(command, on: system, names: ["curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod"])
+               invokesAnyExecutable(command, on: system, names: Set(fetchers))
                 || command.contains(".downloadstring") { return true }
         }
-        guard pipelineInvokesShell(command, named: system == .linux ? shells.union(["dash", "ash", "ksh", "fish"]) : shells, on: system) else { return false }
+        let targetShells = system == .linux ? shells.union(["dash", "ash", "ksh", "fish"]) : shells
+        if shellRunsSubstitution(command, named: targetShells, fetchers: Set(fetchers), on: system) { return true }
+        guard pipelineInvokesShell(command, named: targetShells, on: system) else { return false }
         if invokesAnyExecutable(command, on: system, names: ["curl", "wget"]) { return true }
         let decodesBase64 = invokesAnyExecutable(command, on: system, names: ["base64"])
             && (command.contains("-d") || command.contains("--decode"))
         return decodesBase64
+    }
+
+    /// Detects `sh -c $(curl ...)`, ``sh -c `curl ...` ``, and `bash <(curl ...)` where a shell runs fetched output directly.
+    private static func shellRunsSubstitution(_ command: String, named shells: Set<String>, fetchers: Set<String>, on system: HostSystem) -> Bool {
+        let chars = Array(command)
+        var index = 0
+        while index < chars.count {
+            let opener: (prefixEnd: Int, contentStart: Int, closing: Character)?
+            if index + 1 < chars.count, (chars[index] == "$" || chars[index] == "<"), chars[index + 1] == "(" {
+                opener = (index, index + 2, ")")
+            } else if chars[index] == "`" {
+                opener = (index, index + 1, "`")
+            } else {
+                opener = nil
+            }
+            guard let opener else { index += 1; continue }
+            var end = opener.contentStart
+            var depth = 1
+            while end < chars.count {
+                if opener.closing == ")" {
+                    if chars[end] == "(" { depth += 1 } else if chars[end] == ")" { depth -= 1; if depth == 0 { break } }
+                } else if chars[end] == "`" {
+                    break
+                }
+                end += 1
+            }
+            let prefix = String(chars[..<opener.prefixEnd])
+            let segmentStart = prefix.lastIndex(where: { ";|&".contains($0) }).map { prefix.index(after: $0) } ?? prefix.startIndex
+            let leadingTokens = SafetyTextAnalysis.shellTokens(String(prefix[segmentStart...]))
+            let inner = String(chars[opener.contentStart..<end])
+            let fetchesCode = invokesAnyExecutable(inner, on: system, names: fetchers)
+                || (invokesAnyExecutable(inner, on: system, names: ["base64"]) && (inner.contains("-d") || inner.contains("--decode")))
+            if fetchesCode, invokesShellDirectly(leadingTokens, named: shells, on: system, processSubstitution: chars[index] == "<") {
+                return true
+            }
+            index = opener.contentStart
+        }
+        return false
+    }
+
+    private static func invokesShellDirectly(_ tokens: [String], named shells: Set<String>, on system: HostSystem, processSubstitution: Bool) -> Bool {
+        var index = 0
+        while index < tokens.count {
+            if system == .linux, let after = afterLinuxWrapper(in: tokens, at: index) { index = after; continue }
+            if isEnvAssignment(tokens[index]) { index += 1; continue }
+            let executable = executableName(tokens[index])
+            if shells.contains(executable) {
+                let afterOptions = skipShellOptions(in: tokens, from: index + 1)
+                return processSubstitution || afterOptions == tokens.count
+            }
+            if let next = advanceWrapper(executable, in: tokens, from: index + 1) {
+                index = next
+            } else {
+                return false
+            }
+        }
+        return false
     }
 
     /// The programs of Windows that run by themselves what an address holds, and a command of PowerShell written so that nobody can read it.
@@ -635,12 +1018,8 @@ public enum AbsoluteBlockDetector {
                 if system == .linux, let after = afterLinuxWrapper(in: tokens, at: index) { index = after; continue }
                 let executable = executableName(tokens[index])
                 if shells.contains(executable) { return true }
-                if executable == "sudo" {
-                    index = skipSudoOptions(in: tokens, from: index + 1)
-                } else if executable == "env" {
-                    index = skipEnvOptions(in: tokens, from: index + 1)
-                } else if ["command", "exec", "nohup", "eval", "busybox"].contains(executable) {
-                    index = skipLeadingOptions(in: tokens, from: index + 1)
+                if let next = advanceWrapper(executable, in: tokens, from: index + 1) {
+                    index = next
                 } else {
                     return false
                 }
@@ -667,6 +1046,7 @@ public enum AbsoluteBlockDetector {
 
         while index < tokens.count {
             if system == .linux, let after = afterLinuxWrapper(in: tokens, at: index) { index = after; continue }
+            if isEnvAssignment(tokens[index]) { index += 1; continue }
             let executable = executableName(tokens[index])
             if executable == "sudo" {
                 index += 1
@@ -681,14 +1061,20 @@ public enum AbsoluteBlockDetector {
                 }
                 index += 1
                 index = skipLeadingOptions(in: tokens, from: index)
-            } else if ["builtin", "exec", "nohup", "eval", "busybox", "xargs"].contains(executable) || shells.contains(executable) {
+            } else if executable == "builtin" || executable == "nohup" || executable == "eval" || executable == "busybox" {
                 index += 1
                 index = skipLeadingOptions(in: tokens, from: index)
+            } else if executable == "exec" {
+                index = skipOptions(in: tokens, from: index + 1, valueOptions: ["-a"])
+            } else if executable == "xargs" {
+                index = skipXargsOptions(in: tokens, from: index + 1)
+            } else if shells.contains(executable) {
+                index = skipShellOptions(in: tokens, from: index + 1)
             } else if ["cmd", "start", "call"].contains(executable), let next = tokens[(index + 1)...].firstIndex(where: { !$0.hasPrefix("/") }) {
                 index = next
             } else if powerShells.contains(executable),
-                      let command = tokens[(index + 1)...].firstIndex(where: { $0.count > 1 && "-command".hasPrefix($0) }), command + 1 < tokens.count {
-                index = command + 1
+                      let next = skipPowerShellOptions(in: tokens, from: index + 1) {
+                index = next
             } else {
                 return (executable, Array(tokens.dropFirst(index + 1)))
             }
@@ -697,18 +1083,70 @@ public enum AbsoluteBlockDetector {
         return nil
     }
 
+    private static func isEnvAssignment(_ token: String) -> Bool {
+        guard let eq = token.firstIndex(of: "="), eq != token.startIndex else { return false }
+        let name = token[..<eq]
+        guard let first = name.first, first.isLetter || first == "_" else { return false }
+        return name.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
+    }
+
+    /// Splits into segments and whitespace tokens while keeping quoted paths and backslashes intact.
+    private static func rawShellSegmentTokens(_ text: String) -> [[String]] {
+        var segments: [[String]] = []
+        var tokens: [String] = []
+        var current = ""
+        var quote: Character?
+        func endToken() {
+            if !current.isEmpty { tokens.append(current.lowercased()); current = "" }
+        }
+        func endSegment() {
+            endToken()
+            if !tokens.isEmpty { segments.append(tokens); tokens = [] }
+        }
+        for character in text {
+            if let active = quote {
+                if character == active { quote = nil } else { current.append(character) }
+            } else if character == "\"" || character == "'" {
+                quote = character
+            } else if character.isWhitespace {
+                endToken()
+            } else if ";&|()`".contains(character) {
+                endSegment()
+            } else {
+                current.append(character)
+            }
+        }
+        endSegment()
+        return segments
+    }
+
     private static let shells: Set<String> = ["sh", "bash", "zsh"]
     private static let powerShells: Set<String> = ["powershell", "pwsh"]
 
     private static func executableName(_ token: String) -> String {
-        let name = SafetyTextAnalysis.executableBasename(token)
-        return [".exe", ".com", ".cmd", ".bat"].contains(where: name.hasSuffix) ? String(name.dropLast(4)) : name
+        let name = token.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? token
+        for suffix in [".exe", ".com", ".cmd", ".bat", ".ps1"] where name.hasSuffix(suffix) {
+            return String(name.dropLast(suffix.count))
+        }
+        return name
+    }
+
+    private static func advanceWrapper(_ executable: String, in tokens: [String], from start: Int) -> Int? {
+        switch executable {
+        case "sudo": return skipSudoOptions(in: tokens, from: start)
+        case "env": return skipEnvOptions(in: tokens, from: start)
+        case "exec": return skipOptions(in: tokens, from: start, valueOptions: ["-a"])
+        case "xargs": return skipXargsOptions(in: tokens, from: start)
+        case "command", "nohup", "eval", "busybox": return skipLeadingOptions(in: tokens, from: start)
+        default: return nil
+        }
     }
 
     private static func skipSudoOptions(in tokens: [String], from start: Int) -> Int {
+        // `normalizedShell` lowercases tokens, so short flags like -T and -C arrive lowercase.
         let optionsWithValues: Set<String> = [
             "-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt", "-r", "--role",
-            "-t", "--type", "-T", "--command-timeout", "-C", "--close-from",
+            "-t", "--type", "--command-timeout", "-c", "--close-from",
         ]
         var index = start
         while index < tokens.count {
@@ -727,7 +1165,8 @@ public enum AbsoluteBlockDetector {
     }
 
     private static func skipEnvOptions(in tokens: [String], from start: Int) -> Int {
-        let optionsWithValues: Set<String> = ["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]
+        // `-s`/`--split-string` is followed by the command itself once quotes are stripped, so only `-u` and `-c` skip a value.
+        let optionsWithValues: Set<String> = ["-u", "--unset", "-c", "--chdir"]
         var index = start
         while index < tokens.count {
             let token = tokens[index]
@@ -744,6 +1183,83 @@ public enum AbsoluteBlockDetector {
             }
         }
         return index
+    }
+
+    private static func skipOptions(
+        in tokens: [String], from start: Int, valueOptions: Set<String>, digitValueOptions: Set<String> = []
+    ) -> Int {
+        var index = start
+        while index < tokens.count {
+            let token = tokens[index]
+            if valueOptions.contains(token) {
+                index += 2
+            } else if digitValueOptions.contains(token), index + 1 < tokens.count, tokens[index + 1].allSatisfy(\.isNumber) {
+                index += 2
+            } else if token.hasPrefix("-") {
+                index += 1
+            } else {
+                break
+            }
+        }
+        return index
+    }
+
+    private static func skipXargsOptions(in tokens: [String], from start: Int) -> Int {
+        let valueOptions: Set<String> = [
+            "-i", "-d", "-a", "-j",
+            "--max-lines", "--max-args", "--max-procs", "--max-chars",
+            "--eof", "--delimiter", "--arg-file", "--process-slot-var",
+        ]
+        // Lowercasing merges GNU boolean flags (-r, -p) with BSD value flags (-R, -P), whose values are counts.
+        let digitValueOptions: Set<String> = ["-n", "-p", "-s", "-l", "-r"]
+        return skipOptions(in: tokens, from: start, valueOptions: valueOptions, digitValueOptions: digitValueOptions)
+    }
+
+    private static func skipShellOptions(in tokens: [String], from start: Int) -> Int {
+        let valueOptions: Set<String> = ["-o", "--rcfile", "--init-file"]
+        var index = start
+        while index < tokens.count {
+            let token = tokens[index]
+            if valueOptions.contains(token) || token == "+o"
+                || (token.hasPrefix("-") && !token.hasPrefix("--") && token.count > 1 && token.last == "o") {
+                index += 2
+            } else if token.hasPrefix("-") || token.hasPrefix("+") {
+                index += 1
+            } else {
+                break
+            }
+        }
+        return index
+    }
+
+    private static func skipPowerShellOptions(in tokens: [String], from start: Int) -> Int? {
+        let valueOptions: [(full: String, minPrefix: Int)] = [
+            ("-executionpolicy", 3), ("-windowstyle", 2), ("-inputformat", 4), ("-outputformat", 4),
+            ("-configurationname", 5), ("-custompipename", 15), ("-workingdirectory", 3), ("-settingsfile", 4),
+            ("-version", 2), ("-psconsolefile", 4),
+        ]
+        let shortValueOptions: Set<String> = ["-ep", "-if", "-of", "-wd"]
+        func fallbackCommand() -> Int? {
+            guard let command = tokens[start...].firstIndex(where: { $0.count > 1 && "-command".hasPrefix($0) }),
+                  command + 1 < tokens.count else { return nil }
+            return command + 1
+        }
+        var index = start
+        while index < tokens.count {
+            let token = tokens[index]
+            if token.count > 1 && "-encodedcommand".hasPrefix(token) || token == "-ec" { return nil }
+            if token.count > 1 && "-file".hasPrefix(token) { return nil }
+            if token.count > 1 && "-command".hasPrefix(token) { return index + 1 < tokens.count ? index + 1 : nil }
+            if shortValueOptions.contains(token)
+                || valueOptions.contains(where: { token.count >= $0.minPrefix && $0.full.hasPrefix(token) }) {
+                index += 2
+            } else if token.hasPrefix("-") {
+                index += 1
+            } else {
+                return fallbackCommand() ?? index
+            }
+        }
+        return fallbackCommand()
     }
 
     private static func skipLeadingOptions(in tokens: [String], from start: Int) -> Int {

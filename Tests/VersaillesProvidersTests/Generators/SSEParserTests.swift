@@ -78,6 +78,23 @@ struct SSEParserTests {
         }
     }
 
+    @Test func throwsWhenEmptyDataLinesFillAnEvent() {
+        var parser = SSEParser(maxBufferBytes: 1024)
+        let empty = String(repeating: "data:\n", count: 600) + String(repeating: "data\n", count: 600)
+
+        do {
+            _ = try parser.feed(Data(empty.utf8))
+            Issue.record("Expected decoding error for too many empty data lines")
+        } catch let error as VersaillesError {
+            guard case .decoding = error else {
+                Issue.record("Expected .decoding error, got \(error)")
+                return
+            }
+        } catch {
+            Issue.record("Expected VersaillesError, got \(error)")
+        }
+    }
+
     @Test func throwsOnInvalidUTF8Bytes() {
         var parser = SSEParser()
         let invalidUTF8 = Data([0x64, 0x61, 0x74, 0x61, 0x3A, 0x20, 0xFF, 0xFE, 0x0A])

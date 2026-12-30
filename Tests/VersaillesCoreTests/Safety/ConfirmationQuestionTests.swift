@@ -141,6 +141,23 @@ struct ConfirmationQuestionTests {
         #expect(!question.contains(secret))
     }
 
+    /// A browser-active or location file asks about opening that file, never about installing it.
+    @Test func browserAndLocationFilesAskToOpenTheFileByName() throws {
+        let place = context(Self.browser, element: nil)
+        for ext in ["html", "svg", "fileloc"] {
+            let url = try #require(URL(string: "file:///tmp/sample.\(ext)"))
+            let action = Action.openURL(url)
+            let portuguese = ConfirmationQuestion.text(
+                for: action, context: place, reasons: [.install], preferredLanguages: ["pt-BR"], on: .mac)
+            let english = ConfirmationQuestion.text(
+                for: action, context: place, reasons: [.install], preferredLanguages: ["en-US"], on: .mac)
+            #expect(portuguese == "Abrir o arquivo “sample.\(ext)”?")
+            #expect(english == "Open the file “sample.\(ext)”?")
+            #expect(!portuguese.lowercased().contains("instalar"))
+            #expect(!english.lowercased().contains("install"))
+        }
+    }
+
     /// 4.1: "pressionar return em Calculadora (Calculadora) – Editar campo".
     @Test func keyOnAFieldNamesTheField() throws {
         let field = element(.textField, label: "Editar campo", app: Self.calculator)

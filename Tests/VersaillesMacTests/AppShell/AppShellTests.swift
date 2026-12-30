@@ -921,8 +921,12 @@ struct AppShellTests {
         ("Colar (⌘V)", true),
         ("Colar e Ajustar Estilo ⌥⇧⌘V", true),
         ("Paste and Match Style ⌥⇧⌘V", true),
+        ("Pegar", true),
+        ("Coller", true),
+        ("Einfügen", true),
+        ("Incolla", true),
         ("Pasta ⌘V", false),
-        ("Colar imagem", false),
+        ("Colar imagem", true),
     ])
     func pasteMenuLabelsAndShortcutSuffixesTriggerClipboardRead(title: String, shouldRead: Bool) async throws {
         let reads = Counter()
@@ -2073,7 +2077,7 @@ struct AppShellTests {
                                       for: endpoint)
         let models = await model.availableModels(custom, key: Secret(UUID().uuidString))
         #expect(models == ["example-model"])
-        #expect(await fixture.secrets.allRefs() == [entry.secretRef].compactMap { $0 })
+        #expect(await fixture.secrets.allRefs().filter { !$0.name.hasPrefix("origin/") } == [entry.secretRef].compactMap { $0 })
         #expect(!model.configuration.providers.contains { $0.id == custom.id })
     }
 
@@ -2095,7 +2099,7 @@ struct AppShellTests {
         try await model.flow.persist()
         #expect(try fixture.store.load().providers.first?.priority == 175)
         #expect(try fixture.progress.loadIfPresent()?.configuredDecisionKeyPresent == true)
-        #expect(await fixture.secrets.allRefs() == [SecretRef(name: "provider.jev.apiKey")])
+        #expect(await fixture.secrets.allRefs().filter { !$0.name.hasPrefix("origin/") } == [SecretRef(name: "provider.jev.apiKey")])
         for url in [fixture.store.fileURL, fixture.progress.fileURL] {
             let bytes = try Data(contentsOf: url)
             #expect(bytes.range(of: Data(key.reveal().utf8)) == nil)

@@ -101,4 +101,18 @@ struct SuspiciousPageGuardTests {
         #expect(!marked)
         #expect(guardian.markedFront == nil)
     }
+
+    /// The first part of a long page is not an incomplete reading; only after the wait, if still unfinished, and a
+    /// whole reading clears the mark.
+    @Test func onlyAFailedWholeReadingMarksIncomplete() throws {
+        var guardian = SuspiciousPageGuard()
+        guardian.observe(Self.observation(title: "Cadastro", lines: ["Olá"], generation: 1))
+        let document = try #require(guardian.needsFullReading)
+        guardian.merge(fullReading: ScreenInstructionAssessment.none, isWhole: false, for: document)
+        #expect(!guardian.frontReadingIncomplete, "first part alone is not incomplete")
+        guardian.markReadingIncomplete(document)
+        #expect(guardian.frontReadingIncomplete)
+        guardian.merge(fullReading: ScreenInstructionAssessment.none, isWhole: true, for: document)
+        #expect(!guardian.frontReadingIncomplete, "a later whole reading unmarks it")
+    }
 }

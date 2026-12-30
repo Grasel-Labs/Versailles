@@ -63,7 +63,7 @@ struct ProviderConnectionTesterTests {
     private func testerWithKey(_ transport: any HTTPTransport, timeout: Duration = .seconds(10)) async throws -> ProviderConnectionTester {
         let secrets = InMemorySecretStore()
         try await secrets.setSecret(Secret(fakeKey), for: SecretRef(name: "provider.quebragalho.apiKey"))
-        return ProviderConnectionTester(secretStore: secrets, transport: transport, timeout: timeout)
+        return ProviderConnectionTester(secretStore: secrets, transport: transport, timeout: timeout, configuration: nil)
     }
 
     private func assertReportHasNoKey(_ report: ProviderConnectionReport) throws {
@@ -154,7 +154,7 @@ struct ProviderConnectionTesterTests {
 
     @Test func missingSecretSkipsNetworkEntirely() async throws {
         let transport = StubTransport { _ in HTTPResponse(statusCode: 200) }
-        let tester = ProviderConnectionTester(secretStore: InMemorySecretStore(), transport: transport)
+        let tester = ProviderConnectionTester(secretStore: InMemorySecretStore(), transport: transport, configuration: nil)
         let report = await tester.test(quebraEntry())
         #expect(report.failure == .missingSecret)
         #expect(transport.recordedRequests().isEmpty)
@@ -224,7 +224,7 @@ struct ProviderConnectionTesterTests {
             let transport = StubTransport { _ in HTTPResponse(statusCode: 200, body: Data("{}".utf8)) }
             let secrets = InMemorySecretStore()
             try await secrets.setSecret(Secret("jev-secret-key-123456"), for: SecretRef(name: "provider.jev.apiKey"))
-            let tester = ProviderConnectionTester(secretStore: secrets, transport: transport)
+            let tester = ProviderConnectionTester(secretStore: secrets, transport: transport, configuration: nil)
             var entry = ConfiguredProvider.jev()
             entry.baseURL = URL(string: raw)
             let report = await tester.testJevWithRealCall(entry)
@@ -273,8 +273,8 @@ struct ProviderConnectionTesterTests {
     @Test func modelsEndpointIsCorrectForEveryPreset() {
         let tester = ProviderConnectionTester(
             secretStore: InMemorySecretStore(),
-            transport: StubTransport { _ in HTTPResponse(statusCode: 200) }
-        )
+            transport: StubTransport { _ in HTTPResponse(statusCode: 200) },
+            configuration: nil)
         let cases: [(ConfiguredProvider, String?)] = [
             (ConfiguredProvider.jev(), "https://api.typesafe.ai/v1/systemone"),
             (ConfiguredProvider.geminiDecision(), "https://generativelanguage.googleapis.com/v1beta/models"),
@@ -302,7 +302,7 @@ struct ProviderConnectionTesterTests {
         let transport = StubTransport { _ in HTTPResponse(statusCode: 200, body: Data("{\"data\":[{\"id\":\"whisper-1\"}]}".utf8)) }
         let secrets = InMemorySecretStore()
         try await secrets.setSecret(Secret("openai-secret-key-123456"), for: SecretRef(name: "provider.openai.apiKey"))
-        let tester = ProviderConnectionTester(secretStore: secrets, transport: transport)
+        let tester = ProviderConnectionTester(secretStore: secrets, transport: transport, configuration: nil)
         let entry = ConfiguredProvider.openAISpeechToText()
         let report = await tester.test(entry)
         #expect(report.isSuccess)
@@ -322,7 +322,7 @@ struct ProviderConnectionTesterTests {
 
     @Test func cancellationWhileResolvingSecretReportsCancelled() async throws {
         let transport = StubTransport { _ in HTTPResponse(statusCode: 200) }
-        let tester = ProviderConnectionTester(secretStore: CancellingSecretStore(), transport: transport)
+        let tester = ProviderConnectionTester(secretStore: CancellingSecretStore(), transport: transport, configuration: nil)
         let report = await tester.test(quebraEntry())
         #expect(report.failure == .cancelled)
         #expect(transport.recordedRequests().isEmpty)
@@ -332,7 +332,7 @@ struct ProviderConnectionTesterTests {
 
     @Test func jevDefaultTestMakesNoRequestAtAll() async throws {
         let transport = StubTransport { _ in HTTPResponse(statusCode: 200) }
-        let tester = ProviderConnectionTester(secretStore: InMemorySecretStore(), transport: transport)
+        let tester = ProviderConnectionTester(secretStore: InMemorySecretStore(), transport: transport, configuration: nil)
         let report = await tester.test(ConfiguredProvider.jev())
         #expect(report.isSuccess == false)
         #expect(report.failure == .noFreeEndpoint)
@@ -346,7 +346,7 @@ struct ProviderConnectionTesterTests {
         let transport = StubTransport { _ in HTTPResponse(statusCode: 200, body: Data("{\"model\":\"jev-1.16.0\",\"answers\":{\"ping\":{\"type\":\"noul\",\"noul\":0.71}}}".utf8)) }
         let secrets = InMemorySecretStore()
         try await secrets.setSecret(Secret("jev-secret-key-123456"), for: SecretRef(name: "provider.jev.apiKey"))
-        let tester = ProviderConnectionTester(secretStore: secrets, transport: transport, timeout: .seconds(5))
+        let tester = ProviderConnectionTester(secretStore: secrets, transport: transport, timeout: .seconds(5), configuration: nil)
 
         let report = await tester.testJevWithRealCall(ConfiguredProvider.jev())
         #expect(report.isSuccess)
@@ -367,7 +367,7 @@ struct ProviderConnectionTesterTests {
             let transport = StubTransport { _ in HTTPResponse(statusCode: status, body: Data()) }
             let secrets = InMemorySecretStore()
             try await secrets.setSecret(Secret("jev-secret-key-123456"), for: SecretRef(name: "provider.jev.apiKey"))
-            let tester = ProviderConnectionTester(secretStore: secrets, transport: transport)
+            let tester = ProviderConnectionTester(secretStore: secrets, transport: transport, configuration: nil)
             let report = await tester.testJevWithRealCall(ConfiguredProvider.jev())
             #expect(report.failure == expected)
             #expect(report.performedPaidCall == true)

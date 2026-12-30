@@ -86,7 +86,7 @@ struct SharedKeyProviderTests {
         let model = harness.model
         #expect(!model.canContinue)
         try await harness.add(service)
-        #expect(await harness.secrets.allRefs() == [service.secretRef])
+        #expect(await harness.secrets.allRefs().filter { !$0.name.hasPrefix("origin/") } == [service.secretRef])
         #expect(model.state.configuredDecisionKeyPresent && model.canContinue)
         #expect(DecisionKeyHelp.missing(in: .decision, keyPresent: model.state.configuredDecisionKeyPresent, keyUnreadable: false) == nil)
         #expect(!model.issues.contains { $0.providerID.rawValue.hasPrefix(service.rawValue) })
@@ -117,7 +117,7 @@ struct SharedKeyProviderTests {
         try await model.turnOn(.decision, of: .quebraGalho)
         #expect(model.state.configuredDecisionKeyPresent)
         #expect(model.writerThatCanDecide == nil)
-        #expect(await harness.secrets.allRefs().count == 1)
+        #expect(await harness.secrets.allRefs().filter { !$0.name.hasPrefix("origin/") }.count == 1)
     }
 
     /// Two QuebraGalho entries from before, and only the second has a key that works.
@@ -284,7 +284,7 @@ struct SharedKeyProviderTests {
         #expect(try harness.entry("opencode").baseURL?.absoluteString == "https://opencode.ai/inference/go/openai/v1")
         #expect(try harness.entry("opencode").model == "glm-5.3-flash")
         #expect(try harness.entry("opencode-decision").baseURL?.absoluteString == "https://opencode.ai/inference/go/systemone/v1")
-        #expect(await harness.secrets.allRefs() == [SharedKeyService.openCode.secretRef])
+        #expect(await harness.secrets.allRefs().filter { !$0.name.hasPrefix("origin/") } == [SharedKeyService.openCode.secretRef])
         for request in harness.transport.recordedRequests() where request.headers.values.contains(where: { $0.contains("fake-key-for-tests") }) {
             #expect(request.url.host == "opencode.ai")
         }

@@ -741,7 +741,8 @@ final class AppComposition {
                                        soundWhileSaid: activation?.soundWhileSaid, isJudgedRequest: activation?.isJudgedRequest ?? false,
                                        measured: activation?.measured, goesOn: activation?.goesOn,
                                        continuesLastAction: activation?.continuesLastAction ?? false,
-                                       isStillBeingSaid: activation?.isStillBeingSaid ?? false)
+                                       isStillBeingSaid: activation?.isStillBeingSaid ?? false,
+                                       isNamedOnScreen: activation?.isNamedOnScreen ?? false)
                 } else {
                     // The panel opened because the person called: what it hears is a request, not side conversation.
                     // Called only by the sound of the name, it has the authority of the open window.
@@ -751,7 +752,8 @@ final class AppComposition {
                                              soundPlaying: activation == nil ? nil : testSoundPlaying,
                                              soundBefore: activation?.soundWhileSaid,
                                              measure: { [filter = voiceFilter] in await VoiceInTheRoom.measure($0, using: filter) },
-                                             call: call, isJudged: isByTheSound, isItsTargetHere: isItsTargetHere,
+                                             call: call, isJudged: isByTheSound, isNamedOnScreen: activation?.isNamedOnScreen ?? false,
+                                             isItsTargetHere: isItsTargetHere,
                                              onTheirWay: assembly.onTheirWay, heard: { [current] in await current.heard($0) })
                     secondHearing.follow(called)
                     voice = called
@@ -931,7 +933,8 @@ final class AppComposition {
                 if let voiceTest { await observe(current, events: events, for: voiceTest) }
                 let voice = HeardVoice(request: request, origin: activation.origin, locale: WakeSettings.recognizerLocale(),
                                        soundWhileSaid: activation.soundWhileSaid, isJudgedRequest: activation.isJudgedRequest,
-                                       measured: activation.measured, goesOn: activation.goesOn)
+                                       measured: activation.measured, goesOn: activation.goesOn,
+                                       isNamedOnScreen: activation.isNamedOnScreen)
                 let controller = InvocationPanelController(
                     // Of its own: the pill's is for whoever opens meanwhile.
                     model: InvocationPanelModel(installedApplications: installedApplications),
@@ -1135,7 +1138,8 @@ final class AppComposition {
             lastProviderConfigSource = selection.source
             if selection.source == .testConfig, let configuration = selection.configuration {
                 let factory = ProviderFactory(secretStore: secretStore, transport: httpTransport,
-                                              platformFactories: Self.factories)
+                                              platformFactories: Self.factories,
+                                              screenOutOfReach: { SessionPresence.Facts.current().screenOutOfReach })
                 let registry = await factory.build(configuration: configuration).registry
                 return await RoutingServices(registry: registry, applications: installedApplications).makeRouter()
             }
@@ -1289,7 +1293,8 @@ final class AppComposition {
                 lastProviderConfigSource = selection.source
                 if selection.source == .testConfig, let configuration = selection.configuration {
                     let factory = ProviderFactory(secretStore: secretStore, transport: httpTransport,
-                                                  platformFactories: Self.factories)
+                                                  platformFactories: Self.factories,
+                                                  screenOutOfReach: { SessionPresence.Facts.current().screenOutOfReach })
                     registry = await factory.build(configuration: configuration).registry
                 } else {
                     registry = (await model.routingServices()).registry
@@ -1450,7 +1455,8 @@ final class AppComposition {
                     let factory = ProviderFactory(
                         secretStore: secretStore,
                         transport: httpTransport,
-                        platformFactories: Self.factories)
+                        platformFactories: Self.factories,
+                        screenOutOfReach: { SessionPresence.Facts.current().screenOutOfReach })
                     services = RoutingServices(registry: await factory.build(configuration: testConfig).registry,
                                                applications: installedApplications)
                 } else {

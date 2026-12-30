@@ -74,8 +74,15 @@ extension WindowsSettings {
             copyToClipboard: { host.copy($0) },
             // Not known yet when it is asked: the window says it later (`takeOwn`).
             saveReportFile: { host.save(String(decoding: $0, as: UTF8.self), as: "Versailles.json") ? nil : false },
-            test: { await ProviderConnectionTester(secretStore: assembly.secrets, transport: transport).test($0) },
-            testPaid: { await ProviderConnectionTester(secretStore: assembly.secrets, transport: transport).testJevWithRealCall($0) })
+            setupFinished: { assembly.historySites.setupFinished() },
+            test: { entry, configuration in
+                await ProviderConnectionTester(secretStore: assembly.secrets, transport: transport,
+                                               configuration: configuration).test(entry)
+            },
+            testPaid: { entry, configuration in
+                await ProviderConnectionTester(secretStore: assembly.secrets, transport: transport,
+                                               configuration: configuration).testJevWithRealCall(entry)
+            })
         outside.device = onLinux(outside.device)
         outside.testBySpeaking(on: assembly)
         self.init(store: assembly.configurationStore, secrets: assembly.secrets, voice: assembly.voiceModels, outside: outside,

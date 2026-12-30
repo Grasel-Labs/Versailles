@@ -122,6 +122,24 @@ struct QuietWatchTests {
         #expect(history.during(span) == expected)
     }
 
+    /// A quiet reading requested before a word began may only have read silence after sound stopped.
+    @Test func lateSilenceDoesNotCutPreviousSound() {
+        let start = ContinuousClock.now
+        var wide = SignHistory(longestPause: .seconds(86_400))
+        wide.note(.yes, asked: start, answered: start + .milliseconds(500))
+        wide.note(.no, asked: start + .milliseconds(1_500), answered: start + .milliseconds(2_000))
+        #expect(wide.during(SpeechSpan(began: start + .milliseconds(1_500), end: start + .milliseconds(1_900))) == .yes)
+
+        // Same bug under the real 150 ms pause limit: gap is 140 ms (no unseen gap), sound can linger until 1630 ms inside the 300 ms slack.
+        var real = SignHistory(longestPause: QuietWatch.longestPause)
+        real.note(.yes, asked: start + .milliseconds(1_490), answered: start + .milliseconds(1_490))
+        real.note(.no, asked: start + .milliseconds(1_500), answered: start + .milliseconds(1_630))
+        for at in stride(from: 1_640, through: 2_165, by: 75) {
+            real.note(.no, asked: start + .milliseconds(at), answered: start + .milliseconds(at))
+        }
+        #expect(real.during(SpeechSpan(began: start + .milliseconds(1_850), end: start + .milliseconds(2_100))) == .yes)
+    }
+
     /// Even a system that stops answering must leave the question open and be heard again when it returns.
     @Test func unansweredReadings() async {
         let blocked = LoopLatch(), count = Box(0), result = Box<AnswerGate.Sign?>(nil)

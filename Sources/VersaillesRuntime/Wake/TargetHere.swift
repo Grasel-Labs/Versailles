@@ -193,10 +193,24 @@ public struct TargetHere: Sendable {
         return others
     }
 
-    /// Whether what the words open may come in front now. Nothing is read for words that open nothing.
+    /// Whether what the words open or close may come in front or go now. Nothing is read for words that open or close nothing.
     private func leavesTheWritingAlone(_ request: String, fastPath: FastPathEngine, locale: String) async -> Bool {
         let heard = Self.asObeyed(request, measured: nil, locale: locale)
-        switch fastPath.evaluate(transcript: heard, sessionOpen: true, snapshot: Self.nothingInSight, lastActionLine: nil).actions.first {
+        let decision = fastPath.evaluate(transcript: heard, sessionOpen: true, snapshot: Self.nothingInSight, lastActionLine: nil)
+        let stopsSomething = decision.intent.map { intent in
+            if case .closeTab = intent { return true }
+            if case .close = intent { return true }
+            return false
+        } ?? false
+        let pressesClose = decision.actions.contains(where: \.isLocalCloseOrQuit)
+            || decision.actions.first.map { first in
+                guard case .openApplication = first else { return false }
+                return decision.actions.dropFirst().contains(where: \.isLocalCloseOrQuit)
+            } == true
+        if stopsSomething || pressesClose {
+            return await inTime { await !isWritingNow(bringing: nil) }
+        }
+        switch decision.actions.first {
         case let .openApplication(name):
             let app = applications.resolveExactApplication(named: name)
             return await inTime { await !takesFromAField(bringing: app?.bundleID, goesByTheKeys: true) }
@@ -204,6 +218,18 @@ public struct TargetHere: Sendable {
         case .openURL: return await inTime { await !takesFromAField(bringing: nil, goesByTheKeys: true) }
         default: return true
         }
+    }
+
+    /// Closing something waits only for somebody writing in the field in front now: something written there and a key pressed
+    /// less than `stillWriting` seconds ago. With a single-line field too, and without a recent key it closes as before.
+    private func isWritingNow(bringing bundleID: String?) async -> Bool {
+        guard let front = try? await reader.frontmostApplication(), front.bundleID != bundleID,
+              let field = (try? await reader.focusedElementNow(in: front)).flatMap({ $0 }) else { return false }
+        // What a password holds is not read, so there it may always be half written.
+        if WrittenFieldReading.isSecure(rawRole: field.rawRole, subrole: field.subrole) { return true }
+        guard FieldFinder.isTextField(field), !ComposerNeighborhood.isSearchField(field), field.value?.isEmpty == false,
+              let seconds = secondsSinceLastKey() else { return false }
+        return seconds < Self.stillWriting
     }
 
     /// Whether the app would come in front of a field with something written in it, and take the keys of whoever is filling it in.

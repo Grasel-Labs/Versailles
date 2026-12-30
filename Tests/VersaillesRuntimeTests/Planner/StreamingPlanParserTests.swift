@@ -736,7 +736,8 @@ struct StreamingPlanParserTests {
             var core = PlannerStreamCore(
                 snapshot: snapshot,
                 snapshotGeneration: 0,
-                configuration: configuration
+                configuration: configuration,
+                screenInRequest: false
             )
             let line = "type \"\(String(repeating: "x", count: payloadCount))\" @e1"
             var steps: [PlannedStep] = []

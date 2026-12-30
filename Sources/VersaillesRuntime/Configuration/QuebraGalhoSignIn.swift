@@ -149,12 +149,18 @@ public struct QuebraGalhoSignIn: Sendable {
                 try await secrets.setSecret(grant.key, for: Self.reference)
                 guard try await secrets.secret(for: Self.reference) == grant.key else { throw Failure.storage }
                 try Task.checkCancellation()
+                try await SecretOriginBinding.forgetOrigin(for: Self.reference, in: secrets)
+                try Task.checkCancellation()
             } catch {
                 // In a task of its own: this one may be cancelled, and the key would stay valid with nobody holding it.
                 let cleaned = await Task {
                     let now = try? await secrets.secret(for: Self.reference)
-                    if let before, now == nil || now == grant.key { try? await secrets.setSecret(before, for: Self.reference) }
-                    else if now == grant.key { try? await secrets.removeSecret(for: Self.reference) }
+                    if let before, now == nil || now == grant.key {
+                        try? await secrets.setSecret(before, for: Self.reference)
+                    } else if now == grant.key {
+                        try? await secrets.removeSecret(for: Self.reference)
+                        try? await SecretOriginBinding.forgetOrigin(for: Self.reference, in: secrets)
+                    }
                     return await revoke(grant.key, at: endpoints.revoke_url)
                 }.value
                 throw cleaned ? Failure.storage : Failure.revokeManually
@@ -227,7 +233,7 @@ public struct QuebraGalhoSignIn: Sendable {
     }
 
     func catalog() async -> ModelListResult {
-        await ProviderConnectionTester(secretStore: secrets, transport: transport).catalog(for: .quebraGalho())
+        await ProviderConnectionTester(secretStore: secrets, transport: transport, configuration: nil).catalog(for: .quebraGalho())
     }
 
     private func revoke(_ key: Secret, at url: URL) async -> Bool {
@@ -246,7 +252,10 @@ public struct QuebraGalhoSignIn: Sendable {
             if confirmed { QuebraGalhoAPI.refuse(key) }
             // The option that existed before may have left the same key.
             for ref in SharedKeyService.quebraGalho.references.reversed() {
-                if try await secrets.secret(for: ref) == key { try await secrets.removeSecret(for: ref) }
+                if try await secrets.secret(for: ref) == key {
+                    try await secrets.removeSecret(for: ref)
+                    try await SecretOriginBinding.forgetOrigin(for: ref, in: secrets)
+                }
                 guard try await secrets.secret(for: ref) != key else { throw Failure.storage }
             }
             QuebraGalhoAPI.refuse(key)

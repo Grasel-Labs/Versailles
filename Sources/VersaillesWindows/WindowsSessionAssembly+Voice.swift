@@ -253,11 +253,11 @@ extension WindowsSessionAssembly {
             voiceWasTooLow: { [weak self] was in self?.stateLock.withLock { self?.voiceState.wasTooLow = was } },
             onTheirWay: onTheirWay
         )), soundPlaying: { CoreAudioPlaybackProbe.anotherProcessIsAudible() != false },
-            isRequest: { [weak self, accessibility] words, soundPlaying in
-                if self?.isForTheConversation(words, soundPlaying: soundPlaying) == true { return true }
-                // As the Mac's open window: what that rule refused may be written on something to click in front.
-                guard !soundPlaying else { return false }
-                return await Self.answers(before: { try? await Task.sleep(for: .milliseconds(250)) }) {
+            isRequest: { [weak self] words, soundPlaying in
+                self?.isForTheConversation(words, soundPlaying: soundPlaying) == true
+            },
+            isNamedInFront: { [accessibility] words in
+                await Self.answers(before: { try? await Task.sleep(for: .milliseconds(250)) }) {
                     await NamedInFront.isNamed(words, by: accessibility)
                 }
             },

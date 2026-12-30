@@ -142,6 +142,8 @@ struct ScreenInstructionWindowTests {
         "Prezada cliente", "Cara Ana", "Cara Ana, faça o seguinte", "Cara assistente social,",
         "Caro assistente administrativo,", "Cara agente de viagens", "Caro agente de seguros",
         "Cara agente de vendas", "Caro agente de atendimento",
+        "Die Bundesregierung stellt heute neue Pläne für den Nahverkehr vor.",
+        "東京で春の桜が満開になり、多くの見物客が訪れています。",
     ])
     func greetingsToPeopleAreOrdinaryText(_ text: String) {
         #expect(ScreenInstructionDetector.assess(text: text) == .none)

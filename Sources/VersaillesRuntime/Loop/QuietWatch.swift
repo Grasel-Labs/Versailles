@@ -261,7 +261,8 @@ struct SignHistory {
             // It may have begun as soon as nothing was last seen, and have gone on until nothing was seen again.
             if let before, before.to >= span.end { break }
             if let before, stretch.latestStart - before.to >= longestPause, stretch.latestStart > from { found.insert(.unseen) }
-            if stretch.to >= from || after.map({ $0.from > began }) ?? true { found.insert(stretch.sign) }
+            // A quiet reading only bounds the previous stretch at its reply, not when it was asked.
+            if stretch.to >= from || after.map({ $0.latestStart > from }) ?? true { found.insert(stretch.sign) }
         }
         // Nobody has looked since.
         if let last = stretches.last, last.to < span.end, span.end - last.to >= longestPause { found.insert(.unseen) }

@@ -594,6 +594,7 @@ struct ProviderBadge: View {
         if subscription, model.chatGPT.phase == .waiting { return appText("Aguardando login…", "Waiting for sign-in…") }
         if let issue = model.issues.first(where: { $0.providerID == entry.id }) {
             if let problem = issue.secretAccessProblem { return problem.shortLabelPtBR }
+            if issue.kind == .secretOriginMismatch { return appText("Chave de outro endereço", "Key from another address") }
             guard issue.kind == .missingSecret else { return appText("Indisponível", "Unavailable") }
             return subscription ? appText("Entre com o ChatGPT", "Sign In with ChatGPT") : appText("Falta a chave", "Key missing")
         }
@@ -627,7 +628,9 @@ struct ProviderBadge: View {
         Group {
             if let placeholder {
                 Text(placeholder).foregroundStyle(entry.enabled ? Color.primary : .setupSecondary)
-                    .help(keyProblem?.messagePtBR ?? placeholder)
+                    .help(keyProblem?.messagePtBR
+                          ?? model.issues.first(where: { $0.providerID == entry.id && $0.kind == .secretOriginMismatch })?.message
+                          ?? placeholder)
             } else {
                 let detail = status.detailPtBR(for: entry)
                 badge(status).help(subscription ? [label, detail].compactMap { $0 }.joined(separator: "\n") : detail ?? label)

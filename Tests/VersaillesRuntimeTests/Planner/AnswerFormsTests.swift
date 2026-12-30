@@ -182,4 +182,87 @@ struct AnswerFormsTests {
         "I'd like to send this", "Look up the opening hours",
     ])
     func asksForSomethingDone(_ said: String) { #expect(!AnswerInProse.isAsked(by: said)) }
+
+    /// A `# fact` or `# talk` note alone does not say the answer is not from the screen: a number, an address, or five
+    /// words from it count as screen-derived; general knowledge stays free.
+    @Test func factAnswerWithScreenContentIsStillFromTheScreen() async throws {
+        let snapshot = PlannerTestFixtures.snapshot(elements: [
+            PlannerTestFixtures.element("e1", role: .staticText, value: "Agenda: reunião às 14:30 com a equipe de vendas"),
+            PlannerTestFixtures.element("e2", role: .staticText, value: "Contato: ana@example.invalid"),
+        ])
+        func parsed(_ written: String) async throws -> PlannerAnswer? {
+            let said = "o que diz a página?"
+            let request = PlannerPromptBuilder().makeRequest(transcript: Fixtures.transcript(said), snapshot: snapshot, canTurnThinkingOff: true)
+            let events = Fixtures.generationStream([.textDelta(written), .finished(Fixtures.usage())])
+            let steps = try await Fixtures.collect(
+                StreamingPlanParser().answering(request, to: said, imageFrameInPoints: nil).parse(events, snapshot: snapshot))
+            return steps.compactMap { step -> PlannerAnswer? in
+                if case let .control(.answer(answer)) = step { return answer } else { return nil }
+            }.last
+        }
+        for written in [
+            "# fact\nanswer \"A reunião é às 14:30 com a equipe de vendas.\"\n",
+            "# talk\nanswer \"Escreva para ana@example.invalid.\"\n",
+            "# fact\nanswer \"Agenda: reunião às 14:30 com a equipe de vendas\"\n",
+        ] {
+            #expect(try await parsed(written)?.readsScreen == true, "\(written)")
+        }
+        for written in [
+            "# fact\nanswer \"A capital da Austrália é Camberra.\"\n",
+            "# talk\nanswer \"O que o zero disse ao oito? Belo cinto!\"\n",
+        ] {
+            #expect(try await parsed(written)?.readsScreen == false, "\(written)")
+        }
+    }
+
+    /// A whole screen value matches only at word boundaries and only with two or more words, a number, or `@`.
+    @Test func factAnswerWholeScreenValueRespectsWordBoundaries() async throws {
+        let snapshot = PlannerTestFixtures.snapshot(elements: [
+            PlannerTestFixtures.element("ana", role: .staticText, value: "Ana"),
+            PlannerTestFixtures.element("mais", role: .button, title: "Mais"),
+            PlannerTestFixtures.element("full", role: .staticText, value: "Ana Luz"),
+            PlannerTestFixtures.element("num", role: .staticText, value: "Pedido 4271"),
+            PlannerTestFixtures.element("mail", role: .staticText, value: "contato@exemplo.invalid"),
+        ])
+        func parsed(_ text: String) async throws -> PlannerAnswer? {
+            let said = "o que diz a página?"
+            let request = PlannerPromptBuilder().makeRequest(transcript: Fixtures.transcript(said), snapshot: snapshot, canTurnThinkingOff: true)
+            let events = Fixtures.generationStream([.textDelta("# fact\nanswer \"\(text)\"\n"), .finished(Fixtures.usage())])
+            let steps = try await Fixtures.collect(
+                StreamingPlanParser().answering(request, to: said, imageFrameInPoints: nil).parse(events, snapshot: snapshot))
+            return steps.compactMap { step -> PlannerAnswer? in
+                if case let .control(.answer(answer)) = step { return answer } else { return nil }
+            }.last
+        }
+        #expect(try await parsed("Banana")?.readsScreen == false)
+        #expect(try await parsed("Mais uma coisa")?.readsScreen == false)
+        #expect(try await parsed("Ana Luz chegou")?.readsScreen == true)
+        #expect(try await parsed("Pedido 4271")?.readsScreen == true)
+        #expect(try await parsed("fale com contato@exemplo.invalid")?.readsScreen == true)
+        #expect(try await parsed("A capital da Austrália é Camberra.")?.readsScreen == false)
+    }
+
+    /// A fact answer streamed over 500 screen elements in 200 pieces still stays general knowledge.
+    @Test func largeScreenStreamingFactAnswerStaysGeneralKnowledge() async throws {
+        let elements = (0..<500).map { index in
+            PlannerTestFixtures.element("e\(index)", role: .staticText, value: "Parágrafo comum \(index) da página de receitas")
+        }
+        let snapshot = PlannerTestFixtures.snapshot(elements: elements)
+        let said = "o que diz a página?"
+        let request = PlannerPromptBuilder().makeRequest(transcript: Fixtures.transcript(said), snapshot: snapshot, canTurnThinkingOff: true)
+        let body = String(repeating: "palavra comum ", count: 20)
+        var events: [GenerationEvent] = [.textDelta("# fact\nanswer \"")]
+        let pieces = 198
+        for _ in 0..<pieces { events.append(.textDelta("pedaço ")) }
+        events.append(.textDelta(body + "\"\n"))
+        events.append(.finished(Fixtures.usage()))
+        let steps = try await Fixtures.collect(
+            StreamingPlanParser().answering(request, to: said, imageFrameInPoints: nil)
+                .parse(Fixtures.generationStream(events), snapshot: snapshot))
+        let answer = steps.compactMap { step -> PlannerAnswer? in
+            if case let .control(.answer(answer)) = step { return answer } else { return nil }
+        }.last
+        #expect(answer?.readsScreen == false)
+        #expect(answer?.text.contains("pedaço") == true)
+    }
 }

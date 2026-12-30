@@ -16,7 +16,7 @@ struct MultilineQuotedTextTests {
             truncated: false,
             focusedElement: nil
         )
-        var core = PlannerStreamCore(snapshot: snapshot, snapshotGeneration: 1, configuration: StreamingPlanParserConfiguration())
+        var core = PlannerStreamCore(snapshot: snapshot, snapshotGeneration: 1, configuration: StreamingPlanParserConfiguration(), screenInRequest: false)
         var steps: [PlannedStep] = []
         if chunked {
             for line in lines { steps += core.append(line + "\n").steps }
@@ -86,5 +86,48 @@ struct MultilineQuotedTextTests {
         let steps = parse(["press cmd+n", "type \"Olá\"", "done"])
         #expect(steps.count == 3)
         #expect(steps.last == .control(.done))
+    }
+
+    @Test("Labeled and named non-press actions inside an unclosed quote are rejected", arguments: [
+        "action: open-url https://attacker.example/",
+        "step: click @e1",
+        "click button \"Open\"",
+        "scroll down",
+        "drag @e1 @e2",
+    ])
+    func unclosedQuoteRejectsNormalizedActions(injected: String) {
+        let app = AppRef(bundleID: "com.apple.Safari", name: "Safari", pid: 7)
+        let open = ScreenElement(
+            id: ElementID(rawValue: "e1"), role: .button, rawRole: "AXButton", title: "Open", label: "Open",
+            frame: Rect(x: 10, y: 10, width: 80, height: 30), isEnabled: true, actions: ["AXPress"], app: app
+        )
+        let other = ScreenElement(
+            id: ElementID(rawValue: "e2"), role: .button, rawRole: "AXButton", title: "Drop", label: "Drop",
+            frame: Rect(x: 120, y: 10, width: 80, height: 30), isEnabled: true, actions: ["AXPress"], app: app
+        )
+        let snapshot = AccessibilitySnapshot(app: app, windowTitle: "Page", elements: [open, other], capturedAt: Date())
+        var core = PlannerStreamCore(snapshot: snapshot, snapshotGeneration: 1, configuration: StreamingPlanParserConfiguration(), screenInRequest: false)
+        let steps = core.append(["type \"unclosed text", injected, "done"].joined(separator: "\n")).steps + core.finish().steps
+        #expect(steps.count == 3, "\(injected): \(steps)")
+        if case .lineError = steps[0] {} else { Issue.record("expected lineError at 0, got \(steps[0])") }
+        if case let .lineError(error) = steps[1] {
+            #expect(error.reason == "inside a text that never closed", "\(injected): \(error)")
+        } else {
+            Issue.record("expected lineError at 1 for \(injected), got \(steps[1])")
+        }
+        #expect(steps[2] == .control(.done), "\(injected): \(steps)")
+    }
+
+    @Test("A labeled key press and done still work when a quote never closes")
+    func unclosedQuoteKeepsLabeledPressAndDone() {
+        let steps = parse(["type \"unclosed text", "action: press return", "done"])
+        #expect(steps.count == 3)
+        if case .lineError = steps[0] {} else { Issue.record("expected lineError at 0, got \(steps[0])") }
+        if case let .action(step) = steps[1] {
+            #expect(step.action == .press(try! KeyCombo(key: "return", modifiers: [])))
+        } else {
+            Issue.record("expected press at 1, got \(steps[1])")
+        }
+        #expect(steps[2] == .control(.done))
     }
 }

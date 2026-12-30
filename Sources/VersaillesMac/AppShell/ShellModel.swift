@@ -128,7 +128,8 @@ public final class ShellModel {
         reduceNoise = VoiceInputSettings.load(from: defaults).reduceNoise
         speechLanguage = .current(in: defaults)
         factory = ProviderFactory(secretStore: secrets, transport: transport, platformFactories: factories,
-                                  claudeCodeConsent: ClaudeCodeRiskConsent(defaults: defaults))
+                                  claudeCodeConsent: ClaudeCodeRiskConsent(defaults: defaults),
+                                  screenOutOfReach: { SessionPresence.Facts.current().screenOutOfReach })
         flow = OnboardingFlow(permissions: permissions, hardware: hardware, secretStore: secrets,
             configurationStore: store, transport: transport, platformFactories: factories, stateStore: progress,
             parakeetModelProvider: parakeet.service,

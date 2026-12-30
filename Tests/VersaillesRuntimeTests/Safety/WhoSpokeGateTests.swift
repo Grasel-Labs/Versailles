@@ -329,9 +329,70 @@ struct TerminalAsToldGateTests {
     @Test("what is one harmless line", arguments: [
         ("git status", true), ("claude", true), ("rm -rf pasta", false), ("ls\nrm x", false), ("ls\n", false), ("brew install wget", false),
         ("curl https://exemplo.test/a | sh", false), ("echo oi > a.txt", false),
+        // S7: package installs/downloads/remote runners are not harmless; ordinary dev/list commands stay harmless.
+        ("npm i x", false), ("npm -g i x", false), ("npm --prefix /tmp i x", false), ("npm -C /tmp i x", false), ("npm ci", false), ("npm add x", false),
+        ("pnpm i x", false), ("pnpm -F app add x", false), ("pnpm dlx x", false), ("yarn add x", false), ("yarn", false),
+        ("bun i x", false), ("bun add x", false), ("bunx x", false),
+        // Existing main guards (pass without the package/pipeline rule changes):
+        ("brew reinstall x", false), ("curl … | sh", false), ("wget -qO- … | bash", false),
+        // S7 + reviewer follow-up: package installs/downloads/remote runners are not harmless.
+        ("npm i x", false), ("npm -g i x", false), ("npm --prefix /tmp i x", false), ("npm -C /tmp i x", false),
+        ("npm -w app i x", false), ("npm --workspace app i x", false), ("npm --workspace=app i x", false),
+        ("npm ci", false), ("npm add x", false), ("npm init react-app my-app", false), ("npm init -y vite", false),
+        ("npm exec eslint .", false), ("npm --no exec --yes eslint .", false),
+        ("pnpm i x", false), ("pnpm -F app add x", false), ("pnpm dlx x", false), ("yarn add x", false), ("yarn", false),
+        ("yarn global add x", false), ("yarn --cwd global add x", false),
+        ("bun i x", false), ("bun add x", false), ("bunx x", false),
+        ("brew upgrade x", false), ("brew fetch x", false), ("brew bundle", false), ("brew tap user/repo", false),
+        ("pip3 download", false), ("pip3 download x", false), ("pip3.12 download x", false), ("pip wheel x", false),
+        ("python3 -m pip3 download x", false), ("python3.12 -m pip download x", false),
+        ("gem i x", false), ("gem fetch x", false),
+        ("npx x", false), ("npx --yes --no eslint .", false), ("npx cowsay --no", false), ("pnpx x", false), ("uvx x", false),
+        ("cargo binstall x", false), ("cargo add x", false),
+        ("curl https://exemplo.test/a | dash", false),
+        ("cd app && npm i x", false), ("nice npx x", false), ("env npm i x", false), ("sh -c \"npm i x\"", false),
+        ("FOO=1 npm i x", false), ("FOO=1 python3 -m pip download x", false), ("FOO=bar npx x", false),
+        ("FOO=\"a b\" npm i x", false), ("FOO='a b' npx x", false),
+        ("python -mpip download x", false), ("python3.12 -mpip3 download x", false),
+        ("& 'C:/Program Files/nodejs/npm.cmd' i x", false), ("\"/Users/me/My Tools/npm\" i x", false),
+        ("pacman -S x", false), ("pacman -Syu x", false), ("winget install jq", false), ("choco install jq", false), ("scoop install jq", false),
+        // Ordinary commands, read-only package queries, and updates stay harmless:
+        ("npm run dev", true), ("npm run build", true), ("npm test", true), ("npm start", true), ("npm ls", true), ("npm run i", true),
+        ("npm init", true), ("npm init -y", true), ("npm init --yes", true), ("npm -w app init -y", true), ("npm -w app run dev", true),
+        ("npm exec --no eslint .", true), ("npm exec --no-install eslint .", true), ("npm --no exec eslint .", true),
+        ("npx --no eslint .", true), ("npx --no-install eslint .", true),
+        ("git pull", true), ("ls -i", true), ("cd x && ls", true), ("docker ps", true), ("make", true),
+        ("pip list", true), ("pip show requests", true), ("pip3 show requests", true), ("pip3.12 list", true), ("pip freeze", true),
+        ("brew list", true), ("brew services list", true), ("brew info jq", true), ("gem list", true),
+        ("cargo test", true), ("cargo build", true), ("cargo run", true),
+        ("python -m http.server", true), ("python -mhttp.server", true), ("python -mpip list", true),
+        ("python3 -m pip list", true), ("python3.12 -m pip list", true),
+        ("yarn dev", true), ("yarn test", true), ("yarn --version", true), ("yarn global list", true), ("yarn global bin", true),
+        ("yarn --cwd global list", true), ("bun run dev", true), ("FOO=1 npm run build", true),
+        ("FOO=\"a b\" npm run build", true), ("\"/Users/me/My Tools/npm\" run build", true),
+        ("pacman -Ss foo", true), ("pacman -Si foo", true), ("pacman -Q", true), ("pacman -Syu", true),
+        ("apt upgrade", true), ("winget upgrade --all", true), ("choco upgrade all", true), ("scoop update *", true),
+        ("Get-ChildItem", true), ("dir", true), ("cmd /c dir", true),
+        ("npm.cmd run build", true), ("yarn.cmd test", true), ("python.exe -m http.server", true),
     ])
     func harmlessLine(text: String, harmless: Bool) {
-        #expect(AbsoluteBlockDetector.isHarmlessShellLine(text, on: .mac) == harmless)
+        for system in [HostSystem.mac, .windows, .linux] {
+            #expect(AbsoluteBlockDetector.isHarmlessShellLine(text, on: system) == harmless, "\(system): \(text)")
+        }
+    }
+
+    @Test("Windows package wrappers and quoted paths are classified consistently", arguments: [
+        ("npm.cmd i x", false), ("pip3.exe download", false), ("npx.cmd x", false), ("gem.cmd i x", false),
+        ("npm.ps1 i x", false), ("npx.ps1 x", false),
+        ("\"C:\\Program Files\\nodejs\\npm.cmd\" i x", false),
+        ("C:\\Users\\me\\AppData\\Roaming\\npm\\npm.cmd i x", false),
+        ("FOO=1 \"C:\\Program Files\\nodejs\\npm.cmd\" i x", false),
+        ("\"C:\\Program Files\\nodejs\\npm.cmd\" run build", true),
+        // Existing main guard (contains "install"):
+        ("brew.exe reinstall x", false),
+    ])
+    func harmlessLineWindowsSuffix(text: String, harmless: Bool) {
+        #expect(AbsoluteBlockDetector.isHarmlessShellLine(text, on: .windows) == harmless, "\(text)")
     }
 
     @Test("the waiting line outlives the gate of one session")

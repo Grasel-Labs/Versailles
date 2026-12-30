@@ -29,7 +29,7 @@ public struct SafetyGate: Sendable {
     public func evaluate(
         step: ActionStep, context: SafetyContext, taint: TaintState, bundleIdentifier: String? = nil, applicationDisplayName: String? = nil,
         applicationNameFromUserRequest: Bool = false, asksBefore: Set<ConfirmationCategory>? = nil, requestText: String? = nil,
-        speaker: RequestSpeaker = .person, asksWithoutShortcut: Bool = true
+        speaker: RequestSpeaker = .person, asksWithoutShortcut: Bool = true, pageReadingIncomplete: Bool = false
     ) -> SafetyEvaluation {
         // The rules know a key by what it does on the Mac, and here is where it gets that name.
         var context = context
@@ -44,7 +44,7 @@ public struct SafetyGate: Sendable {
             return outcome(
                 step: step, context: context, taint: taint, bundleIdentifier: bundleIdentifier, applicationDisplayName: applicationDisplayName,
                 applicationNameFromUserRequest: applicationNameFromUserRequest, asksBefore: asksBefore, requestText: requestText, speaker: speaker,
-                asksWithoutShortcut: asksWithoutShortcut, asAQuestion: asAQuestion)
+                asksWithoutShortcut: asksWithoutShortcut, asAQuestion: asAQuestion, pageReadingIncomplete: pageReadingIncomplete)
         }
         var alone = context.target
         let before = KeyOnAButton.clickBeforeTyping(step, on: context.target)
@@ -55,8 +55,10 @@ public struct SafetyGate: Sendable {
         guard let click = KeyOnAButton.click(for: step, on: context.target, requestText: requestText) else { return itself }
         var clicked = judge(click.step, on: click.target)
         if KeyOnAButton.onlyOpens(itself, clicked, by: step, on: click.target) { return clicked }
-        // In a named field where Return buys nothing, the button beside it takes no payment from the key.
+        // In a named field where Return buys nothing, the button beside it takes no payment from the key
+        // unless the only button Return can press says that it pays.
         if KeyOnAButton.typesReturn(step.action), PurchaseClick.returnBuysNothing(context.target),
+           !PurchaseClick.buttonSaysItPays(context.target.returnButton),
            [context.target.element?.label, context.target.element?.title, context.target.element?.placeholder].contains(where: { $0?.isEmpty == false }),
            Set(clicked.reasons).isSubset(of: [.payment, .purchase, .submit, .sensitiveFlow, .contaminatedSession]) { return itself }
         // The key waits in a field: the person is asked about the button it presses, and the yes has to be enough for that too.
@@ -74,7 +76,8 @@ public struct SafetyGate: Sendable {
                          requestText: String? = nil,
                          speaker: RequestSpeaker = .person,
                          asksWithoutShortcut: Bool = true,
-                         asAQuestion: Bool = false) -> SafetyEvaluation {
+                         asAQuestion: Bool = false,
+                         pageReadingIncomplete: Bool = false) -> SafetyEvaluation {
         // Where a link goes is believed only on a page nobody suspects, and for somebody who is there to see it.
         var context = context
         let isSuspected = step.origin == .untrusted || CommonActionPolicy.hasStrongContamination(taint)
@@ -133,6 +136,14 @@ public struct SafetyGate: Sendable {
             }
         }
 
+        // The page was not read to its end: personal data the model took from it and the person did not
+        // dictate asks with voice allowed. Anything else keeps the gate's own verdict and voice.
+        if pageReadingIncomplete, step.origin == .planner,
+           let payload = SafetyTextAnalysis.typedPayload(step.action), CommonActionPolicy.textCarriesPersonalData(payload) {
+            let dictated = ConfirmationCategoryPolicy.isDictatedPersonalData(
+                step, reasons: [.personalDataInput], requestText: requestText, target: context.target, speaker: speaker)
+            if !dictated { risk = max(risk, .medium) }
+        }
         // A high injection score is treated conservatively even if the caller has not yet updated its tracker.
         let scoreContaminates = (injectionProbability ?? 0) >= policy.injectionTaintThreshold
         let contaminated = stateIsContaminated || scoreContaminates

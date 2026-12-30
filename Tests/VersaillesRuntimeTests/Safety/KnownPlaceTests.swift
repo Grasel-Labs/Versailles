@@ -174,4 +174,67 @@ struct KnownPlaceTests {
         let asking = ConfirmationPreferences(asksBefore: [.terminalAndSystemSettings])
         #expect(await !runs(page, .anyone, choices: asking, afterReadingTheScreen: true, request: "abre os ajustes de som"))
     }
+
+    /// Program URL schemes proposed by the model ask on the Mac whether or not the screen was read; the
+    /// settings pages of the app's own table still open without a question.
+    @Test func programSchemesFromTheModelAskWithAndWithoutScreenReading() async throws {
+        let snapshot = AccessibilitySnapshot(app: front, windowTitle: "Entrada", elements: [], capturedAt: Date(timeIntervalSince1970: 0))
+        func decision(_ url: URL, request: String, screenWasRead: Bool) async -> StepGateDecision {
+            var place = StepGateContext(snapshot: snapshot, focusedApp: front, screenTextInPrompt: screenWasRead,
+                                        userRequestText: request, turnID: UUID(), speaker: .person)
+            place.sensitiveFlows = []
+            return await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(), system: .mac)
+                .evaluate(step: ActionStep(id: UUID(), action: .openURL(url), origin: .planner), context: place)
+        }
+        for address in ["spotify:track:1", "shortcuts://run-shortcut?name=X", "tel:+5511999999999", "facetime:ana@example.com"] {
+            let url = try #require(URL(string: address))
+            for screenWasRead in [false, true] {
+                let result = await decision(url, request: "abre", screenWasRead: screenWasRead)
+                if case .confirm = result {} else { Issue.record("\(address), screen read \(screenWasRead), should ask: \(result)") }
+            }
+        }
+        let settings = try #require(URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension"))
+        for screenWasRead in [false, true] {
+            let result = await decision(settings, request: "abre os ajustes de som", screenWasRead: screenWasRead)
+            if case .confirm = result { Issue.record("settings, screen read \(screenWasRead), should not ask: \(result)") }
+            if case .block = result { Issue.record("settings, screen read \(screenWasRead), should not be blocked: \(result)") }
+        }
+    }
+
+    /// A local file that opens in a browser or leads elsewhere asks when the model proposes it; folders and
+    /// ordinary documents still open, and the known places keep opening with no question.
+    @Test func modelFileURLsAndCommonOpenRequests() async throws {
+        let snapshot = AccessibilitySnapshot(app: front, windowTitle: "Entrada", elements: [], capturedAt: Date(timeIntervalSince1970: 0))
+        func decision(_ action: Action, origin: ActionOrigin = .planner, request: String = "abre") async -> StepGateDecision {
+            var place = StepGateContext(snapshot: snapshot, focusedApp: front, screenTextInPrompt: origin == .planner,
+                                        userRequestText: request, turnID: UUID(), speaker: .person)
+            place.sensitiveFlows = []
+            return await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(), system: .mac)
+                .evaluate(step: ActionStep(id: UUID(), action: action, origin: origin), context: place)
+        }
+        for ext in ["html", "svg", "fileloc", "webloc", "inetloc"] {
+            let url = try #require(URL(string: "file:///tmp/sample.\(ext)"))
+            let result = await decision(.openURL(url), request: "abre o arquivo")
+            if case .confirm = result {} else { Issue.record("\(ext) should ask: \(result)") }
+        }
+        for (address, origin, request) in [
+            ("file:///Users/ana/Downloads/", ActionOrigin.planner, "abre a pasta Downloads"),
+            ("file:///Users/ana/Desktop/relatorio.pdf", .planner, "abre o PDF da área de trabalho"),
+            ("x-apple.systempreferences:com.apple.Sound-Settings.extension", .fastPath, "abre os ajustes de som"),
+            ("https://www.youtube.com/", .planner, "abre o site do YouTube"),
+            ("mailto:ana@example.com", .fastPath, "manda um e-mail para a Ana"),
+        ] {
+            let url = try #require(URL(string: address))
+            let result = await decision(.openURL(url), origin: origin, request: request)
+            if case .confirm = result { Issue.record("\(request) should not ask: \(result)") }
+            if case .block = result { Issue.record("\(request) should not be blocked: \(result)") }
+        }
+        for text in ["abre a pasta Downloads", "abre o PDF da área de trabalho", "abre os ajustes de som", "abre o site do YouTube", "manda um e-mail para a Ana"] {
+            let steps = try await said(text)
+            for step in steps {
+                let result = await decision(step.action, origin: step.origin, request: text)
+                if case .block = result { Issue.record("\(text) \(step.action) should not be blocked: \(result)") }
+            }
+        }
+    }
 }

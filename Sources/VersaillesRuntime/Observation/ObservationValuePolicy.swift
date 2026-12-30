@@ -95,6 +95,7 @@ enum ObservationValuePolicy {
     static let secretEmojiMarkers: [String] = [
         "🔒", "🔐", "🔏", "🔑", "🗝", "🛡", "🪪",
     ]
+    static let secretEmojiScalars: Set<Unicode.Scalar> = Set(secretEmojiMarkers.flatMap(\.unicodeScalars))
 
     /// Multi-word Latin secret phrases (case- and diacritic-folded, lowercased).
     /// Matched both as contiguous token sequences and in compacted form (e.g. `motdepasse`).
@@ -340,8 +341,10 @@ enum ObservationValuePolicy {
                 || cachedContainsSecret(element.label)
                 || cachedContainsSecret(element.placeholder)
                 || cachedContainsSecret(element.help)
+                || (editable && hasSecretEmoji(element))
                 || hasMaskOnlyHint(element)
                 || (editable && isMaskOnly(element.value))
+                || (editable && isOneTimeCodeField(element))
             hasOwnSecret[index] = ownSecret
 
             // For parent/sibling context, include `value` because AXStaticText often stores its
@@ -529,14 +532,41 @@ enum ObservationValuePolicy {
         }
         if isAllowlistedEditable(element) {
             return hasOwnSecretSignal(element, includeValue: false)
+                || hasSecretEmoji(element)
                 || hasMaskOnlyHint(element)
                 || isMaskOnly(element.value)
+                || isOneTimeCodeField(element)
         }
         if isKnownNonEditable(element) {
             return false
         }
         return isSecureUnknownRole(element, ownSecret: hasOwnSecretSignal(element, includeValue: false)
             || hasMaskOnlyHint(element))
+    }
+
+    private static let plainCodePromptWords: Set<String> = [
+        "enter", "type", "your", "the", "entrez", "saisissez", "votre", "le",
+        "geben", "sie", "ihr", "ihren", "den", "der", "eingeben",
+        "inserisci", "il", "tuo", "digite", "seu", "o", "ingresa", "introduce", "tu", "el",
+    ]
+
+    /// A plain single-line "Code" field holding a 4–8 alphanumeric value is treated as a one-time code,
+    /// excluding code editors and public code labels defined by `NamedValues.isPublicCode`.
+    private static func isOneTimeCodeField(_ element: ScreenElement) -> Bool {
+        let raw = normalizedRawRole(element.rawRole)
+        guard raw == "axtextfield" || raw == "axcombobox" else { return false }
+        guard let value = element.value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              (4...8).contains(value.count),
+              value.allSatisfy({ $0.isLetter || $0.isNumber }) else {
+            return false
+        }
+        let allHints = [element.title, element.label, element.placeholder, element.help].compactMap { $0 }
+        if allHints.contains(where: NamedValues.isPublicCode(in:)) { return false }
+        let nameHints = [element.title, element.label, element.placeholder].compactMap { $0 }
+        return nameHints.contains { hint in
+            let tokens = extractLatinTokens(from: normalizeForComparison(hint).latinSource)
+            return tokens.contains("code") && tokens.allSatisfy { $0 == "code" || plainCodePromptWords.contains($0) }
+        }
     }
 
     /// Role-name tokens that make an unknown or custom role read as a text-entry control.
@@ -622,7 +652,13 @@ enum ObservationValuePolicy {
 
     private static func containsSecretSignal(_ normalized: NormalizedLabel) -> Bool {
         if let nonLatin = normalized.nonLatinLowercased, emojiAndNonLatinIndex.mayBeIn(nonLatin) {
-            if secretEmojiMarkers.contains(where: { nonLatin.contains($0) }) {
+            // Preserve main's grapheme-cluster match (with variation selectors unstripped),
+            // and match by Unicode scalar when the emoji stands alone without letters.
+            if let raw = normalized.nonLatinRaw,
+               secretEmojiMarkers.contains(where: { raw.contains($0) }) {
+                return true
+            }
+            if containsSecretEmoji(nonLatin) && !containsAlphabeticScalar(nonLatin) {
                 return true
             }
             if nonLatinSecretSubstrings.contains(where: { nonLatin.contains($0) }) {
@@ -687,6 +723,9 @@ enum ObservationValuePolicy {
         /// Arabic alef folded + lowercased, preserving original non-Latin scripts for emoji and
         /// `nonLatinSecretSubstrings` matching. `nil` on the pure-ASCII fast path.
         let nonLatinLowercased: String?
+        /// Same as `nonLatinLowercased`, except variation selectors are kept so grapheme emoji
+        /// matching stays identical to prior behavior. `nil` on the pure-ASCII fast path.
+        let nonLatinRaw: String?
         /// NFKC + format controls stripped with conservative Cyrillic/Greek homoglyph folding,
         /// preserving letter case for camelCase Latin tokenization.
         let latinSource: String
@@ -719,6 +758,15 @@ enum ObservationValuePolicy {
     static func hasMaskOnlyHint(_ element: ScreenElement) -> Bool {
         isMaskOnly(element.title) || isMaskOnly(element.label)
             || isMaskOnly(element.placeholder) || isMaskOnly(element.help)
+    }
+
+    private static func containsSecretEmoji(_ text: String) -> Bool {
+        text.unicodeScalars.contains(where: secretEmojiScalars.contains)
+    }
+
+    private static func hasSecretEmoji(_ element: ScreenElement) -> Bool {
+        [element.title, element.label, element.placeholder, element.help]
+            .contains { $0.map(containsSecretEmoji) == true }
     }
 
     private static func containsAlphabeticScalar(_ text: String) -> Bool {
@@ -763,6 +811,7 @@ enum ObservationValuePolicy {
         if text.utf8.allSatisfy({ $0 < 0x80 }) {
             return NormalizedLabel(
                 nonLatinLowercased: nil,
+                nonLatinRaw: nil,
                 latinSource: text,
                 latinFolded: text.lowercased()
             )
@@ -770,30 +819,43 @@ enum ObservationValuePolicy {
 
         let compatibility = text.precomposedStringWithCompatibilityMapping
         var nonLatinScalars: [Unicode.Scalar] = []
+        var nonLatinRawScalars: [Unicode.Scalar]?
         var latinScalars: [Unicode.Scalar] = []
         nonLatinScalars.reserveCapacity(compatibility.unicodeScalars.count)
         latinScalars.reserveCapacity(compatibility.unicodeScalars.count)
 
         for scalar in compatibility.unicodeScalars {
             let v = scalar.value
+            if scalar.properties.isVariationSelector {
+                if nonLatinRawScalars == nil {
+                    nonLatinRawScalars = nonLatinScalars
+                }
+                nonLatinRawScalars?.append(scalar)
+                latinScalars.append(scalar)
+                continue
+            }
             if isStrippedFormatOrDiacritic(scalar, value: v) {
                 continue
             }
             if v == 0x0622 || v == 0x0623 || v == 0x0625 || v == 0x0671 {
                 nonLatinScalars.append(arabicAlef)
+                nonLatinRawScalars?.append(arabicAlef)
                 latinScalars.append(arabicAlef)
                 continue
             }
             nonLatinScalars.append(scalar)
+            nonLatinRawScalars?.append(scalar)
             latinScalars.append(foldHomoglyphToLatin(scalar))
         }
 
         let nonLatinLowercased = String(String.UnicodeScalarView(nonLatinScalars)).lowercased()
+        let nonLatinRaw = nonLatinRawScalars.map { String(String.UnicodeScalarView($0)).lowercased() } ?? nonLatinLowercased
         let latinSource = String(String.UnicodeScalarView(latinScalars))
         let latinFolded = foldForLatin(latinSource)
 
         return NormalizedLabel(
             nonLatinLowercased: nonLatinLowercased,
+            nonLatinRaw: nonLatinRaw,
             latinSource: latinSource,
             latinFolded: latinFolded
         )
@@ -801,7 +863,8 @@ enum ObservationValuePolicy {
 
     private static func isStrippedFormatOrDiacritic(_ scalar: Unicode.Scalar, value v: UInt32) -> Bool {
         // Explicit cover for all requested Cf controls (soft hyphen, ZW*, bidi, joiners, isolates,
-        // BOM), plus general category `.format` to catch the full Unicode Cf category.
+        // BOM) and general category `.format` (Cf). Variation selectors are handled in
+        // `normalizeForComparison` so `nonLatinRaw` keeps them for grapheme emoji matching.
         if v == 0x00AD
             || (v >= 0x200B && v <= 0x200F)
             || (v >= 0x202A && v <= 0x202E)

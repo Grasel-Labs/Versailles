@@ -170,6 +170,17 @@ struct NameInTheSoundCallTests {
         await bench.turnOff()
     }
 
+    @Test("the name alone measured as the computer's sound opens nothing", arguments: [false, true, nil] as [Bool?])
+    func theNameAloneByTheLoudspeaker(sound: Bool?) async {
+        bench.measured.value = .loudspeaker
+        await bench.turnOn()
+        var activation = call("Nessa", request: nil, sound: sound)
+        activation.measured = .loudspeaker
+        await controller.called(activation)
+        #expect(bench.opened.isEmpty)
+        await bench.turnOff()
+    }
+
     // MARK: With the other recognizer
 
     @Test("its words first, by the name or by the same cut; Apple's when it says nothing", arguments: [

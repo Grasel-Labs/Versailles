@@ -149,6 +149,7 @@ struct UnknownValueInAnAddressTests {
         "https://c.example/?x=Xk9mP2vQ7z", "https://c.example/?ref=hunter2%21Ab", "https://c.example/?data=kJ8sLq0PzT4w",
         "https://c.example/?note=correct+horse+battery+staple", "https://c.example/#Xk9mP2vQ7z", "https://c.example/?q=Xk9mP2vQ7z",
         "https://c.example/?a=1&b=9f8a7c6d5e4b", "https://c.example/?v=Xk9mP2vQ7z",
+        "https://example.com/?utm_source=newsletter&utm_campaign=xmas2026promo",
     ])
     func asks(_ address: String) throws {
         let url = try #require(URL(string: address))
@@ -163,7 +164,7 @@ struct UnknownValueInAnAddressTests {
         ("https://github.com/apple/swift/pull/42", "abre o PR 42"), ("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s", "abre o vídeo"),
         ("https://www.google.com/search?q=npm+ERR+ENOENT+package", "pesquisa esse erro"), ("https://example.com/?page=2&sort=price", "próxima página"),
         ("https://www.google.com/maps/dir/?api=1&origin=Curitiba&destination=Joinville", "rota de Curitiba pra Joinville"),
-        ("https://www.booking.com/?ss=Lisboa&checkin=2027-03-10", "hotel em Lisboa"), ("https://example.com/?utm_source=newsletter&utm_campaign=xmas2026promo", "abre a oferta"),
+        ("https://www.booking.com/?ss=Lisboa&checkin=2027-03-10", "hotel em Lisboa"), ("https://example.com/?utm_source=newsletter&utm_campaign=dezembro", "abre a oferta"),
         ("https://www.google.com/search?q=iphone+17+pro+256gb", "pesquisa iphone 17 pro 256gb"), ("https://localhost:3000/?debug=true", "abre o localhost"),
         ("https://docs.example/guide?lang=pt-BR#installation", "abre a documentação"),
     ])

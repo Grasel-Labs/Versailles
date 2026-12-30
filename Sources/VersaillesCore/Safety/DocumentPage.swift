@@ -11,7 +11,7 @@ public enum DocumentPage {
     public static func isADocument(_ field: ScreenElement, in snapshot: AccessibilitySnapshot, tree: ScreenTree) -> Bool {
         // A part of the screen that was not read may be the button.
         guard !snapshot.truncated, field.role == .textArea, field.isEnabled, !SafetyTextAnalysis.isSecureElementEvidence(field),
-              !SafetyTextAnalysis.isSearchField(field), let page = tree.page(of: field), let area = tree.visibleArea(of: page),
+              !SafetyTextAnalysis.isSearchField(field, in: snapshot), let page = tree.page(of: field), let area = tree.visibleArea(of: page),
               let box = field.frame?.intersection(area), size(box) > size(area) / 2 else { return false }
         let names = [field.title, field.label, field.placeholder, field.help]
         guard !says(writingToSomebody, in: names), !says(runningCommands, in: names + [page.title, page.label, snapshot.windowTitle]),
@@ -26,6 +26,7 @@ public enum DocumentPage {
         return !around.contains { element in
             if ScreenTree.isDialog(element) || element.role == .menu { return true }
             guard commits(element), !written.contains(element.id) else { return false }
+            if takesMoney(element) { return true }
             return !tree.holders(of: element).contains { [.row, .cell].contains($0.role) || $0.subrole == "AXDocumentArticle" }
         }
     }
@@ -50,6 +51,18 @@ public enum DocumentPage {
     private static let orders = [
         "enviar", "publicar", "postar", "pagar", "comprar", "confirmar", "send", "publish", "submit", "pay", "buy", "checkout", "confirm",
     ]
+
+    /// A button that pays, buys or finishes an order counts even inside an article of a page; comment and reply there do not.
+    private static func takesMoney(_ element: ScreenElement) -> Bool {
+        if ComposerNeighborhood.isPayButton(element) { return true }
+        let words = SafetyTextAnalysis.normalized([element.title, element.label].compactMap { $0 }.joined(separator: " "))
+            .split(separator: " ").map(String.init)
+        let paying = ActionVerbs.forms(["pagar", "comprar"]).union(["pay", "buy", "checkout"])
+        if !paying.isDisjoint(with: words) { return true }
+        let finishing = ActionVerbs.forms(["finalizar", "concluir", "confirmar"]).union(["finish", "complete", "confirm", "place"])
+        let purchases: Set<String> = ["compra", "pedido", "pagamento", "purchase", "order", "payment", "checkout"]
+        return !finishing.isDisjoint(with: words) && !purchases.isDisjoint(with: words)
+    }
 
     private static func says(_ terms: [String], in names: [String?]) -> Bool {
         SafetyTextAnalysis.containsAnyTerm(SafetyTextAnalysis.normalized(names.compactMap { $0 }.joined(separator: " ")), terms)

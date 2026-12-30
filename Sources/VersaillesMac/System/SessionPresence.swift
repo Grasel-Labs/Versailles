@@ -5,6 +5,7 @@ import CoreGraphics
 import CWinNative
 #endif
 import Foundation
+import VersaillesPlatform
 
 /// Whether the person is at this computer: unlocked, awake, with the display on, and theirs the session on screen.
 ///
@@ -68,6 +69,12 @@ public final class SessionPresence {
             return Facts(locked: lock.session == .locked, onScreen: onScreen, displayAsleep: false)
         }
         #endif
+
+        /// Why screen-derived data must not leave now, in the same reasons the other systems use.
+        public var screenOutOfReach: ScreenOutOfReach? {
+            if locked || displayAsleep { return .locked }
+            return onScreen ? nil : .unknownScreen
+        }
     }
 
     private let startObserving: SignalSource

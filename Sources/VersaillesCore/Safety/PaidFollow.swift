@@ -93,9 +93,30 @@ public enum PaidFollow {
         var opensByFollowing: Bool
 
         init(_ text: String) {
-            let lines = text.split(whereSeparator: \.isNewline).joined(separator: " · ")
-            written = Array(lines.split(whereSeparator: \.isWhitespace).joined(separator: " "))
-            var characters = written.map { SafetyTextAnalysis.normalized(String($0)).first ?? $0 }
+            let visibleScalars = text.unicodeScalars.filter { scalar in
+                switch scalar.value {
+                case 0x09...0x0D: return true
+                case 0x00AD, 0x200B...0x200F, 0x202A...0x202E, 0x2060...0x206F, 0xFEFF: return false
+                default: return !CharacterSet.controlCharacters.contains(scalar)
+                }
+            }
+            let lines = String(String.UnicodeScalarView(visibleScalars)).split(whereSeparator: \.isNewline).joined(separator: " · ")
+            let collapsed = lines.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            var keptWritten: [Character] = []
+            var characters: [Character] = []
+            keptWritten.reserveCapacity(collapsed.count)
+            characters.reserveCapacity(collapsed.count)
+            for character in collapsed {
+                if character == " " {
+                    keptWritten.append(" ")
+                    characters.append(" ")
+                    continue
+                }
+                guard let plainCharacter = SafetyTextAnalysis.normalized(String(character)).first else { continue }
+                keptWritten.append(character)
+                characters.append(plainCharacter)
+            }
+            written = keptWritten
             let whole = String(characters)
             opensByFollowing = SecretPatternMatcher.containsMatch(regex: PaidFollow.openingByFollowing, in: whole)
             if let found = PaidFollow.named?.firstMatch(in: whole, range: NSRange(whole.startIndex..., in: whole)),
@@ -124,8 +145,12 @@ public enum PaidFollow {
     /// What is no part of a name even with no mark before it: a price with cents or by the month, how often it is billed, and,
     /// when it ends the label, any amount, a way to pay, a paid plan or the end of a card's number ("to Ana $5", "to Ana with
     /// PayPal", not "to 5 Dollar Dinners").
+    private static let unanchoredWays = SubscriptionButton.waysToPay.subtracting(["card", "cartao"])
     private static let chargingInAName = try? NSRegularExpression(
         pattern: #"(?:[a-z]{0,2}\p{Sc}\s?\d[\d.]*[.,]\d{2}\b|\b\#(codes)\s?\d[\d.]*[.,]\d{2}\b|\d[\d.]*[.,]\d{2}\s?(?:\p{Sc}|\#(codesAfter)\b)|"#
+            + #"(?<=\S\s)(?:[a-z]{0,2}\p{Sc}\s?\d[\d.,]*|\b\#(codes)\s?\d[\d.,]*|\d[\d.,]*\s?(?:\p{Sc}|\#(codesAfter)\b)|"#
+            + #"\b(?:com|with|via|using|usando|pelo|pela|through)\s+\#(whose)(?:\w+\s?pay|\#(oneOf(unanchoredWays))\b|"#
+            + #"(?:cartao|card)(?:\s+(?:de\s+)?(?:credito|debito|salvo|saved|on file|final|ending)\b|\W*$)))|"#
             + #"\#(amountByTheMonth)|(?<=\S\s)(?:billed|charged|cobrad[oa]|cobranca)\s+(?:monthly|yearly|annually|weekly|mensal(?:mente)?|anual(?:mente)?|"#
             + #"semanal(?:mente)?|(?:por|per|every|a cada)\s+(?:mes|month|ano|year|semana|week))\b|"#
             + #"(?:(?:\#(RiskClassifier.moneyAmountRegex?.pattern ?? "(?!)"))[\d.,]*|\d[\d.,]*\s?(?:cents|centavos)|\#(paidPlan)|"#

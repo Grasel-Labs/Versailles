@@ -14,7 +14,7 @@ struct ReasoningEffortDefaultTests {
         if let ref = entry.secretRef {
             try await secrets.setSecret(Secret("qg-sk-testkey12345678"), for: ref)
         }
-        let factory = ProviderFactory(secretStore: secrets, transport: MockHTTPTransport())
+        let factory = ProviderFactory(secretStore: secrets, transport: MockHTTPTransport(), screenOutOfReach: nil)
         let result = await factory.build(configuration: ProvidersConfiguration(providers: [entry]))
         let generator = await result.registry.generatorProvider(requiring: [.textGeneration])
         return try #require(generator as? OpenAICompatibleGenerator)
@@ -69,7 +69,7 @@ struct ReasoningEffortDefaultTests {
                 return effort == "none" || effort == "low"
             }
         )
-        let factory = ProviderFactory(secretStore: secrets, transport: transport, chatGPTGate: gate)
+        let factory = ProviderFactory(secretStore: secrets, transport: transport, chatGPTGate: gate, screenOutOfReach: nil)
         for _ in 0..<10 {
             let built = await factory.build(configuration: ProvidersConfiguration(providers: [entry]))
             #expect(built.issues.isEmpty)
@@ -95,7 +95,7 @@ struct ReasoningEffortDefaultTests {
                 return level == "minimal"
             }
         )
-        let factory = ProviderFactory(secretStore: secrets, transport: transport)
+        let factory = ProviderFactory(secretStore: secrets, transport: transport, screenOutOfReach: nil)
         for _ in 0..<10 {
             let built = await factory.build(configuration: ProvidersConfiguration(providers: [entry]))
             #expect(built.issues.isEmpty)
@@ -122,7 +122,7 @@ struct ReasoningEffortDefaultTests {
                 return effort == "none" || effort == "low"
             }
         )
-        let factory = ProviderFactory(secretStore: secrets, transport: transport)
+        let factory = ProviderFactory(secretStore: secrets, transport: transport, screenOutOfReach: nil)
         for _ in 0..<10 {
             let built = await factory.build(configuration: ProvidersConfiguration(providers: [entry]))
             #expect(built.issues.isEmpty)
@@ -149,7 +149,7 @@ struct ReasoningEffortDefaultTests {
             let effort = body["reasoning_effort"] as? String
             return effort == "none" || effort == "low"
         }
-        let openAIFactory = ProviderFactory(secretStore: secrets, transport: openAITransport)
+        let openAIFactory = ProviderFactory(secretStore: secrets, transport: openAITransport, screenOutOfReach: nil)
         let openAIBuilt = await openAIFactory.build(configuration: ProvidersConfiguration(providers: [openAIEntry]))
         let openAIGen = try #require(await openAIBuilt.registry.generatorProvider(requiring: [.textGeneration]))
         #expect(try await runText(openAIGen) == "ok")
@@ -160,7 +160,7 @@ struct ReasoningEffortDefaultTests {
 
         // Same model name on another host still asks for "none" first.
         let qgTransport = EffortRefusingTransport(sse: sse) { _ in false }
-        let qgFactory = ProviderFactory(secretStore: secrets, transport: qgTransport)
+        let qgFactory = ProviderFactory(secretStore: secrets, transport: qgTransport, screenOutOfReach: nil)
         let qgBuilt = await qgFactory.build(configuration: ProvidersConfiguration(providers: [quebraGalhoEntry]))
         let qgGen = try #require(await qgBuilt.registry.generatorProvider(requiring: [.textGeneration]))
         #expect(try await runText(qgGen) == "ok")

@@ -121,6 +121,21 @@ int versailles_win_sha256(const char *path, char hex[65]) {
     return count == 0;
 }
 
+int versailles_win_sha256_fd(int fd, char hex[65]) {
+    GChecksum *sum = g_checksum_new(G_CHECKSUM_SHA256);
+    unsigned char *buffer = g_malloc(1 << 20);
+    off_t offset = 0;
+    ssize_t count;
+    while ((count = pread(fd, buffer, 1 << 20, offset)) > 0) {
+        g_checksum_update(sum, buffer, count);
+        offset += count;
+    }
+    g_free(buffer);
+    if (count == 0) g_strlcpy(hex, g_checksum_get_string(sum), 65);
+    g_checksum_free(sum);
+    return count == 0;
+}
+
 int versailles_win_sha256_bytes(const uint8_t *bytes, size_t count, char hex[65]) {
     char *sum = bytes || !count ? g_compute_checksum_for_data(G_CHECKSUM_SHA256, bytes, count) : NULL;
     if (sum) g_strlcpy(hex, sum, 65);

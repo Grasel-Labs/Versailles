@@ -56,7 +56,7 @@ enum WebPageClassifier {
     /// The flows of the page for `step`; without a step, `.messaging` tells whether the page has a place to
     /// write to other people.
     static func flows(url: URL?, title: String?, snapshot: AccessibilitySnapshot?,
-                      step: ActionStep? = nil) -> Set<SensitiveFlow> {
+                      step: ActionStep? = nil, resolvedElement: ScreenElement? = nil) -> Set<SensitiveFlow> {
         var flows = Set<SensitiveFlow>()
         let urlTokens = tokens(of: url.map(addressText) ?? "")
         let titleTokens = tokens(of: title ?? "")
@@ -92,9 +92,9 @@ enum WebPageClassifier {
             || !conversationPageWords.isDisjoint(with: titleTokens))
         if let step, let snapshot {
             let writesToPeople = { (field: ScreenElement) in
-                (conversationPage || messageFields.contains(field.id)) && !ComposerNeighborhood.isSearchField(field)
+                (conversationPage || messageFields.contains(field.id)) && !ComposerNeighborhood.isSearchField(field, in: snapshot)
             }
-            if ConversationTarget(step.action, in: snapshot)
+            if ConversationTarget(step.action, in: snapshot, resolvedElement: resolvedElement)
                 .isInAConversation(writesToPeople: writesToPeople, unknown: conversationPage) {
                 flows.insert(.messaging)
             }
@@ -127,6 +127,10 @@ enum WebPageClassifier {
         (url.host?.split(separator: ".").map(String.init) ?? []) + url.pathComponents + (url.fragment?.split(separator: "/").map(String.init) ?? [])
     }
 
+    private static let purchaseAddressWords: Set<String> = checkoutWords.union([
+        "pedido", "pedidos", "compra", "compras", "order", "orders", "purchase", "purchases",
+    ])
+
     private static let besideCheckout: Set<String> = [
         "compra", "compras", "pedido", "order", "shopping", "de", "do", "da", "of", "my", "meu", "minha", "secure", "step", "etapa",
         "one", "page", "onepage", "html", "htm", "php", "aspx", "jsp",
@@ -141,6 +145,8 @@ enum WebPageClassifier {
     static func isOnlyAHeadline(url: URL?, title: String?, snapshot: AccessibilitySnapshot) -> Bool {
         guard let url, let title, !addressParts(url).contains(where: { isTheNameOfAPayment($0) }), !isTheTitleOfAPayment(title),
               isToBeRead(snapshot.elements, title: title) || isACartOfSomething(title), !MoneyOnScreen.mayBeShown(in: snapshot.elements, title: title) else { return false }
+        // A reading cut short may have missed the control of the payment: only an address with no purchase word stays a headline.
+        if snapshot.truncated, !tokens(of: addressText(url)).isDisjoint(with: purchaseAddressWords) { return false }
         return !snapshot.elements.contains { element in
             isAPayButton(element) || asksHowToPay(element) || tellsOfAPayment(element)
                 || isTextInput(element) && (element.subrole == "AXSecureTextField" || PaymentAndIdentityData.isBlockedField(element, flows: [.checkout])
@@ -317,7 +323,7 @@ struct ConversationTarget {
     private let snapshot: AccessibilitySnapshot
     private let isReturn: Bool
 
-    init(_ action: Action, in snapshot: AccessibilitySnapshot) {
+    init(_ action: Action, in snapshot: AccessibilitySnapshot, resolvedElement: ScreenElement? = nil) {
         self.snapshot = snapshot
         switch action {
         // Cmd+Return is a shortcut to send.
@@ -328,7 +334,14 @@ struct ConversationTarget {
         }
         func element(_ id: ElementID?) -> ScreenElement? { id.flatMap { id in snapshot.elements.first { $0.id == id } } }
         let focus = element(snapshot.focusedElement) ?? snapshot.elements.first(where: \.isFocused)
-        if SessionGateEnrichment.isPasteAction(action, snapshot: snapshot) {
+        let targetElement: ScreenElement? = resolvedElement ?? {
+            switch action {
+            case let .click(.element(id), _, _), let .performElementAction(id, _): return element(id)
+            case .click(.focused, _, _): return focus
+            default: return nil
+            }
+        }()
+        if SafetyTextAnalysis.isPasteInvocation(action, element: targetElement) {
             touch = .focus(focus)
             return
         }

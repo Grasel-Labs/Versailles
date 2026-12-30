@@ -15,7 +15,7 @@ struct SharedKeyServiceTests {
         let secrets = InMemorySecretStore()
         if let ref = entry?.secretRef { try await secrets.setSecret(Secret(key), for: ref) }
         let transport = StubTransport { _ in HTTPResponse(statusCode: status, body: Data(body.utf8)) }
-        return (ProviderConnectionTester(secretStore: secrets, transport: transport), transport)
+        return (ProviderConnectionTester(secretStore: secrets, transport: transport, configuration: nil), transport)
     }
 
     private func names(_ result: ModelListResult) -> [String] {
@@ -216,7 +216,7 @@ struct SharedKeyServiceTests {
             }
             return go ? HTTPResponse(statusCode: 200, body: Data(usage.utf8)) : HTTPResponse(statusCode: 404)
         }
-        return (ProviderConnectionTester(secretStore: secrets, transport: transport), transport)
+        return (ProviderConnectionTester(secretStore: secrets, transport: transport, configuration: nil), transport)
     }
 
     @Test func openCodeProvesTheKeyForFreeFromEitherTab() async throws {
@@ -256,11 +256,11 @@ struct SharedKeyServiceTests {
         let secrets = InMemorySecretStore()
         try await secrets.setSecret(Secret(key), for: SharedKeyService.openCode.secretRef)
         let offline = StubTransport { _ in throw URLError(.notConnectedToInternet) }
-        #expect(await ProviderConnectionTester(secretStore: secrets, transport: offline).openCodeAccount(for: .openCode()) == nil)
+        #expect(await ProviderConnectionTester(secretStore: secrets, transport: offline, configuration: nil).openCodeAccount(for: .openCode()) == nil)
         // No key, or a provider somewhere else: nothing is asked.
         let silent = StubTransport { _ in HTTPResponse(statusCode: 200) }
-        #expect(await ProviderConnectionTester(secretStore: InMemorySecretStore(), transport: silent).openCodeAccount(for: .openCode()) == nil)
-        #expect(await ProviderConnectionTester(secretStore: secrets, transport: silent).openCodeAccount(for: .quebraGalho()) == nil)
+        #expect(await ProviderConnectionTester(secretStore: InMemorySecretStore(), transport: silent, configuration: nil).openCodeAccount(for: .openCode()) == nil)
+        #expect(await ProviderConnectionTester(secretStore: secrets, transport: silent, configuration: nil).openCodeAccount(for: .quebraGalho()) == nil)
         #expect(silent.recordedRequests().isEmpty)
     }
 

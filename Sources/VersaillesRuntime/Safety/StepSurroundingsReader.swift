@@ -248,25 +248,70 @@ struct StepSurroundingsReader {
     private func withTheRest(_ message: StepSurroundings.OutgoingMessage, around element: ScreenElement) -> StepSurroundings.OutgoingMessage {
         var message = message
         let place = place(of: element)
-        message.hasAttachment = place.contains(where: AttachmentButton.takesOut)
-        message.hasMoreFields = place.contains { field in
+        message.attachment = place.contains(where: AttachmentButton.takesOut) ? attachmentSignature(in: place) : nil
+        message.hasAttachment = message.attachment != nil
+        let others = place.filter { field in
             isATextBox(field) && !SurfaceClassifier.isSecureTextField(field) && !isNamed(field, Self.subjects.union(Self.receivers))
                 && field.value != nil && mayHoldADraft(field) && field.id != element.id && field.value != message.text
-        }
+        }.map(Self.fieldSignature)
+        message.moreFields = others.isEmpty ? nil : others.joined(separator: "\u{1F}")
+        message.hasMoreFields = message.moreFields != nil
         return message
     }
 
-    /// The text fields that say what `step` sends and to whom, its own first, and the header or the row with the name of the conversation: what a
-    /// question shows, to be asked again after the yes.
-    static func fieldsSent(by step: ActionStep, from target: ScreenElement, in snapshot: AccessibilitySnapshot) -> [ScreenElement] {
+    private static func fieldSignature(_ field: ScreenElement) -> String {
+        [field.title, field.label, field.placeholder, field.value].compactMap { $0 }
+            .map { TextNormalizer.normalize($0) }.joined(separator: "|")
+    }
+
+    private func attachmentSignature(in place: [ScreenElement]) -> String {
+        let attached = attachments(in: place)
+        let source = attached.isEmpty ? place.filter { AttachmentButton.takesOut($0) } : attached
+        return source.map(Self.fieldSignature).joined(separator: "\u{1F}")
+    }
+
+    /// The text fields that say what `step` sends and to whom, its own first, the header or row with the name of the
+    /// conversation, and what is attached: what a question shows, to be asked again after the yes.
+    static func fieldsSent(
+        by step: ActionStep, from target: ScreenElement, flows: Set<SensitiveFlow>, in snapshot: AccessibilitySnapshot
+    ) -> [ScreenElement] {
         let reader = StepSurroundingsReader(
-            step: step, target: target, focus: nil, flows: [], again: nil, snapshot: snapshot, reading: GateReading())
+            step: step, target: target, focus: nil, flows: flows, again: nil, snapshot: snapshot, reading: GateReading())
         let place = reader.place(of: target)
-        let fields = ([target] + place.filter { $0.id != target.id }).filter(reader.isATextBox).filter { !SurfaceClassifier.isSecureTextField($0) }.prefix(4)
+        let fields = ([target] + place.filter { $0.id != target.id }).filter(reader.isATextBox).filter { !SurfaceClassifier.isSecureTextField($0) }
         let box = isTextInput(target) ? target : reader.theOnlyText(among: place)?.box
-        // Another conversation may be open by then, with the same words in its box.
-        guard !fields.isEmpty, let header = reader.recipient(in: place, from: box)?.source else { return Array(fields) }
-        return fields + [header]
+        var watched = Array(fields)
+        var seen = Set(watched.map(\.id))
+        func add(_ element: ScreenElement) {
+            if seen.insert(element.id).inserted { watched.append(element) }
+        }
+        if let header = reader.recipient(in: place, from: box)?.source, !fields.isEmpty { add(header) }
+        for attachment in reader.attachments(in: place) { add(attachment) }
+        return watched
+    }
+
+    /// The attachment controls and what names or holds them: a file beside its remove button changes the message too.
+    private func attachments(in place: [ScreenElement]) -> [ScreenElement] {
+        let controls = place.filter { AttachmentButton.takesOut($0) || AttachmentButton.takesOutWithoutSayingWhat($0) }
+        guard !controls.isEmpty else { return [] }
+        var result: [ScreenElement] = [], seen = Set<ElementID>()
+        func add(_ element: ScreenElement) {
+            if seen.insert(element.id).inserted { result.append(element) }
+        }
+        for control in controls {
+            add(control)
+            let holders = tree.holders(of: control)
+            if let holder = holders.first(where: { h in
+                !ScreenTree.isDialog(h) && !ScreenTree.isPage(h) && ![.window, .scrollArea].contains(h.role)
+            }) {
+                add(holder)
+                for inner in tree.inside(holder) { add(inner) }
+            }
+            for other in place where other.id != control.id && [.staticText, .cell, .row].contains(other.role) && isNear(other, control) {
+                add(other)
+            }
+        }
+        return result
     }
 
     /// What the button named `Enviar`, `Publicar`, `Send`... sends: the one text written around it. Nil when it may be another.

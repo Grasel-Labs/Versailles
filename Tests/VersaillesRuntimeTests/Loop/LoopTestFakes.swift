@@ -450,18 +450,23 @@ actor FakeStepExecutor: StepExecutor {
 
     private var stepDelay: Duration
     private var customHandler: (@Sendable (ActionStep) async -> ActionExecutionResult)?
+    private let textAnswer: (@Sendable (ScreenElement) async -> FieldText?)?
     /// When set, the step delay passes on this time (which the test moves) and not on the real clock.
     private let time: ManualTimeSource?
 
     init(
         stepDelay: Duration = .zero,
         time: ManualTimeSource? = nil,
-        customHandler: (@Sendable (ActionStep) async -> ActionExecutionResult)? = nil
+        customHandler: (@Sendable (ActionStep) async -> ActionExecutionResult)? = nil,
+        textAnswer: (@Sendable (ScreenElement) async -> FieldText?)? = nil
     ) {
         self.stepDelay = stepDelay
         self.time = time
         self.customHandler = customHandler
+        self.textAnswer = textAnswer
     }
+
+    func text(in field: ScreenElement) async -> FieldText? { await textAnswer?(field) }
 
     private var pointer: Point?
     func setPointer(_ point: Point?) { pointer = point }

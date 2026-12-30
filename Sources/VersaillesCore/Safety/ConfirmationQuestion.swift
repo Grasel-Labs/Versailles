@@ -191,6 +191,7 @@ public enum ConfirmationQuestion {
             }
         case let .openURL(url):
             if let host = url.host, !host.isEmpty { return "Abrir o site \(host)?" }
+            if let file = fileToOpen(url, english: false) { return file }
             return "Abrir um endereço?"
         case .drag:
             return "Arrastar\(item.named.map { " \($0)" } ?? "") \(dragPlace(target, quotesTheScreen: quotesTheScreen, english: false))\(inPlace)?"
@@ -578,6 +579,7 @@ public enum ConfirmationQuestion {
             }
         case let .openURL(url):
             if let host = url.host, !host.isEmpty { return "Open the website \(host)?" }
+            if let file = fileToOpen(url, english: true) { return file }
             return "Open an address?"
         case .drag:
             return "Drag\(named.map { " \($0)" } ?? "") \(dragPlace(target, quotesTheScreen: quotesTheScreen, english: true))\(anyPlace)?"
@@ -737,6 +739,13 @@ public enum ConfirmationQuestion {
     static func deletes(_ actionName: String?) -> Bool {
         guard let name = actionName.map(TextNormalizer.normalize) else { return false }
         return deletingActionWords.contains { name.contains($0) }
+    }
+
+    private static func fileToOpen(_ url: URL, english: Bool) -> String? {
+        guard url.scheme?.lowercased() == "file",
+              ["html", "svg", "fileloc"].contains(url.pathExtension.lowercased()),
+              let name = quoted(cut(url.lastPathComponent, limit: nameLimit)) else { return nil }
+        return english ? "Open the file \(name)?" : "Abrir o arquivo \(name)?"
     }
 
     private static func quoted(_ text: String?) -> String? {

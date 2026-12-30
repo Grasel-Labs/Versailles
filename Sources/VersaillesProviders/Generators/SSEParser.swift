@@ -129,7 +129,7 @@ public struct SSEParser: Sendable {
             currentEvent = String(value)
         case "data":
             let valueString = String(value)
-            currentEventBytes += valueString.utf8.count
+            currentEventBytes += max(1, valueString.utf8.count)
             if currentEventBytes > maxBufferBytes {
                 throw VersaillesError.decoding("SSE event exceeded maximum buffer size (\(maxBufferBytes) bytes)")
             }

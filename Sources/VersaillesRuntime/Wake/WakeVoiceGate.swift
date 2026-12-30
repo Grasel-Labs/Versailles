@@ -184,8 +184,9 @@ public struct WakeVoiceGate: Sendable {
     public mutating func process(level rawLevel: Float, at now: ContinuousClock.Instant) -> WakeGateEvent? {
         let level = rawLevel.isFinite ? min(1, max(0, rawLevel)) : 0
         learnFloor(from: level, at: now)
-        // A buffer is handed over when it ends: its sound began when the one before it did.
-        let began = lastHeard ?? now
+        // A buffer is handed over when it ends: its sound began when the one before it did. A gap longer than the
+        // window means the frames are no longer contiguous, so the sound began with this one.
+        let began = lastHeard.flatMap { now - $0 <= configuration.floorWindow ? $0 : nil } ?? now
         let rise = rise(level, at: now)
         if isVoiceActive {
             let pause = pause(level, from: began, at: now)

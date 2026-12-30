@@ -77,7 +77,7 @@ enum EverydayActionPolicy {
         case let .press(combo):
             // A web search box can span several lines. Return still searches there.
             if combo == KeyCombo(.return), risk == .low, own.isEmpty, target.isWebPage, target.sensitiveFlows.isEmpty,
-               [.person, .caller, .anyone].contains(speaker), SafetyTextAnalysis.isSearchField(target.element) { return true }
+               [.person, .caller, .anyone].contains(speaker), target.isInASearchField { return true }
             // An unknown focus is the only thing that may be wrong with the key.
             return own.isSubset(of: [.unknownTarget]) && isHarmlessKey(combo, context: context, requestText: requestText, speaker: speaker)
         default:
@@ -131,7 +131,7 @@ enum EverydayActionPolicy {
         let said: String?
         switch action {
         case let .press(combo) where combo.key == "return" && combo.modifiers.isEmpty:
-            guard SafetyTextAnalysis.isSearchField(target.element) else { return false }
+            guard target.isInASearchField else { return false }
             said = target.element?.value
         case let .typeText(text, _), let .setValue(_, text): said = text
         case .click, .performElementAction: said = SafetyTextAnalysis.visibleLabel(target.element)

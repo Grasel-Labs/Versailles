@@ -15,7 +15,8 @@ extension WindowsSessionAssembly {
     func buildRegistry() async -> (registry: ProviderRegistry, keyProblem: SecretAccessProblem?) {
         // Nobody outside is there to be asked: not to decide, write, hear or speak, and not ahead of time either.
         guard !isLocalMode else { return (ProviderRegistry(), nil) }
-        let factory = ProviderFactory(secretStore: secrets, transport: transport, platformFactories: .decisions)
+        let factory = ProviderFactory(secretStore: secrets, transport: transport, platformFactories: .decisions,
+                                      screenOutOfReach: { [screen] in screen.outOfReach })
         var configuration = (try? configurationStore.load()) ?? ProvidersConfiguration()
         // Pass the user's personal words to OpenAI-compatible STT via `prompt` without mutating saved config or logging them.
         let words = PersonalWords.load().words

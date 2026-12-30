@@ -198,6 +198,10 @@ test("quota: per person, in total, per day, and closed when misconfigured", () =
   assert.equal(take("a"), true);
   const ipv6 = createQuota({ perPerson: 1, perDay: 9 });
   assert.deepEqual(["2001:db8:1:2::1", "2001:db8:1:2:3:4:5:6", "2001:db8:1:3::1"].map(ipv6), [true, false, true]);
+  const oneNetwork = createQuota({ perPerson: 1, perDay: 9 });
+  assert.deepEqual(["2001:db8::1:2:3:4", "2001:db8:0:0:1::", "2001:0DB8:0000:0000:ffff::1", "2001:db8:0:1::1"].map(oneNetwork), [true, false, false, true]);
+  const mapped = createQuota({ perPerson: 1, perDay: 9 });
+  assert.deepEqual(["2001:db8::ffff:192.0.2.1", "2001:db8:0:0::ffff:c000:201", "2001:db8:0:1::ffff:192.0.3.1"].map(mapped), [true, false, true]);
   assert.equal(createQuota({ perPerson: NaN, perDay: 50 })("a"), false);
   assert.equal(createQuota({ perPerson: 5, perDay: NaN })("a"), false);
 });

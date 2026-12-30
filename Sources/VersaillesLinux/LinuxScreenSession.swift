@@ -55,9 +55,17 @@ extension WindowsSessionAssembly {
         }
     }
 
+    private var welcomeIsOver: Bool {
+        let folder = configurationStore.fileURL.deletingLastPathComponent()
+        let welcome = OnboardingStateStore(fileURL: folder.appendingPathComponent(OnboardingStateStore.defaultURL.lastPathComponent))
+        return (try? welcome.loadIfPresent())?.currentStep == .completed
+    }
+
     /// The installed applications, with what only the system knows of them.
     var resolver: DefaultBrowserApplicationResolver {
-        let sites = BrowserHistorySites.shared
+        let sites = historySites
+        // As on the Mac, nothing of the histories is read before the welcome, which has their switch, is over.
+        if welcomeIsOver { sites.setupFinished() }
         return DefaultBrowserApplicationResolver(
             base: catalog, defaultBrowser: WindowsApplicationController.defaultBrowser,
             knownSite: { sites.site(named: $0) }, firstKnownSitesArrived: { await sites.firstIndexArrived() },

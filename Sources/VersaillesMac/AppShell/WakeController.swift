@@ -985,6 +985,7 @@ public final class WakeController {
     private func provenByTheSound(_ call: WakeActivation, reader: SecondReader?, wasShown: Bool, names: WakePhraseDetector,
                                   closed: ContinuousClock.Instant) async -> WakeActivation? {
         var call = call
+        guard call.measured != .loudspeaker else { return nil }
         let isOverSound = call.soundWhileSaid != false
         // The name alone has no words to measure: over sound it may be anybody's.
         if isOverSound {
@@ -1174,12 +1175,14 @@ public final class WakeController {
                 }
             }
             if !isRequest, activation.measured != .loudspeaker, isAsInSilence(activation.measured) {
-                isRequest = await namesSomethingInFront(activation.request ?? request)
+                let named = await namesSomethingInFront(activation.request ?? request)
                 guard started == requestsStarted else { return false }
                 guard settings.isActive else {
                     requestRunning = false
                     return false
                 }
+                isRequest = named
+                if named { activation.isNamedOnScreen = true }
                 if !isRequest, RequestRefusal.isRefusal(activation.request ?? request), takenBack() {
                     ShortcutTrace.log("taken back: the words in doubt are left", category: "wake")
                 } else if !isRequest, mayGoOn(activation.request ?? request) {
@@ -1203,9 +1206,7 @@ public final class WakeController {
                 activation.measured = await measure(activation)
                 guard started == requestsStarted else { return false }
             }
-            if activation.measured == .loudspeaker, activation.request == nil {
-                activation.measured = nil
-            } else if activation.measured != .loudspeaker, let reader {
+            if activation.measured != .loudspeaker, let reader {
                 activation = await reader.hear(activation, begun: begun, isOverSound: isOverSound, names: names, closed: closed,
                                                clock: environment.clock, asks: { _, _ in true })
                 guard started == requestsStarted else { return false }

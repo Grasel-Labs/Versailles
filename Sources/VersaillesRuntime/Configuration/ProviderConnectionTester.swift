@@ -11,6 +11,7 @@ public enum ProviderConnectionFailure: String, Hashable, Codable, Sendable {
     case invalidConfiguration
     case missingSecret
     case secretStoreError
+    case keyOriginMismatch
     case rejectedKey
     case insufficientBalance
     case endpointNotFound
@@ -128,6 +129,7 @@ public struct ProviderConnectionTester: Sendable {
     private let timeout: Duration
     private let claudeCodeConsent: ClaudeCodeRiskConsent
     private let claudeCodeDiscovery: ClaudeCodeDiscovery
+    private let configuration: ProvidersConfiguration?
 
     public init(
         secretStore: any SecretStore,
@@ -135,7 +137,8 @@ public struct ProviderConnectionTester: Sendable {
         timeout: Duration = ProviderConnectionTester.defaultTimeout,
         chatGPTGate: ChatGPTSessionGate = .shared,
         claudeCodeConsent: ClaudeCodeRiskConsent = ClaudeCodeRiskConsent(),
-        claudeCodeDiscovery: ClaudeCodeDiscovery = ClaudeCodeDiscovery()
+        claudeCodeDiscovery: ClaudeCodeDiscovery = ClaudeCodeDiscovery(),
+        configuration: ProvidersConfiguration?
     ) {
         self.claudeCodeConsent = claudeCodeConsent
         self.claudeCodeDiscovery = claudeCodeDiscovery
@@ -143,6 +146,7 @@ public struct ProviderConnectionTester: Sendable {
         self.secretStore = secretStore
         self.transport = transport
         self.timeout = timeout
+        self.configuration = configuration
     }
 
     /// Title of the explicit paid Jev action, in the system language.
@@ -714,13 +718,19 @@ public struct ProviderConnectionTester: Sendable {
             return .success(nil)
         }
         do {
-            let secret = try await secretStore.secret(for: ref)
+            let allowed = configuration.flatMap { SecretOriginBinding.originsByRef(in: $0)[ref] }
+            let secret = try await SecretOriginBinding.resolveSecret(for: entry, adopting: allowed, in: secretStore)
             if let secret, !secret.reveal().isEmpty {
                 return .success(secret)
             }
             return .failure(Self.report(
                 providerID: entry.id, failure: .missingSecret,
                 message: appText("Falta adicionar a chave deste provedor.", "This provider's key hasn't been added yet.")
+            ))
+        } catch SecretOriginProblem.boundToAnotherAddress {
+            return .failure(Self.report(
+                providerID: entry.id, failure: .keyOriginMismatch,
+                message: SecretOriginBinding.mismatchMessage
             ))
         } catch {
             if error is CancellationError || Task.isCancelled {

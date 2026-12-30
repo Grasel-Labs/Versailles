@@ -354,18 +354,19 @@ struct CloseSafetyTests {
             )
             let input = FakeInputDriver()
             let apps = FakeApplicationController(runningApplications: [macTerminal, macBrowser])
-            let macExecutor = ActionExecutor(input: input, applications: apps, accessibility: reader, system: .mac)
+            let macExecutor = ActionExecutor(input: input, applications: apps, accessibility: reader, clock: RecordingClock(), system: .mac)
             let macStep = ActionStep(id: UUID(), action: .press(closeKey), origin: .fastPath)
             let macResult = await macExecutor.executeStep(macStep, approvedTarget: nil, approvedDropTarget: nil, approvedApplication: macTerminal)
             #expect(macResult.outcome != ActionOutcome.success, "must fail when focus switched right before \(closeKey)")
             #expect(input.recordedPrimitives().isEmpty, "must press no key on the wrong program for \(closeKey)")
         }
 
-        // Non-close shortcuts must not perform an extra frontmost check right before pressing.
+        // Every application shortcut checks the front application right before its key goes out. Another one
+        // came forward and does not come back: nothing is sent to it.
         for key in [
             try KeyCombo(key: "c", modifiers: [.command]),
             try KeyCombo(key: "l", modifiers: [.command]),
-            try KeyCombo(key: "volume-up", modifiers: []),
+            try KeyCombo(key: "end", modifiers: [.command]),
         ] {
             let reader = FrontSwitchingReader(
                 base: FakeAccessibilityReader(frontmost: macTerminal),
@@ -373,13 +374,35 @@ struct CloseSafetyTests {
                 next: macBrowser,
                 switchOnCall: 2
             )
-            let input = FakeInputDriver()
+            let input = FakeInputDriver(), clock = RecordingClock()
             let apps = FakeApplicationController(runningApplications: [macTerminal, macBrowser])
-            let macExecutor = ActionExecutor(input: input, applications: apps, accessibility: reader, system: .mac)
+            let macExecutor = ActionExecutor(input: input, applications: apps, accessibility: reader, clock: clock, system: .mac)
             let step = ActionStep(id: UUID(), action: .press(key), origin: .fastPath)
             let result = await macExecutor.executeStep(step, approvedTarget: nil, approvedDropTarget: nil, approvedApplication: macTerminal)
-            #expect(result.outcome == ActionOutcome.success, "\(key) must not fail on a second frontmost read: \(result.outcome)")
+            #expect(result.outcome != ActionOutcome.success, "\(key) must fail when the app left the front: \(result.outcome)")
+            #expect(input.recordedPrimitives().isEmpty, "\(key): nothing goes to the other app")
+            #expect(!apps.recordedActivatedApplications().isEmpty, "\(key): it tried to bring the approved app back")
+            #expect(clock.totalSlept == .milliseconds(750), "\(key): the existing short wait is used")
+        }
+        // System keys reach no application: no final check and no bringing back.
+        for key in [
+            try KeyCombo(key: "volume-up", modifiers: []),
+            try KeyCombo(key: "media-play-pause", modifiers: []),
+        ] {
+            let reader = FrontSwitchingReader(
+                base: FakeAccessibilityReader(frontmost: macTerminal),
+                initial: macTerminal,
+                next: macBrowser,
+                switchOnCall: 2
+            )
+            let input = FakeInputDriver(), clock = RecordingClock()
+            let apps = FakeApplicationController(runningApplications: [macTerminal, macBrowser])
+            let macExecutor = ActionExecutor(input: input, applications: apps, accessibility: reader, clock: clock, system: .mac)
+            let step = ActionStep(id: UUID(), action: .press(key), origin: .fastPath)
+            let result = await macExecutor.executeStep(step, approvedTarget: nil, approvedDropTarget: nil, approvedApplication: macTerminal)
+            #expect(result.outcome == .success, "\(key): system keys keep working: \(result.outcome)")
             #expect(input.recordedPrimitives() == [.press(key)], "\(key)")
+            #expect(apps.recordedActivatedApplications().isEmpty && clock.totalSlept == .zero, "\(key): no check and no wait")
         }
 
         for system in [HostSystem.windows, .linux] {
@@ -549,5 +572,68 @@ struct CloseSafetyTests {
         await second.runTurn(transcript: RoutingFixtures.transcript("fecha ele"))
         await second.stop()
         #expect(generator.recordedRequests().count == 1, "\(system) \"fecha ele\" after browser search must go to the model")
+    }
+
+    /// Another app came to the front on the way, and the approved one comes back on the first try: the key goes out.
+    @Test("a shortcut goes when the approved app comes back once")
+    func shortcutAfterComingBack() async throws {
+        let approved = AppRef(bundleID: "com.apple.TextEdit", name: "TextEdit", pid: 10)
+        let other = AppRef(bundleID: "com.apple.Safari", name: "Safari", pid: 11)
+        let current = PortableLock(initialState: approved)
+        let base = FakeAccessibilityReader(snapshots: [], frontmost: approved)
+        let reader = OnceAway(base: base, initial: approved, next: other, current: current)
+        let input = FakeInputDriver()
+        let apps = FakeApplicationController(runningApplications: [approved, other])
+        // The approved app leaves the front after the first read, while execution is about to send the key.
+        let leaves = PortableLock(initialState: 0)
+        let wrapped = FrontSwitchHook(reader: reader, current: current, other: other, approved: approved, leaves: leaves)
+        apps.whenActivating { app in if app == approved { current.withLock { $0 = approved } } }
+        let clock = RecordingClock()
+        let executor = ActionExecutor(input: input, applications: apps, accessibility: wrapped, clock: clock, system: .mac)
+        let combo = try KeyCombo(key: "end", modifiers: [.command])
+        let step = ActionStep(id: UUID(), action: .press(combo), origin: .fastPath)
+        let result = await executor.executeStep(step, approvedTarget: nil, approvedDropTarget: nil, approvedApplication: approved)
+        #expect(result.outcome == .success, "\(result.outcome)")
+        #expect(input.recordedPrimitives() == [.press(combo)])
+        #expect(apps.recordedActivatedApplications() == [approved])
+        #expect(clock.totalSlept == .milliseconds(25), "the bring-back waits one short poll")
+    }
+
+    struct OnceAway: AccessibilityReader {
+        let base: FakeAccessibilityReader
+        let initial: AppRef, next: AppRef
+        let current: PortableLock<AppRef>
+        func frontmostApplication() async throws -> AppRef? { current.withLock { $0 } }
+        func frontmostResolution() async throws -> FrontmostResolution { .external(current.withLock { $0 }) }
+        func snapshot(_ query: AccessibilityQuery) async throws -> AccessibilitySnapshot { try await base.snapshot(query) }
+        func element(at point: Point) async throws -> ScreenElement? { try await base.element(at: point) }
+        func element(at point: Point, in app: AppRef) async throws -> ScreenElement? { try await base.element(at: point, in: app) }
+        func perform(_ actionName: String, on element: ElementID) async throws { try await base.perform(actionName, on: element) }
+        func setValue(_ value: String, on element: ElementID) async throws { try await base.setValue(value, on: element) }
+        func focus(_ element: ElementID) async throws { try await base.focus(element) }
+        func select(_ element: ElementID) async throws { try await base.select(element) }
+        func changes(for app: AppRef?) -> AsyncStream<AccessibilityChange> { base.changes(for: app) }
+    }
+
+    /// Takes the approved app out of the front after the executor has already checked once.
+    private struct FrontSwitchHook: AccessibilityReader {
+        let reader: OnceAway
+        let current: PortableLock<AppRef>
+        let other: AppRef, approved: AppRef
+        let leaves: PortableLock<Int>
+        func frontmostApplication() async throws -> AppRef? { try await reader.frontmostApplication() }
+        func frontmostResolution() async throws -> FrontmostResolution {
+            let count = leaves.withLock { $0 += 1; return $0 }
+            if count == 2 { current.withLock { $0 = other } }
+            return try await reader.frontmostResolution()
+        }
+        func snapshot(_ query: AccessibilityQuery) async throws -> AccessibilitySnapshot { try await reader.snapshot(query) }
+        func element(at point: Point) async throws -> ScreenElement? { try await reader.element(at: point) }
+        func element(at point: Point, in app: AppRef) async throws -> ScreenElement? { try await reader.element(at: point, in: app) }
+        func perform(_ actionName: String, on element: ElementID) async throws { try await reader.perform(actionName, on: element) }
+        func setValue(_ value: String, on element: ElementID) async throws { try await reader.setValue(value, on: element) }
+        func focus(_ element: ElementID) async throws { try await reader.focus(element) }
+        func select(_ element: ElementID) async throws { try await reader.select(element) }
+        func changes(for app: AppRef?) -> AsyncStream<AccessibilityChange> { reader.changes(for: app) }
     }
 }

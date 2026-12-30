@@ -221,6 +221,32 @@ struct PaymentControlTests {
         }
     }
 
+    @Test func unnamedSendOnTheSameLineInAnotherGroup() {
+        let app = StepScreen.messages
+        let field = StepScreen.box("field", "Mensagem", "", at: 100, 400, width: 300, height: 40)
+        let send = StepScreen.Node(id: "send", role: .button, raw: "AXButton", frame: Rect(x: 430, y: 400, width: 40, height: 40))
+        let later = StepScreen.Node(id: "later", role: .button, raw: "AXButton", frame: Rect(x: 480, y: 400, width: 40, height: 40))
+        func snapshot(with button: StepScreen.Node, _ more: [StepScreen.Node] = []) -> AccessibilitySnapshot {
+            let fieldGroup = StepScreen.group("fg1", frame: Rect(x: 0, y: 0, width: 1_000, height: 700), [
+                StepScreen.group("fg2", frame: Rect(x: 0, y: 0, width: 1_000, height: 700), [
+                    StepScreen.group("fg3", frame: Rect(x: 0, y: 0, width: 1_000, height: 700), [
+                        StepScreen.group("fg4", frame: Rect(x: 0, y: 0, width: 1_000, height: 700), [field])])])])
+            let buttonGroup = StepScreen.group("bg1", frame: Rect(x: 0, y: 0, width: 1_000, height: 700), [
+                StepScreen.group("bg2", frame: Rect(x: 0, y: 0, width: 1_000, height: 700), [
+                    StepScreen.group("bg3", frame: Rect(x: 0, y: 0, width: 1_000, height: 700), [
+                        StepScreen.group("bg4", frame: Rect(x: 0, y: 0, width: 1_000, height: 700), [button] + more)])])])
+            return StepScreen(app: app, title: "Conversa", nodes: [fieldGroup, buttonGroup]).snapshot
+        }
+        func element(_ id: String, in snapshot: AccessibilitySnapshot) -> ScreenElement {
+            snapshot.elements.first { $0.id.rawValue == id }!
+        }
+        let one = snapshot(with: send)
+        #expect(ComposerNeighborhood.maySend(element("send", in: one), in: one, isConversation: { _ in true }))
+        let two = snapshot(with: send, [later])
+        #expect(!ComposerNeighborhood.maySend(element("send", in: two), in: two, isConversation: { _ in true }))
+        #expect(!ComposerNeighborhood.maySend(element("later", in: two), in: two, isConversation: { _ in true }))
+    }
+
     @Test func enterInAFieldOrInASearch() async {
         for name in ["Nome", "Buscar", "Cupom", "CEP", "Quantidade", "Código de confirmação"] {
             let page = StepScreen.page([
@@ -248,7 +274,9 @@ struct PaymentControlTests {
         for near in ["", "Pagar", "Aplicar", "OK"] {
             for origin in [ActionOrigin.fastPath, .planner] {
                 for name in known {
-                    #expect(await answer(page(name, near, with: bill), said: "aperta enter", on: true, flows: [.checkout], action: .pressing("return"), origin: origin) == .runs,
+                    // When the only button Return can press says it pays, the payment confirmation rule applies.
+                    #expect(await answer(page(name, near, with: bill), said: "aperta enter", on: true, flows: [.checkout], action: .pressing("return"), origin: origin)
+                                == (near == "Pagar" ? .pays : .runs),
                             "\(name) \(near) \(origin)")
                 }
                 for name in ["Nome", "Nome no cartão", "Número do cartão", "Código de confirmação", ""] {

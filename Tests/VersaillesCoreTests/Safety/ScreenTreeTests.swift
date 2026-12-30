@@ -178,6 +178,20 @@ struct DocumentPageTests {
         #expect(!Self.isADocument { $0.elements.remove(at: 1) })
     }
 
+    @Test("a pay button inside a document article is still a pay button; comment and reply are not")
+    func payInArticle() {
+        let article = element("article", "AXGroup", depth: 2, in: "page", subrole: "AXDocumentArticle")
+        func button(_ name: String) -> ScreenElement {
+            var button = Self.button(name)
+            (button.parent, button.depth, button.frame) = (article.id, 3, Rect(x: 880, y: 20, width: 140, height: 30))
+            return button
+        }
+        #expect(Self.isADocument(more: [Self.text, article, button("Comentar")]))
+        #expect(Self.isADocument(more: [Self.text, article, button("Responder")]))
+        #expect(!Self.isADocument(more: [Self.text, article, button("Finalizar e pagar agora")]))
+        #expect(!Self.isADocument(more: [Self.text, article, button("Comprar")]))
+    }
+
     /// What is written in the text, and the button of a comment away from it, do not send the document.
     @Test("a comment beside it, and its own words, are not its buttons")
     func comments() {

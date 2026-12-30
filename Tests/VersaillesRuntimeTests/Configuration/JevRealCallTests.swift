@@ -35,7 +35,7 @@ struct JevRealCallTests {
     ) async throws -> ProviderConnectionTester {
         let secrets = InMemorySecretStore()
         try await secrets.setSecret(Secret(Self.jevKey), for: SecretRef(name: "provider.jev.apiKey"))
-        return ProviderConnectionTester(secretStore: secrets, transport: transport, timeout: timeout)
+        return ProviderConnectionTester(secretStore: secrets, transport: transport, timeout: timeout, configuration: nil)
     }
 
     /// Jev is HTTPS-only, so the entry keeps an https address and `LoopbackRedirect` moves the

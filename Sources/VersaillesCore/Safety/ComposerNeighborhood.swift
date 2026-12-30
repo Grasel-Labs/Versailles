@@ -38,9 +38,11 @@ public enum ComposerNeighborhood {
         if RiskClassifier.dismissLabels.contains(label) { return false }
         let ancestors = Ancestors(snapshot)
         return snapshot.elements.contains { box in
-            guard box.id != element.id, textRoles.contains(box.role), areNeighbors(element, box, ancestors: ancestors),
-                  isTextBox(box, ancestors: ancestors) else { return false }
+            guard box.id != element.id, textRoles.contains(box.role),
+                  isTextBox(box, ancestors: ancestors, in: snapshot) else { return false }
             let writesToPeople = isConversation(box)
+            if !hasWords, writesToPeople, isTheLastOnTheLine(element, after: box, in: snapshot) { return true }
+            guard areNeighbors(element, box, ancestors: ancestors) else { return false }
             if let button = element.frame, let field = box.frame, !isAfter(button, field) {
                 // Before or above the text it is a toolbar, or a player: only right beside a message box may it send.
                 return writesToPeople && gap(button, field) <= nearbyGap
@@ -62,14 +64,41 @@ public enum ComposerNeighborhood {
         let ancestors = Ancestors(snapshot)
         let spot = Rect(x: point.x, y: point.y, width: 0, height: 0)
         return snapshot.elements.contains { box in
-            guard let frame = box.frame, gap(spot, frame) <= nearbyGap, isTextBox(box, ancestors: ancestors) else { return false }
+            guard let frame = box.frame, gap(spot, frame) <= nearbyGap, isTextBox(box, ancestors: ancestors, in: snapshot) else { return false }
             return isAfter(spot, frame) || isConversation(box)
         }
+    }
+
+    /// A button with no words after the box, on the same line, a up to `nearbyGap` away, and the last control of that line: in a
+    /// conversation it counts as the send button even in another group. Any other unnamed button stays out.
+    private static func isTheLastOnTheLine(_ element: ScreenElement, after box: ScreenElement, in snapshot: AccessibilitySnapshot) -> Bool {
+        guard element.role == .button || element.role == .other, let button = element.frame, let field = box.frame,
+              isAfter(button, field), gap(button, field) <= nearbyGap,
+              button.minY < field.maxY && button.maxY > field.minY else { return false }
+        return !snapshot.elements.contains { other in
+            guard other.id != element.id, let frame = other.frame, isAControl(other),
+                  frame.minY < button.maxY && frame.maxY > button.minY else { return false }
+            return frame.minX > button.minX
+        }
+    }
+
+    private static func isAControl(_ element: ScreenElement) -> Bool {
+        couldBeSend(element) || textRoles.contains(element.role)
+            || [.link, .checkbox, .radio, .popUpButton, .menuItem].contains(element.role)
     }
 
     /// Whether a button to send, comment, publish, pay or submit belongs to `field`, so that Return there may do the same.
     /// It is one that says so in the field's group, or one without words at the end of the field.
     public static func hasSendButton(for field: ScreenElement, in snapshot: AccessibilitySnapshot) -> Bool {
+        hasSendButton(for: field, in: snapshot, requiringWords: false)
+    }
+
+    /// Whether a button that says in words that it sends or confirms belongs to `field`: an unnamed icon does not count.
+    public static func hasWordedSendButton(for field: ScreenElement, in snapshot: AccessibilitySnapshot) -> Bool {
+        hasSendButton(for: field, in: snapshot, requiringWords: true)
+    }
+
+    private static func hasSendButton(for field: ScreenElement, in snapshot: AccessibilitySnapshot, requiringWords: Bool) -> Bool {
         let ancestors = Ancestors(snapshot), parents = ancestors.parents(of: field)
         return snapshot.elements.contains { element in
             guard element.id != field.id, element.isEnabled, couldBeSend(element), !isPageOrWindow(element), !parents.contains(element.id),
@@ -77,9 +106,13 @@ public enum ComposerNeighborhood {
             let label = SafetyTextAnalysis.visibleLabel(element)
             if label.contains(where: { $0.isLetter || $0.isNumber }) {
                 // "Pagar aluguel, dia inteiro" is an event, not a command.
+                let saysSend = ActionVerbs.opens(element, with: .send) || ActionVerbs.opens(element, with: .confirm)
+                    || label == "submit" || requiringWords && SafetyTextAnalysis.normalized(label) == "confirm"
+                // In the search path the pay words are read by `hasPayButton`, which leaves a product's "Comprar" out.
                 return RequestIntent.words(label).count <= commandWords
-                    && ([.send, .pay, .confirm].contains { ActionVerbs.opens(element, with: $0) } || label == "submit")
+                    && (saysSend || !requiringWords && ActionVerbs.opens(element, with: .pay))
             }
+            if requiringWords { return false }
             guard !RiskClassifier.dismissLabels.contains(label) else { return false }
             guard let button = element.frame, let box = field.frame else { return true }
             return isAfter(button, box)
@@ -108,6 +141,12 @@ public enum ComposerNeighborhood {
             couldBeSend(icon) && !isPageOrWindow(icon) && !hasWords(icon) && isTheFields(icon)
                 && icon.frame.flatMap { button in field.frame.map { isAfter(button, $0) && gap(button, $0) <= touchingGap } } == true
         }
+        let hasSearchIcon = after.contains { icon in
+            couldBeSend(icon) && !hasWords(icon) && isTheFields(icon)
+                && icon.frame.flatMap { button in field.frame.map { isAfter(button, $0) && gap(button, $0) <= touchingGap } } == true
+                && SafetyTextAnalysis.visibleLabel(icon).contains { $0 == "🔍" || $0 == "🔎" }
+        }
+        if hasSearchIcon { return nil }
         // What Return was seen not to press: another button of the same words is not judged again.
         var passed: Set<ScreenElement> = []
         for button in Array(after) + (hasAnIcon ? [] : snapshot.elements[..<place].reversed()) where button.role == .button && hasWords(button) && isTheFields(button) {
@@ -169,14 +208,25 @@ public enum ComposerNeighborhood {
 
     /// The words a button may have when it only takes what the field has: "Salvar alterações", "Next".
     private static let takingTheField = agreeingLabels.union(ActionVerbs.forms([
-        "adicionar", "incluir", "inserir", "criar", "salvar", "gravar", "aplicar", "buscar", "pesquisar", "procurar", "filtrar", "calcular", "verificar", "validar", "entrar", "avancar",
+        "adicionar", "incluir", "inserir", "criar", "salvar", "gravar", "aplicar", "usar", "atualizar", "buscar", "pesquisar", "procurar", "filtrar", "calcular", "verificar", "validar", "entrar", "avancar",
     ])).union([
-        "add", "create", "save", "apply", "search", "find", "filter", "calculate", "check", "verify", "log", "sign", "in", "on", "login", "next", "proximo", "alteracoes", "mudancas", "changes",
+        "add", "create", "save", "apply", "use", "update", "search", "find", "filter", "calculate", "check", "verify", "log", "sign", "in", "on", "login", "next", "proximo", "alteracoes", "mudancas", "changes",
     ])
 
     /// Whether the screen has a button to buy, to pay or to finish an order: Return in a form is that button.
     public static func hasPayButton(in snapshot: AccessibilitySnapshot) -> Bool {
         snapshot.elements.contains { $0.isEnabled && isPayButton($0) }
+    }
+
+    /// Whether a button that pays or finishes an order is beside `field`, in the same group or close enough to send it.
+    /// A product's "Comprar" is an offer and does not count here.
+    public static func hasPayButton(for field: ScreenElement, in snapshot: AccessibilitySnapshot) -> Bool {
+        let ancestors = Ancestors(snapshot)
+        return snapshot.elements.contains { element in
+            guard element.id != field.id, element.isEnabled, isPayButton(element, offers: false),
+                  areNeighbors(element, field, ancestors: ancestors) else { return false }
+            return true
+        }
     }
 
     /// Whether it is one of those, even while it waits for the form and cannot be pressed. `offers`: whether "Comprar", beside a product,
@@ -223,6 +273,11 @@ public enum ComposerNeighborhood {
     /// Whether the field searches instead of writing to someone.
     public static func isSearchField(_ element: ScreenElement) -> Bool { SafetyTextAnalysis.isSearchField(element) }
 
+    /// The same, with the screen around it: a field only labeled as a search beside a send or pay button is no search.
+    public static func isSearchField(_ element: ScreenElement, in snapshot: AccessibilitySnapshot) -> Bool {
+        SafetyTextAnalysis.isSearchField(element, in: snapshot)
+    }
+
     // MARK: Parts
 
     /// A button of any size, or an image or a group small enough to be an icon.
@@ -239,8 +294,9 @@ public enum ComposerNeighborhood {
     }
 
     /// An editable text box that is no search field and no address bar.
-    private static func isTextBox(_ element: ScreenElement, ancestors: Ancestors) -> Bool {
-        guard textRoles.contains(element.role), element.isEnabled, !SafetyTextAnalysis.isSearchField(element) else {
+    private static func isTextBox(_ element: ScreenElement, ancestors: Ancestors, in snapshot: AccessibilitySnapshot? = nil) -> Bool {
+        guard textRoles.contains(element.role), element.isEnabled,
+              !SafetyTextAnalysis.isSearchField(element, in: snapshot) else {
             return false
         }
         // An address field on a page is a form; the browser's own bar is outside the page.

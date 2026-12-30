@@ -33,6 +33,16 @@ struct NamedInFrontTests {
         #expect(isNamed == (said != "abre o relatório"), "one word opens only what is called so")
     }
 
+    @Test func goingToDeleteIsNotAnOrderToClick() async {
+        let page = screen([(.row, "Como apagar tudo agora"), (.button, "Faturas e pagamentos")])
+        let reader = FakeAccessibilityReader(snapshots: [page])
+        let going = await NamedInFront.isNamed("vai apagar tudo", by: reader)
+        let click = await NamedInFront.isNamed("clica em faturas e pagamentos", by: reader)
+        #expect(OpenMicrophoneFilter.mayBeNamed("vai apagar tudo")?.isPointed == false)
+        #expect(OpenMicrophoneFilter.mayBeNamed("abre faturas e pagamentos")?.isPointed == true)
+        #expect(!going && click)
+    }
+
     @Test("a click heard wrong is one when what it is on is in front, and only then", arguments: [
         "Clique em assinar o plano pessoal.", "Clica e assinar o plano pessoal.", "Liga em assinar o plano pessoal.", "Clique em seguida", "Flique em seguir.",
     ])

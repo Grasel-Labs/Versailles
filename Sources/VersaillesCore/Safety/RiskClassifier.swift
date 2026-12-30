@@ -416,7 +416,7 @@ public enum RiskClassifier {
             return (.high, [.sensitiveDataInput])
         }
         // "Como renovar o passaporte" in a search box, with no number at all, is a question about a document and not its data.
-        let onlySearchesAboutIt = SafetyTextAnalysis.isSearchField(context.target.element) && context.target.sensitiveFlows.isEmpty
+        let onlySearchesAboutIt = context.target.isInASearchField && context.target.sensitiveFlows.isEmpty
             && !payload.contains(where: \.isNumber)
         if containsGovernmentIDOrSensitiveTerm(payload), isConnectedField(context), !onlySearchesAboutIt {
             return (.high, [.sensitiveDataInput])
@@ -458,7 +458,8 @@ public enum RiskClassifier {
         if networkTools.contains(executable) {
             return (.high, [.shellNetwork])
         }
-        if packageTools.contains(executable) || normalized.contains(" install ") || normalized.hasPrefix("install ") {
+        if packageTools.contains(executable) || normalized.contains(" install ") || normalized.hasPrefix("install ")
+            || AbsoluteBlockDetector.hasPackageInstall(in: command, on: system) {
             return (.high, [.install, .shellWrite])
         }
         if writeTools.contains(executable) {
@@ -549,7 +550,7 @@ public enum RiskClassifier {
     /// goes with it. The words of a search may be written again.
     private static func losesWhatWasWritten(_ target: TargetContext) -> Bool {
         target.system != .mac && target.isInsidePage && isTextInput(target.element) && target.element?.value?.isEmpty == false
-            && !SafetyTextAnalysis.isSearchField(target.element)
+            && !target.isInASearchField
     }
 
     private static func classifyPaste(context: SafetyContext) -> (RiskLevel, [SafetyReason]) {
@@ -585,7 +586,7 @@ public enum RiskClassifier {
     /// break is typed as it, and one that keeps a new text apart from a draft would send the draft, with nobody asked.
     public static func returnOnlyBreaksTheLine(in context: SafetyContext, policy: SafetyPolicy = .default) -> Bool {
         // No question there, and the search runs.
-        guard !SafetyTextAnalysis.isSearchField(context.target.element), let key = try? KeyCombo(key: "return") else { return false }
+        guard !context.target.isInASearchField, let key = try? KeyCombo(key: "return") else { return false }
         var context = context
         // An e-mail goes to people, so what is written in it is asked about. The key still only breaks its lines.
         if context.target.returnSendsNothing { context.target.sensitiveFlows.remove(.messaging) }
@@ -632,7 +633,7 @@ public enum RiskClassifier {
         }
         // Return in a search field searches: common and reversible (product decision, 20/12/2026 22h20).
         // Any sensitive flow on the page keeps the rules above, and an untrusted step keeps the form rule.
-        if flows.isEmpty, step.origin != .untrusted, SafetyTextAnalysis.isSearchField(context.target.element) {
+        if flows.isEmpty, step.origin != .untrusted, context.target.isInASearchField {
             return (.low, [])
         }
         // An application known to edit documents: Return breaks the line or commits the field.

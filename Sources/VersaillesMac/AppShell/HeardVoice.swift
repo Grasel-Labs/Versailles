@@ -16,13 +16,15 @@ public struct HeardVoice: InvocationVoiceControlling {
     /// `soundWhileSaid`: whether this Mac played sound while the words were said. `isJudgedRequest`: they had no name and
     /// passed `isForTheAssistant` as in silence. `measured`: what the microphone says of them. `goesOn`: as `Transcript.goesOn`.
     public init(request: String, origin: RequestOrigin, locale: String, soundWhileSaid: Bool? = nil, isJudgedRequest: Bool = false,
-                measured: MeasuredVoice? = nil, goesOn: GoingOn? = nil, continuesLastAction: Bool = false, isStillBeingSaid: Bool = false) {
+                measured: MeasuredVoice? = nil, goesOn: GoingOn? = nil, continuesLastAction: Bool = false, isStillBeingSaid: Bool = false,
+                isNamedOnScreen: Bool = false) {
         let now = Date()
         var transcript = Transcript(id: UUID(), text: request, isFinal: true, locale: locale,
                                 startedAt: now, updatedAt: now, providerID: "apple-speech", origin: origin,
                                 soundWhileSaid: soundWhileSaid, isJudgedRequest: isJudgedRequest)
         transcript.measured = measured
         transcript.goesOn = goesOn
+        transcript.wasNamedOnScreen = isNamedOnScreen
         transcript.continuesLastAction = continuesLastAction
         transcript.isStillBeingSaid = isStillBeingSaid
         self.transcript = transcript

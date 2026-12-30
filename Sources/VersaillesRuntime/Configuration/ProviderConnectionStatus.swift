@@ -97,6 +97,9 @@ public struct ProviderConnectionStatus: Hashable, Sendable {
             case "endpoint_not_found": return say("O endereço do provedor não foi encontrado.", "The provider's address wasn't found.")
             case "invalid_configuration": return say("A configuração do provedor está inválida.", "The provider's settings are invalid.")
             case "missing_secret": return say("Falta a chave.", "The key is missing.")
+            case "key_origin_mismatch":
+                return say("A chave salva é de outro endereço. Digite a chave de novo.",
+                           "The saved key belongs to another address. Enter the key again.")
             default: return say("O teste não passou.", "The test didn't pass.")
             }
         }

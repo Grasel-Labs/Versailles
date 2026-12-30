@@ -291,7 +291,8 @@ final class TimedPlannerModel: @unchecked Sendable {
             // The scripts write `click 640,400`: an image as large as the screen keeps the point where it is.
             screenImage: PlannerScreenImage(
                 pixelWidth: 1440, pixelHeight: 900, frameInPoints: Rect(x: 0, y: 0, width: 1440, height: 900)
-            )
+            ),
+            screenInRequest: false
         )
         var items: [PlannedStep] = []
         var costs: [Int] = []

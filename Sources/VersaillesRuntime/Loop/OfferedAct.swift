@@ -18,10 +18,13 @@ enum OfferedAct {
         return offers.contains { offer in
             let words = RequestHints.words(offer)
             func saysMore(after place: Int?) -> Bool {
-                Self.saysMore(text, after: place.map { Array(words[($0 + 1)...]) } ?? [], than: request, applications: applications)
+                let before = place.map { Array(words[..<$0]) } ?? []
+                return Self.saysMore(text, after: place.map { Array(words[($0 + 1)...]) } ?? [], before: before,
+                                     than: request, applications: applications)
             }
             if let place = losing.place(in: words), !isPromise || !losing.requested(by: asked) || saysMore(after: place) { return true }
-            if goingOn.place(in: words) != nil, hasAPrice || !losses.isDisjoint(with: words) { return true }
+            if let place = goingOn.place(in: words), hasAPrice || !losses.isDisjoint(with: words)
+                || Self.saysMore(text, after: [], before: Array(words[..<place]), than: request, applications: applications) { return true }
             if let place = removing.place(in: words), looks.isDisjoint(with: words), !removing.requested(by: asked) || saysMore(after: place) { return true }
             let acts = reaching.compactMap { act in act.verbs.place(in: words).map { (act, $0) } }.filter { !$0.0.isSomethingElse(offer) }
             if acts.contains(where: { !$0.0.wasAsked(asked) }) { return true }
@@ -40,7 +43,7 @@ enum OfferedAct {
 
     /// Whether the words name somebody, a number or a text that the request does not. `rest`: what the offer says after its verb, where
     /// "para o grupo da família" is somebody too.
-    private static func saysMore(_ text: String, after rest: [String], than request: String, applications: [String]) -> Bool {
+    private static func saysMore(_ text: String, after rest: [String], before: [String] = [], than request: String, applications: [String]) -> Bool {
         let spoken = TextNormalizer.normalize(request)
         let known = Set((RequestHints.words(request) + TextNormalizer.words(TextNormalizer.normalizeNumberWords(spoken))
             + applications.flatMap(RequestHints.words)).map(singular))
@@ -48,7 +51,8 @@ enum OfferedAct {
         func isNumber(_ word: String) -> Bool {
             !["um", "uma", "one"].contains(word) && (word.contains(where: \.isNumber) || TextNormalizer.normalizeNumberWords(word).allSatisfy(\.isNumber))
         }
-        if rest.contains(where: isNew) || RequestHints.words(text).contains(where: { isNumber($0) && isNew($0) && isNew(TextNormalizer.normalizeNumberWords($0)) }) {
+        if rest.contains(where: isNew) || before.contains(where: isNew)
+            || RequestHints.words(text).contains(where: { isNumber($0) && isNew($0) && isNew(TextNormalizer.normalizeNumberWords($0)) }) {
             return true
         }
         var quoted = text[...]
@@ -137,10 +141,10 @@ enum OfferedAct {
     /// The first two are the ones that write to somebody.
     private static let reaching: [Reaching] = [
         Reaching(verbs: Verbs(
-            offered: ["envie", "mande", "responda", "encaminhe", "repasse", "avise", "compartilhe", "convide"],
-            plain: ["enviar", "mandar", "responder", "encaminhar", "repassar", "avisar", "compartilhar", "convidar", "send", "reply", "respond", "forward", "share",
-                    "email", "message", "text", "invite"],
-            requested: ["envia", "manda", "responde", "encaminha", "repassa", "avisa", "compartilha", "convida", "diz", "diga", "dizer", "fala", "fale", "falar",
+            offered: ["envie", "mande", "responda", "encaminhe", "repasse", "avise", "compartilhe", "convide", "transfira"],
+            plain: ["enviar", "mandar", "responder", "encaminhar", "repassar", "avisar", "compartilhar", "convidar", "transferir", "send", "reply", "respond", "forward", "share",
+                    "email", "message", "text", "invite", "transfer"],
+            requested: ["envia", "manda", "responde", "encaminha", "repassa", "avisa", "compartilha", "convida", "transfere", "diz", "diga", "dizer", "fala", "fale", "falar",
                         "pergunta", "pergunte", "perguntar", "conta", "conte", "contar", "publica", "publique", "posta", "poste", "comenta", "comente",
                         "tell", "ask", "say"]),
             also: { RequestHints.writesToSomeone($0) }),
@@ -173,6 +177,8 @@ enum OfferedAct {
         "voce", "ela", "ele", "elas", "eles", "lhe", "me", "mim", "isso", "isto", "esse", "essa", "este", "esta", "agora", "ja", "mesmo", "assim", "tambem", "so",
         "quiser", "preferir", "quer", "mensagem", "resposta", "texto", "comentario", "publicacao", "post", "mail", "email", "rascunho", "conversa", "aqui",
         "como", "esta", "pronto", "pronta", "campo", "botao", "favor", "certo", "ok", "novo", "vez", "sim", "nao",
+        "entao", "tudo", "bem", "la", "ai",
+        "vou", "vai", "vamos", "posso", "devo", "pretendo", "should", "shall", "can", "could", "would", "will", "do", "does", "did", "ll", "let", "going",
         "the", "an", "it", "this", "that", "to", "for", "him", "her", "them", "you", "your", "i", "his", "now", "message", "reply", "text", "comment", "draft", "with", "in",
         "on", "as", "is", "and", "if", "want", "like", "please", "again", "so", "here", "anyway", "yes",
     ]

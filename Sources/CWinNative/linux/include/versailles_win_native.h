@@ -161,6 +161,7 @@ int versailles_win_tool_wait(void* handle, int wait_ms);
 void versailles_win_tool_end(void* handle);
 // SHA-256 of a file, in lowercase hex. 0 when it cannot be read.
 int versailles_win_sha256(const char* path_utf8, char hex[65]);
+int versailles_win_sha256_fd(int fd, char hex[65]);
 int versailles_win_sha256_bytes(const uint8_t* bytes, size_t count, char hex[65]);
 
 // --- System sound -----------------------------------------------------------

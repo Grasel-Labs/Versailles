@@ -91,6 +91,8 @@ public struct WakeActivation: Hashable, Sendable {
     public var soundWhileSaid: Bool?
     /// The words had no name and were judged to be for the assistant.
     public var isJudgedRequest = false
+    /// The words were let in only by a name on the screen in front (`NamedInFront`): at most `.anyone`.
+    public var isNamedOnScreen = false
     /// When the words were said, as `Transcript.wordTimes`; nil when the recognizer did not say.
     public var wordTimes: [UInt64]?
     /// As `Transcript.measured`.

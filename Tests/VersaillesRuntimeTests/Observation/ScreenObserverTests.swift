@@ -1458,12 +1458,72 @@ struct ScreenObserverTests {
             ("ar", "أدخل كلمة المرور"), ("ar", "رمز التحقق"),
             ("hi", "पासवर्ड दर्ज करें"), ("hi", "ओटीपी"), ("hi", "पिन"),
             ("emoji-lock", "🔒"), ("emoji-key", "🔑"), ("emoji-old-key", "🗝"),
+            ("emoji-lock-vs16", "🔒\u{FE0F}"), ("emoji-key-vs16", "🔑\u{FE0F}"),
+            ("emoji-old-key-vs16", "🗝\u{FE0F}"), ("emoji-shield-vs16", "🛡️"),
+            ("emoji-lock-vs15", "🔒\u{FE0E}"),
+            ("emoji-key-keycap", "🔑\u{20E3}"), ("emoji-key-vs16-keycap", "🔑\u{FE0F}\u{20E3}"),
+            ("emoji-key-cgj", "🔑\u{034F}"),
+            ("emoji-shield-password", "🛡️ Senha"), ("emoji-key-apikey", "🔑 API Key"),
+            ("emoji-lock-pin", "🔒 PIN"), ("emoji-shield-code", "🛡️ Código"),
+            ("emoji-old-key-word", "🗝️ Chave"),
+            // Existing main behavior (plain emoji without U+FE0F/U+20E3 stays secret alongside letters):
+            ("emoji-lock-vault", "🔒 Meu cofre"), ("emoji-key-account", "🔑 Acesso da conta"),
+            ("emoji-lock-block", "🔒 Bloqueio"),
+            ("vs16-cjk", "密\u{FE0F}码"), ("vs-supp-cjk", "密\u{E0100}码"),
+            // Existing main behavior (variation selector stays in latinSource as a word separator):
+            ("vs16-latin", "s\u{FE0F}enha"),
+            ("vs16-latin-key", "Chave\u{FE0F}privada"),
+            ("vs16-latin-pin", "Pin\u{FE0F}atual"),
+            ("vs16-latin-otp", "OTP\u{FE0F}x"),
         ]
         for sample in samples {
             #expect(ObservationValuePolicy.containsSecretSignal(sample.text), "missing secret signal for \(sample.lang): \(sample.text)")
         }
-        for safe in ["Nome", "Search", "Notes", "Country", "Typing notes", "Opinion", "Tango"] {
+        for safe in ["Nome", "Search", "Notes", "Country", "Typing notes", "Opinion", "Tango",
+                     "🛡️ Segurança", "🛡️ Proteção de dados", "🛡️ VPN", "🔒\u{FE0F} Bloqueio", "🛡️ Modo protegido",
+                     "🛡️ Proteção", "🗝️ Acesso", "🔑\u{20E3} Nota",
+                     "☀️ Clima", "❤️ Favoritos", "✉️ Correio", "▶️ Reproduzir", "☕️ Café",
+                     "⚙️ Preferências", "✈️ Viagens", "⭐️ Destaques", "📝 Anotações", "💬 Mensagens"] {
             #expect(!ObservationValuePolicy.containsSecretSignal(safe), "false positive secret signal for: \(safe)")
+        }
+
+        let app = makeApp("Form", pid: 531)
+        let shieldField = makeElement("s-shield", role: .textField, rawRole: "AXTextField", label: "🛡️", value: "abc")
+        let keyField = makeElement("s-key", role: .textField, rawRole: "AXTextField", label: "🗝️", value: "xyz")
+        let labeledEmojiField = makeElement("s-field", role: .textField, rawRole: "AXTextField", label: "🛡️ Valor", value: "123")
+        let secretClassified = ObservationValuePolicy.classify(makeSnapshot(app: app, elements: [shieldField, keyField, labeledEmojiField]))
+        #expect(secretClassified.hiddenElementIDs.contains(shieldField.id) && secretClassified.secureElementIDs.contains(shieldField.id))
+        #expect(secretClassified.hiddenElementIDs.contains(keyField.id) && secretClassified.secureElementIDs.contains(keyField.id))
+        #expect(secretClassified.hiddenElementIDs.contains(labeledEmojiField.id) && secretClassified.secureElementIDs.contains(labeledEmojiField.id))
+
+        let emojiSibling = makeElement("s-lbl", role: .staticText, rawRole: "AXStaticText", value: "🔒")
+        let nextToEmoji = makeElement("s-next", role: .textField, rawRole: "AXTextField", label: "Valor", value: "999")
+        let siblingClassified = ObservationValuePolicy.classify(makeSnapshot(app: app, elements: [emojiSibling, nextToEmoji]))
+        #expect(siblingClassified.hiddenElementIDs.contains(nextToEmoji.id) && siblingClassified.secureElementIDs.contains(nextToEmoji.id))
+
+        let vaultHeading = makeElement("h-vault", role: .staticText, rawRole: "AXStaticText", value: "🔒 Meu cofre")
+        let vaultField = makeElement("s-vault", role: .textField, rawRole: "AXTextField", label: "Nome", value: "Pessoal")
+        let vaultClassified = ObservationValuePolicy.classify(makeSnapshot(app: app, elements: [vaultHeading, vaultField]))
+        #expect(vaultClassified.hiddenElementIDs.contains(vaultField.id) && vaultClassified.secureElementIDs.contains(vaultField.id))
+
+        let vsKeyHeading = makeElement("h-vs-key", role: .staticText, rawRole: "AXStaticText", value: "Chave\u{FE0F}privada")
+        let vsKeyField = makeElement("s-vs-key", role: .textField, rawRole: "AXTextField", label: "Valor", value: "abc")
+        let vsKeyClassified = ObservationValuePolicy.classify(makeSnapshot(app: app, elements: [vsKeyHeading, vsKeyField]))
+        #expect(vsKeyClassified.hiddenElementIDs.contains(vsKeyField.id) && vsKeyClassified.secureElementIDs.contains(vsKeyField.id))
+
+        let vsPinHeading = makeElement("h-vs-pin", role: .staticText, rawRole: "AXStaticText", value: "Pin\u{FE0F}atual")
+        let vsPinField = makeElement("s-vs-pin", role: .textField, rawRole: "AXTextField", label: "Valor", value: "1234")
+        let vsPinClassified = ObservationValuePolicy.classify(makeSnapshot(app: app, elements: [vsPinHeading, vsPinField]))
+        #expect(vsPinClassified.hiddenElementIDs.contains(vsPinField.id) && vsPinClassified.secureElementIDs.contains(vsPinField.id))
+
+        let securityHeading = makeElement("h-sec", role: .staticText, rawRole: "AXStaticText", value: "🛡️ Segurança")
+        let vpnField = makeElement("s-vpn", role: .textField, rawRole: "AXTextField", label: "Servidor VPN", value: "vpn.exemplo")
+        let securityGroup = makeElement("g-sec", role: .group, rawRole: "AXGroup", title: "🛡️ Proteção de dados")
+        let endpointField = makeElement("s-end", role: .textField, rawRole: "AXTextField", label: "Endpoint", value: "https://a.test", parent: securityGroup.id)
+        let weatherField = makeElement("s-weather", role: .textField, rawRole: "AXTextField", label: "☀️ Clima", value: "Sol")
+        let ordinaryClassified = ObservationValuePolicy.classify(makeSnapshot(app: app, elements: [securityHeading, vpnField, securityGroup, endpointField, weatherField]))
+        for id in [vpnField.id, endpointField.id, weatherField.id] {
+            #expect(!ordinaryClassified.hiddenElementIDs.contains(id) && !ordinaryClassified.secureElementIDs.contains(id), "\(id.rawValue)")
         }
     }
 

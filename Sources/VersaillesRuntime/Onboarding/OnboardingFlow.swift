@@ -309,6 +309,7 @@ public enum OnboardingStateValidator: Sendable {
         "generator_ready_no_decision",
         "missing_secret",
         "secret_store_error",
+        "key_origin_mismatch",
         "missing_factory",
         "invalid_configuration",
         "initialization_failed",
@@ -851,6 +852,7 @@ public actor OnboardingFlow {
         }
 
         let config = try configurationStore.loadIfPresent() ?? .defaults
+        await SecretOriginBinding.bindKey(refs: [ref], in: config, using: secretStore)
         try ConfigurationValidator.validate(config)
         let isRealEnabledDecisionRef = config.providers.contains {
             $0.enabled && $0.effectiveKind == .decision && $0.secretRef == ref
@@ -905,9 +907,10 @@ public actor OnboardingFlow {
     }
 
     /// Validates and persists the BYOK providers configuration via `ConfigurationStore`.
-    public func saveProvidersConfiguration(_ configuration: ProvidersConfiguration) throws {
+    public func saveProvidersConfiguration(_ configuration: ProvidersConfiguration) async throws {
         let previous = try? configurationStore.loadIfPresent()
         try configurationStore.save(configuration)
+        await SecretOriginBinding.updateBindings(from: previous, to: configuration, using: secretStore)
         // A test result is only meaningful for the settings it ran against: drop the record of
         // any provider that was removed or whose type, model or address changed.
         let current = Dictionary(configuration.providers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -999,7 +1002,8 @@ public actor OnboardingFlow {
         let factory = ProviderFactory(
             secretStore: secretStore,
             transport: transport,
-            platformFactories: platformFactories
+            platformFactories: platformFactories,
+            screenOutOfReach: nil
         )
         let buildResult = await factory.build(configuration: resolvedConfig)
         let result = await connectionTester(buildResult, resolvedConfig)
@@ -1026,30 +1030,18 @@ public actor OnboardingFlow {
 
     /// Lists the models a provider exposes to the configured key (free-text fallback when unavailable).
     public func listProviderModels(providerID: ProviderID, in configuration: ProvidersConfiguration? = nil) async -> ModelListResult? {
-        guard let entry = resolveProviderEntry(providerID: providerID, in: configuration) else {
-            return nil
-        }
-        let tester = ProviderConnectionTester(secretStore: secretStore, transport: transport)
+        let resolved = configuration ?? ((try? configurationStore.loadIfPresent()) ?? .defaults)
+        guard let entry = resolved.providers.first(where: { $0.id == providerID }) else { return nil }
+        let tester = ProviderConnectionTester(secretStore: secretStore, transport: transport, configuration: resolved)
         return await tester.listModels(for: entry)
     }
 
-    private func resolveProviderEntry(providerID: ProviderID, in configuration: ProvidersConfiguration?) -> ConfiguredProvider? {
-        let resolved: ProvidersConfiguration
-        if let configuration {
-            resolved = configuration
-        } else {
-            resolved = (try? configurationStore.loadIfPresent()) ?? .defaults
-        }
-        return resolved.providers.first { $0.id == providerID }
-    }
-
     private func runRealConnectionCheck(providerID: ProviderID, in configuration: ProvidersConfiguration?, paidJevCall: Bool) async -> ProviderConnectionReport? {
-        guard let entry = resolveProviderEntry(providerID: providerID, in: configuration) else {
-            return nil
-        }
+        let resolved = configuration ?? ((try? configurationStore.loadIfPresent()) ?? .defaults)
+        guard let entry = resolved.providers.first(where: { $0.id == providerID }) else { return nil }
         connectionTestGeneration &+= 1
         let generation = connectionTestGeneration
-        let tester = ProviderConnectionTester(secretStore: secretStore, transport: transport)
+        let tester = ProviderConnectionTester(secretStore: secretStore, transport: transport, configuration: resolved)
         let report = paidJevCall
             ? await tester.testJevWithRealCall(entry)
             : await tester.test(entry)
@@ -1077,6 +1069,7 @@ public actor OnboardingFlow {
         switch report.failure {
         case .missingSecret: code = "missing_secret"
         case .secretStoreError: code = "secret_store_error"
+        case .keyOriginMismatch: code = "key_origin_mismatch"
         case .invalidConfiguration: code = "invalid_configuration"
         case .rejectedKey: code = "rejected_key"
         case .insufficientBalance: code = "insufficient_balance"
@@ -1414,6 +1407,7 @@ public actor OnboardingFlow {
                 case .missingFactory: code = "missing_factory"
                 case .invalidConfiguration: code = "invalid_configuration"
                 case .initializationFailed: code = "initialization_failed"
+                case .secretOriginMismatch: code = "key_origin_mismatch"
                 }
             } else if OnboardingStateValidator.allowedConnectionTestCodes.contains(message) {
                 code = message

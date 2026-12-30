@@ -76,7 +76,7 @@ struct ChatGPTSubscriptionConfigurationTests {
 
 
         """)])
-        let factory = ProviderFactory(secretStore: secrets, transport: transport, chatGPTGate: gate)
+        let factory = ProviderFactory(secretStore: secrets, transport: transport, chatGPTGate: gate, screenOutOfReach: nil)
         let signedOut = await factory.build(configuration: configuration)
         #expect(signedOut.issues.map(\.kind) == [.missingSecret])
 
@@ -96,7 +96,7 @@ struct ChatGPTSubscriptionConfigurationTests {
     @Test func connectionTestUsesTheModelListWithoutSpendingThePlan() async throws {
         try await signIn()
         let transport = modelsTransport(status: 200, #"{"models":[]}"#)
-        let report = await ProviderConnectionTester(secretStore: secrets, transport: transport, chatGPTGate: gate).test(.chatGPTSubscription())
+        let report = await ProviderConnectionTester(secretStore: secrets, transport: transport, chatGPTGate: gate, configuration: nil).test(.chatGPTSubscription())
         #expect(report.isSuccess)
         let request = try #require(transport.recordedRequests().first)
         #expect(request.url.absoluteString == "https://api.openai.com/v1/models")
@@ -110,7 +110,7 @@ struct ChatGPTSubscriptionConfigurationTests {
     ])
     func connectionTestExplainsRefusals(status: Int, failure: ProviderConnectionFailure, message: String) async throws {
         try await signIn()
-        let tester = ProviderConnectionTester(secretStore: secrets, transport: modelsTransport(status: status), chatGPTGate: gate)
+        let tester = ProviderConnectionTester(secretStore: secrets, transport: modelsTransport(status: status), chatGPTGate: gate, configuration: nil)
         let report = await tester.test(.chatGPTSubscription())
         #expect(report.failure == failure)
         #expect(report.messagePtBR == message)
@@ -124,8 +124,8 @@ struct ChatGPTSubscriptionConfigurationTests {
         let tester = ProviderConnectionTester(
             secretStore: secrets,
             transport: modelsTransport(status: 400, #"{"error":"invalid_grant"}"#),
-            chatGPTGate: gate
-        )
+            chatGPTGate: gate,
+            configuration: nil)
         let never = await tester.test(.chatGPTSubscription())
         #expect(never.failure == .missingSecret)
         #expect(never.messagePtBR == appText("Entre com o ChatGPT para usar este provedor.", "Sign in with ChatGPT to use this provider."))
@@ -145,7 +145,7 @@ struct ChatGPTSubscriptionConfigurationTests {
           {"slug":"gpt-6-luna","display_name":"GPT-6 Luna","visibility":"list"}
         ]}
         """)
-        let result = await ProviderConnectionTester(secretStore: secrets, transport: transport, chatGPTGate: gate)
+        let result = await ProviderConnectionTester(secretStore: secrets, transport: transport, chatGPTGate: gate, configuration: nil)
             .listModels(for: .chatGPTSubscription())
         guard case let .loaded(models) = result else {
             Issue.record("expected models, got \(result)")

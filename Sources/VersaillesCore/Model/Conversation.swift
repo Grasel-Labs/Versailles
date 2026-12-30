@@ -48,6 +48,9 @@ public struct Transcript: Hashable, Codable, Sendable {
     /// The person is still saying the sentence these words are of, and is heard elsewhere: no other microphone opens for them. Never
     /// written down.
     public var isStillBeingSaid = false
+    /// The words were let in only because the screen in front names them (`NamedInFront`). It says what let them in, not who
+    /// spoke them: they count as at most `.anyone`. Never written down.
+    public var wasNamedOnScreen = false
     /// Set only by the recognizer, and never written down: the sound it read ends in a voice still going, so the last word may be
     /// a piece of another.
     public var lastWordMayGoOn = false
@@ -146,7 +149,8 @@ public struct Transcript: Hashable, Codable, Sendable {
     /// overheard at most, even when the model takes them: nobody but the model says that they are a request.
     public func speaker(soundPlaying: Bool?) -> RequestSpeaker {
         let speaker = whoSpoke(soundPlaying: soundPlaying)
-        return goesOn == .perhaps ? speaker.lessTrusted(.overheard) : speaker
+        let limited = wasNamedOnScreen ? speaker.lessTrusted(.anyone) : speaker
+        return goesOn == .perhaps ? limited.lessTrusted(.overheard) : limited
     }
 
     private func whoSpoke(soundPlaying: Bool?) -> RequestSpeaker {

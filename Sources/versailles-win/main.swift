@@ -1032,12 +1032,14 @@ func secretsCommand(_ arguments: [String]) async throws -> Int {
             throw CLIError(description: "secrets set requires a non-empty value")
         }
         try await store.setSecret(Secret(secret), for: ref)
+        try await SecretOriginBinding.forgetOrigin(for: ref, in: store)
         print("stored \(name)")
     case "status":
         let secret = try await store.secret(for: ref)
         print(secret == nil ? "missing" : "present")
     default:
         try await store.removeSecret(for: ref)
+        try await SecretOriginBinding.forgetOrigin(for: ref, in: store)
         print("deleted \(name)")
     }
     return 0

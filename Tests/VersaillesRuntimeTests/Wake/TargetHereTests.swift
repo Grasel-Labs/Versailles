@@ -210,14 +210,26 @@ struct TargetHereTests {
         "abre o Notas", "open Notes", "vai pro Notas", "abre o Calendário", "open the calendar", "fecha o Notas", "abre o YouTube", "open YouTube",
     ])
     func nobodyMeasured(said: String) async {
-        #expect(await !isHere(said, nil, on: Self.writing("Rua das Flores, 1")))
+        let isClose = said == "fecha o Notas"
+        #expect(await !isHere(said, nil, on: Self.writing("Rua das Flores, 1"), lastKey: { 1 }))
+        #expect(await isHere(said, nil, on: Self.writing("Rua das Flores, 1")) == isClose)
         #expect(await !isHere(said, nil, on: Self.writing(nil, subrole: "AXSecureTextField", called: "Senha")))
         #expect(await !isHere(said, nil, on: Self.note, lastKey: { 1 }))
-        #expect(await !isHere(said, nil, on: Self.note), "nobody can tell when")
+        #expect(await isHere(said, nil, on: Self.note) == isClose, "nobody can tell when")
         #expect(await isHere(said, nil, on: Self.note, lastKey: { TargetHere.stillWriting }))
         #expect(await isHere(said, nil, on: Self.writing("")))
         #expect(await isHere(said, nil, on: Self.writing("receita de pão", called: "Pesquisar")))
         #expect(await isHere(said, nil, on: Self.browser), "with the cursor in no field")
+    }
+
+    @Test("closing a tab, window or app waits while somebody is writing in a field")
+    func closingWhileWriting() async {
+        for said in ["fecha a aba do banco", "fecha a janela", "fecha o Notas"] {
+            #expect(await !isHere(said, nil, on: Self.writing("Rascunho"), lastKey: { 1 }), "\(said)")
+            #expect(await isHere(said, nil, on: Self.writing("Rascunho"), lastKey: { 10 }), "\(said)")
+            #expect(await isHere(said, nil, on: Self.writing("Rascunho")), "\(said)")
+            #expect(await isHere(said, nil, on: Self.writing(""), lastKey: { 1 }), "\(said)")
+        }
     }
 
     @Test("a page covers the one being filled in, in the same browser too; an app does not cover itself")
@@ -230,7 +242,7 @@ struct TargetHereTests {
     @Test("the field in focus, and the last key, are asked about only when an app would come in front of it", arguments: [
         ("abre o Notas", MeasuredVoice.partly as MeasuredVoice?, 1, 1), ("abre o Notas", nil, 1, 1), ("abre o YouTube", nil, 1, 1), ("fecha o Notas", nil, 1, 1), ("fecha o Notas", .partly, 1, 0),
         ("abre o Notas", .mixed, 0, 0), ("abre o Notas", .room, 0, 0), ("abre o Notas", .silence, 0, 0), ("abre o Notas", .loudspeaker, 0, 0), ("abre o Calendário", .partly, 0, 0),
-        ("fecha a aba do clube de xadrez", nil, 0, 0), ("fecha o YouTube", nil, 0, 0), ("pausa a música", nil, 0, 0), ("pare", nil, 0, 0), ("o jogo de ontem foi bom", nil, 0, 0),
+        ("fecha a aba do clube de xadrez", nil, 1, 1), ("fecha o YouTube", nil, 1, 1), ("pausa a música", nil, 0, 0), ("pare", nil, 0, 0), ("o jogo de ontem foi bom", nil, 0, 0),
         ("o jogo de ontem foi bom", .partly, 0, 0), ("what is in Notes", nil, 0, 0),
     ])
     func askedOnlyThen(said: String, measured: MeasuredVoice?, focus: Int, key: Int) async {
@@ -241,7 +253,8 @@ struct TargetHereTests {
         for other in [Self.writing("Rua das Flores, 1"), Self.writing(""), Self.writing("pão", called: "Pesquisar"), Self.writing(nil, subrole: "AXSecureTextField")] {
             _ = await isHere(said, measured, on: other, lastKey: { keys.update { $0 += 1 }; return 10 })
         }
-        #expect(keys.value == key, "nor in front of any other field")
+        let extraKeys = measured == nil && said.hasPrefix("fecha") ? 1 : 0
+        #expect(keys.value == key + extraKeys, "nor in front of any other field")
     }
 
     @Test func aTabIsStillATabWhereAVideoPlays() async {

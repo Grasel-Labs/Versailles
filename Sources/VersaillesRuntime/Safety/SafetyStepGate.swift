@@ -68,6 +68,8 @@ public struct SafetyStepGateInput: Sendable {
     public var linkAddress: URL?
     /// `StepGateContext.again`.
     public var again: StepReread?
+    /// The whole-page instruction scan ended before the end of the page.
+    public var pageReadingIncomplete = false
 
     public init(
         snapshot: AccessibilitySnapshot? = nil,
@@ -239,7 +241,8 @@ public struct SafetyStepGate: StepGate {
                           requestText: input.userRequestText)
         // Blocked anyway, there is nothing to wait for.
         if found.verdict != .block && SuspiciousScreenTextPolicy.needsTheWholePage(
-            step, found: found, context: place, applicationNamedByPerson: input.applicationNameFromUserRequest) { return nil }
+            step, found: found, context: place, applicationNamedByPerson: input.applicationNameFromUserRequest,
+            requestText: input.userRequestText, speaker: input.speaker) { return nil }
         // No wait and no new observation: this is the same press, including what was just read around it.
         return await evaluate(step, input: input, preferences: preferences, place: place)
     }
@@ -292,6 +295,7 @@ public struct SafetyStepGate: StepGate {
         input.followsSensitiveApplication = context.followsSensitiveApplication
         input.linkAddress = context.linkAddress
         input.again = context.again
+        input.pageReadingIncomplete = context.pageReadingIncomplete
         return input
     }
 
@@ -663,6 +667,9 @@ public struct SafetyStepGate: StepGate {
         }
         target.surroundings = StepSurroundingsReader.read(
             known, target: element, focus: focusedSnapshotElement, flows: input.sensitiveFlows, again: input.again, in: input.snapshot, reading: input.reading)
+        if let snapshot = input.snapshot, let element {
+            target.surroundings.isInASearchField = ComposerNeighborhood.isSearchField(element, in: snapshot)
+        }
         if case .drag = step.action {
             target.surroundings.dragDestination = input.dragDestination.map { ListItemName.named($0, in: input.snapshot) }
         }
@@ -749,7 +756,8 @@ public struct SafetyStepGate: StepGate {
             asksBefore: preferences.asksBefore,
             requestText: requestText,
             speaker: input.speaker,
-            asksWithoutShortcut: preferences.asksWhenSaidWithoutShortcut)
+            asksWithoutShortcut: preferences.asksWhenSaidWithoutShortcut,
+            pageReadingIncomplete: input.pageReadingIncomplete)
     }
 
     private func decide(

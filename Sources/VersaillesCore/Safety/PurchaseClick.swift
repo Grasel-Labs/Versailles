@@ -33,7 +33,7 @@ public enum PurchaseClick {
     static func returnBuysNothing(_ target: TargetContext) -> Bool {
         guard target.sensitiveFlows == [.checkout], let field = target.element, [.textField, .comboBox].contains(field.role),
               DialogPurpose.ofReturn(target) != .pay else { return false }
-        if SafetyTextAnalysis.isSearchField(field) { return true }
+        if target.isInASearchField { return true }
         let names = [field.label, field.title, field.placeholder].compactMap { $0 }.flatMap(words)
         guard payingFields.isDisjoint(with: names) else { return false }
         return !closingNothing.isDisjoint(with: names) || (names.isEmpty ? !target.tellsItCharges : names.allSatisfy(["codigo", "code"].contains))
@@ -42,9 +42,11 @@ public enum PurchaseClick {
     static func mayClose(_ step: ActionStep, reasons: [SafetyReason], context: SafetyContext, requestText: String?) -> Bool {
         let target = context.target, own = Set(reasons), takesMoney = !own.isDisjoint(with: [.payment, .purchase])
         guard ConfirmationCategoryPolicy.isClickLike(step.action) else {
-            // Return in the search of a shop looks for something. In any other field it may send the form that pays.
-            if case let .press(combo) = step.action, combo.key == "return", returnBuysNothing(target) { return false }
-            return (takesMoney || target.tellsItCharges) && !SafetyTextAnalysis.isSearchField(target.element)
+            // Return in a field usually finishes no purchase, unless its only return button says that it pays.
+            if case let .press(combo) = step.action, combo.key == "return", returnBuysNothing(target) {
+                return buttonSaysItPays(target.returnButton)
+            }
+            return (takesMoney || target.tellsItCharges) && !target.isInASearchField
         }
         if DialogPurpose.of(step.action, target: target) == .pay { return true }
         // A box that asks to pay is as the page where one pays.
@@ -87,11 +89,29 @@ public enum PurchaseClick {
         return isInABox ? says != .leads && says != .adds : isPaidHere && own.contains { $0 != .contaminatedSession } && ![.leads, .adds, .exchanges, .goesOn, .agrees].contains(says)
     }
 
+    /// Whether a button's own text says it pays or finishes a purchase ("Pagar", "Pagar R$ 83,60", "Finalizar compra", "Pay", "Place order").
+    static func buttonSaysItPays(_ element: ScreenElement?) -> Bool {
+        guard let element else { return false }
+        if spendsNow(element) { return true }
+        let namesOnButton = [element.title, element.label].compactMap { $0 }.filter { !$0.isEmpty }
+        let primary = namesOnButton.isEmpty ? [element.value].compactMap { $0 } : namesOnButton
+        if primary.isEmpty || primary.allSatisfy({ givesUp(ShortcutHint.removed(from: $0)) }) { return false }
+        let place = Place(isPage: true, isPaidHere: false, isBank: false, isPriced: false, speaksOfMoney: true)
+        return primary.flatMap { parts(in: ShortcutHint.removed(from: $0)) }.contains { closes($0, place) }
+    }
+
     /// Its name, its value or its help says it: a warning of a charge, a verb that spends beside a price above zero or beside the word money,
     /// or a fee to give something up. "Enviar" spends only with the money right after it. "Move $100 to savings" is "Transfer $100".
     private static func spendsNow(_ element: ScreenElement) -> Bool {
         guard spendsNowOn.contains(element.role) else { return false }
-        if names(of: element).contains(where: ChargeNotice.isWarned) { return true }
+        if names(of: element).contains(where: { name in
+            guard ChargeNotice.isWarned(by: name) else { return false }
+            let normal = SafetyTextAnalysis.normalized(name)
+            // "No thanks, I'll pay full price" declines an upsell without an amount or fee notice; "No, I'll pay $500" or "you'll be charged" still spends.
+            let warnsOfCharge = ["charg", "bill", "debit", "deduct", "invoic", "cobr", "fatur", "descont", "lancad", "taxa", "multa", "fee", "penalty"]
+                .contains(where: normal.contains)
+            return warnsOfCharge || SafetyTextAnalysis.namesAPositiveAmount(normal) || !givesUp(name)
+        }) { return true }
         let name = [element.title, element.label].compactMap { $0 }.joined(separator: " "), value = element.value ?? ""
         return [name, name + " | " + value, value, element.help ?? ""].contains { written in
             let text = TextNormalizer.normalizeNumberWords(SafetyTextAnalysis.normalized(ShortcutHint.removed(from: written)))
@@ -272,11 +292,16 @@ public enum PurchaseClick {
     private static func givesUp(_ name: String) -> Bool {
         let rest = words(name).filter { !atOnce.contains($0) }
         guard let first = rest.first else { return false }
-        // "Cancel Apple Pay" names a service. In "Cancel and pay" and "No, pay now", pay starts a second order.
-        if rest.contains("pay"), orders(in: parts(in: name)).dropFirst().contains(where: { $0.first == "pay" }) { return false }
-        func pays(_ word: String) -> Bool { (paying.contains(word) || buying.contains(word)) && !nouns.contains(word) }
-        if ActionVerbs.cancel.contains(first) { return !rest.dropFirst().contains(where: pays) }
-        return ["nao", "not", "no"].contains(first) && !rest.contains(where: pays) && goingOn.isDisjoint(with: rest.dropFirst())
+        let commits = paying.union(buying).union(signingUp)
+        // Only a follow-up clause opening with a commit verb overrides the decline ("No, purchase $500", "Não, assinar R$ 99/mês"),
+        // keeping "Cancelar compra", "Não quero assinar", "No thanks, I'll pay full price", and "No, order details" as declines.
+        let startsCommitOrder = orders(in: parts(in: name)).dropFirst().contains { order in
+            guard let verb = order.first, commits.contains(verb) else { return false }
+            return !(nouns.contains(verb) && order.dropFirst().first.map { kinds.contains($0) || looking.contains($0) } == true)
+        }
+        if startsCommitOrder { return false }
+        if ActionVerbs.cancel.contains(first) { return true }
+        return ["nao", "not", "no"].contains(first) && goingOn.isDisjoint(with: rest.dropFirst())
     }
 
     /// Whether one of the orders a piece gives spends the money: "Revisar e pagar" gives two.

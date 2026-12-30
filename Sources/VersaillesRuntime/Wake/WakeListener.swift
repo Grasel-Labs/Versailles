@@ -152,6 +152,8 @@ public actor WakeListener {
     private var handover: (@Sendable () async -> Void)?
     /// When the frame being read was heard, which is not now for what was said before this microphone opened.
     private var frameHeardAt: ContinuousClock.Instant?
+    /// The clock reading of the first frame heard live from this microphone.
+    private var firstLiveHeardAt: ContinuousClock.Instant?
     private var lastFrameEnd: UInt64 = 0
     /// The voice being heard began in such a frame, at this moment of the audio.
     private var voiceBeganBefore: UInt64?
@@ -567,6 +569,7 @@ public actor WakeListener {
         onReport(.microphoneOpened)
         if let knownVoiceLevel { gate.knownVoiceLevel = knownVoiceLevel() }
         isFirstFrame = true
+        firstLiveHeardAt = nil
         consumeTask = Task { [weak self] in
             for await frame in stream {
                 guard let self, !Task.isCancelled else { return }
@@ -590,6 +593,7 @@ public actor WakeListener {
         guard generation == listeningGeneration, machine.state != .busy, !isEndOfASentence(frame) else { return }
         let heardAt = clock.now - frame.age
         frameHeardAt = heardAt
+        if frame.age == .zero, firstLiveHeardAt == nil { firstLiveHeardAt = heardAt }
         defer { frameHeardAt = nil }
         lastFormat = frame.chunk.format
         lastFrameEnd = frame.chunk.hostTimeNanos
@@ -618,9 +622,16 @@ public actor WakeListener {
         await hearTheName()
         let change = gate.process(level: frame.level, at: heardAt)
         if change == .voiceStarted {
-            voiceSince = heardAt
+            let onset = gate.voiceBegan ?? heardAt
+            voiceSince = onset
             voiceHeard = HeldVoiceLevel()
-            voiceBeganBefore = frame.age > .zero ? frame.chunk.hostTimeNanos : nil
+            let beganBeforeLive = frame.age > .zero || firstLiveHeardAt.map { onset < $0 } == true
+            if beganBeforeLive {
+                let ago = UInt64(max(0, (heardAt - onset) / .nanoseconds(1)))
+                voiceBeganBefore = frame.chunk.hostTimeNanos > ago ? frame.chunk.hostTimeNanos - ago : 0
+            } else {
+                voiceBeganBefore = nil
+            }
         }
         if gate.isVoiceActive {
             loudestVoice = max(loudestVoice, frame.level)

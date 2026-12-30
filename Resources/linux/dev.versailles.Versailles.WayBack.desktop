@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Versailles way back
+Name[pt]=Versailles voltar atrás
+Name[pt_BR]=Versailles voltar atrás
+Exec=/usr/bin/gjs -m /usr/lib/versailles/way-back.js
+StartupWMClass=dev.versailles.Versailles.WayBack
+NoDisplay=true
+StartupNotify=false

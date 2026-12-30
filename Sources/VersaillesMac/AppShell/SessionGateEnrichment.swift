@@ -116,18 +116,13 @@ public struct SessionGateEnrichment: StepGateContextEnrichmentProvider {
         "com.microsoft.Outlook", "com.facebook.archon", "org.whispersystems.signal-desktop",
     ]
 
-    private static let pasteActionIdentifiers: Set<String> = [
-        "axpaste", "axpasteandmatchstyle", "paste", "pasteandmatchstyle",
-        "paste:", "pasteandmatchstyle:",
-    ]
-
-    private static let pasteMenuLabels: [String] = [
-        "paste", "paste and match style", "paste without formatting", "paste special",
-        "colar", "colar e manter estilo", "colar e ajustar estilo", "colar e combinar estilo",
-        "colar sem formatacao", "colar especial",
-    ]
-
     public func enrichment(for step: ActionStep, snapshot: AccessibilitySnapshot?) async -> StepGateContextEnrichment {
+        await enrichment(for: step, snapshot: snapshot, resolvedElement: Self.element(for: step.action, in: snapshot))
+    }
+
+    public func enrichment(
+        for step: ActionStep, snapshot: AccessibilitySnapshot?, resolvedElement: ScreenElement?
+    ) async -> StepGateContextEnrichment {
         var step = step
         // A text sent to what is no text field is preceded by a click there, and what is read is what a click needs to know.
         if case let .typeText(_, .element(id)?) = step.action, let element = Self.element(withID: id, in: snapshot),
@@ -135,7 +130,7 @@ public struct SessionGateEnrichment: StepGateContextEnrichmentProvider {
             step.action = click
         }
         var result = StepGateContextEnrichment()
-        if Self.isPasteAction(step.action, snapshot: snapshot) {
+        if SafetyTextAnalysis.isPasteInvocation(step.action, element: resolvedElement ?? Self.element(for: step.action, in: snapshot)) {
             // An unreadable clipboard stays nil: the gate then asks for confirmation.
             result.clipboard = await readClipboard().map(Self.assess)
         }
@@ -165,11 +160,11 @@ public struct SessionGateEnrichment: StepGateContextEnrichmentProvider {
             result.sensitiveFlows.insert(.documentEditing)
         }
         if isConversationApp || mayBeConversation {
-            let target = ConversationTarget(step.action, in: snapshot)
+            let target = ConversationTarget(step.action, in: snapshot, resolvedElement: resolvedElement)
             // With no text box in the reading of a conversation, any click may be the one that sends.
             let isBlind = !snapshot.elements.contains(where: WebPageClassifier.isTextInput) && target.isAControl
             if target.isInAConversation(
-                writesToPeople: { isConversationApp && !ComposerNeighborhood.isSearchField($0) },
+                writesToPeople: { isConversationApp && !ComposerNeighborhood.isSearchField($0, in: snapshot) },
                 unknown: isConversationApp) || (isConversationApp && isBlind) {
                 result.sensitiveFlows.insert(.messaging)
             }
@@ -181,7 +176,8 @@ public struct SessionGateEnrichment: StepGateContextEnrichmentProvider {
             let page = WindowPlace.isMovedByTheSystem(step.action, on: system) ? nil : await readPage(snapshot.app)
             result.url = page?.url
             let title = snapshot.windowTitle ?? page?.title
-            let flows = WebPageClassifier.flows(url: page?.url, title: title, snapshot: snapshot, step: step)
+            let flows = WebPageClassifier.flows(url: page?.url, title: title, snapshot: snapshot, step: step,
+                                                resolvedElement: resolvedElement)
             result.sensitiveFlows.formUnion(flows)
             // A word in the title or the address is enough to ask about, and not to forget what was said before.
             if flows.contains(.checkout), !WebPageClassifier.showsAPayment(url: page?.url, snapshot: snapshot) {
@@ -197,14 +193,14 @@ public struct SessionGateEnrichment: StepGateContextEnrichmentProvider {
         // An e-mail goes to people, and in its text Return only breaks the line. Of the system's own that write to people, the one that
         // says it is made for work and not for talking is no chat. Another developer's may say so of a chat.
         if isConversationApp, !isWebPage, !declarationMatters(snapshot.app), result.sensitiveFlows.contains(.messaging),
-           ConversationTarget(step.action, in: snapshot).fieldThatGetsReturn != nil, await readDeclaration(snapshot.app)?.worksOnOwnThings == true {
+           ConversationTarget(step.action, in: snapshot, resolvedElement: resolvedElement).fieldThatGetsReturn != nil, await readDeclaration(snapshot.app)?.worksOnOwnThings == true {
             result.sensitiveFlows.insert(.plainReturn)
         }
         // Return sends in a conversation, or when the field has its own button to send; in a form of a screen that sells,
         // it is the button that pays. With none of them in sight nothing is known, and the gate asks (`classifyReturn`).
         if !result.sensitiveFlows.contains(.messaging),
-           let field = ConversationTarget(step.action, in: snapshot).fieldThatGetsReturn,
-           !ComposerNeighborhood.isSearchField(field) {
+           let field = ConversationTarget(step.action, in: snapshot, resolvedElement: resolvedElement).fieldThatGetsReturn,
+           !ComposerNeighborhood.isSearchField(field, in: snapshot) {
             // The system's own applications and the ones that say they edit documents are known not to send.
             let isKnown = !isWebPage && (result.sensitiveFlows.contains(.documentEditing) || !declarationMatters(snapshot.app))
             if isKnown {
@@ -257,58 +253,23 @@ public struct SessionGateEnrichment: StepGateContextEnrichmentProvider {
         return false
     }
 
-    /// True for `Cmd+V`, `AXPaste` actions, or clicks/presses targeting a "Colar"/"Paste" menu item.
-    static func isPasteAction(_ action: Action, snapshot: AccessibilitySnapshot?) -> Bool {
+    /// The element an action names, when the snapshot has it.
+    private static func element(for action: Action, in snapshot: AccessibilitySnapshot?) -> ScreenElement? {
         switch action {
-        case let .press(combo):
-            return combo.key == "v" && combo.modifiers.contains(.command)
-        case let .performElementAction(elementID, name):
-            if isPasteActionIdentifier(name) { return true }
-            return isPasteControl(element(withID: elementID, in: snapshot))
-        case let .click(.element(elementID), _, _):
-            return isPasteControl(element(withID: elementID, in: snapshot))
+        case let .click(.element(id), _, _), let .performElementAction(id, _):
+            return element(withID: id, in: snapshot)
+        case .click(.focused, _, _):
+            return snapshot.flatMap { snapshot in
+                snapshot.focusedElement.flatMap { element(withID: $0, in: snapshot) }
+                    ?? snapshot.elements.first(where: \.isFocused)
+            }
         default:
-            return false
+            return nil
         }
     }
 
     private static func element(withID id: ElementID, in snapshot: AccessibilitySnapshot?) -> ScreenElement? {
         snapshot?.elements.first { $0.id == id }
-    }
-
-    private static func isPasteActionIdentifier(_ actionName: String) -> Bool {
-        let compact = actionName
-            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-            .lowercased()
-            .filter { $0.isLetter || $0.isNumber || $0 == ":" }
-        return pasteActionIdentifiers.contains(compact)
-    }
-
-    private static func isPasteControl(_ element: ScreenElement?) -> Bool {
-        guard let element else { return false }
-        if element.actions.contains(where: isPasteActionIdentifier) { return true }
-        let rawRole = element.rawRole.lowercased()
-        guard element.role == .menuItem || rawRole.contains("axmenuitem") || rawRole == "menuitem" else {
-            return false
-        }
-        for candidate in [element.title, element.label] {
-            guard let candidate else { continue }
-            if pasteMenuLabels.contains(normalizeMenuLabel(candidate)) { return true }
-        }
-        return false
-    }
-
-    private static func normalizeMenuLabel(_ raw: String) -> String {
-        var text = raw
-            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-            .lowercased()
-            .split(whereSeparator: \.isWhitespace)
-            .joined(separator: " ")
-            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".…")))
-        if let range = text.range(of: #"\s*\(?[⌘⌥⌃⇧]+[\p{L}\p{N}]+\)?$"#, options: .regularExpression) {
-            text.removeSubrange(range)
-        }
-        return text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".…")))
     }
 
     /// Single classification hook backed by `VersaillesCore.ClipboardClassifier`.

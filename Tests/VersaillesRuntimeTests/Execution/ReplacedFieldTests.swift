@@ -205,6 +205,40 @@ struct ReplacedFieldTests {
         #expect(page.value(of: "new") == "cachorro")
     }
 
+
+    /// The field a page puts in place of the approved one must have the same purpose: search, the same name, or both
+    /// unnamed in the same place and of the same type.
+    @Test("a field of another purpose in the same place takes no typing")
+    func unrelatedFieldAtSamePlace() async {
+        let old = Self.field("old", "Pesquisar", subrole: "AXSearchField")
+        let other = Self.field("new", "Destinatário", subrole: nil)
+        let page = FieldSwappingPage(old, becomes: other, .onFocus)
+        let run = await Self.run(page, old, text: "segredo")
+        #expect(run.outcome != .success, "\(run.outcome)")
+        #expect(page.keys.isEmpty && page.value(of: "new") == "")
+
+        // Control: another search field in the same place still works, even with another name.
+        let search = Self.field("new", "Pesquisar no YouTube", subrole: nil)
+        let swappedSearch = FieldSwappingPage(old, becomes: search, .onFocus)
+        #expect(await Self.run(swappedSearch, old, text: "segredo").outcome == .success)
+        #expect(swappedSearch.value(of: "new") == "segredo")
+
+        // Control: both unnamed, in the same place and of the same type, work; another type does not.
+        var unnamed = Self.field("old", subrole: nil)
+        (unnamed.title, unnamed.label, unnamed.placeholder, unnamed.help) = (nil, nil, nil, nil)
+        var unnamedOther = unnamed
+        unnamedOther.id = ElementID(rawValue: "new")
+        let unnamedPage = FieldSwappingPage(unnamed, becomes: unnamedOther, .onFocus)
+        #expect(await Self.run(unnamedPage, unnamed, text: "segredo").outcome == .success)
+        #expect(unnamedPage.value(of: "new") == "segredo")
+
+        var otherType = unnamedOther
+        (otherType.role, otherType.rawRole) = (.comboBox, "AXComboBox")
+        let typePage = FieldSwappingPage(unnamed, becomes: otherType, .onFocus)
+        #expect(await Self.run(typePage, unnamed, text: "segredo").outcome != .success)
+        #expect(typePage.keys.isEmpty)
+    }
+
     @Test("a field somewhere else counts by its name, once the approved one is gone")
     func sameNameElsewhere() async {
         let moved = Self.field("new", frame: Self.elsewhere)

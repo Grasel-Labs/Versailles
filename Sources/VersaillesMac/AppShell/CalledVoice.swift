@@ -16,6 +16,7 @@ public struct CalledVoice: InvocationVoiceControlling {
     private let measure: @Sendable (Transcript) async -> MeasuredVoice?
     private let call: UnwrittenCall?
     private let isJudged: Bool
+    private let isNamedOnScreen: Bool
     private let isItsTargetHere: @Sendable (String, MeasuredVoice) async -> Bool
     private let heard: @Sendable (Transcript) async -> Void
     private let onTheirWay: WordsOnTheirWay?
@@ -31,7 +32,8 @@ public struct CalledVoice: InvocationVoiceControlling {
         _ base: any InvocationVoiceControlling, origin: RequestOrigin,
         soundPlaying: (@Sendable () async -> Bool?)? = nil, soundBefore: Bool? = nil,
         measure: @escaping @Sendable (Transcript) async -> MeasuredVoice? = { _ in nil }, call: UnwrittenCall? = nil,
-        isJudged: Bool = false, isItsTargetHere: @escaping @Sendable (String, MeasuredVoice) async -> Bool = { _, _ in false },
+        isJudged: Bool = false, isNamedOnScreen: Bool = false,
+        isItsTargetHere: @escaping @Sendable (String, MeasuredVoice) async -> Bool = { _, _ in false },
         onTheirWay: WordsOnTheirWay? = nil, heard: @escaping @Sendable (Transcript) async -> Void = { _ in }
     ) {
         self.onTheirWay = onTheirWay
@@ -39,6 +41,7 @@ public struct CalledVoice: InvocationVoiceControlling {
         self.isItsTargetHere = isItsTargetHere
         self.call = call
         self.isJudged = isJudged
+        self.isNamedOnScreen = isNamedOnScreen
         self.measure = measure
         self.base = base
         self.origin = origin
@@ -50,10 +53,14 @@ public struct CalledVoice: InvocationVoiceControlling {
         let (events, marked) = AsyncStream<VoiceEvent>.makeStream()
         // Told here, for a "não" may come while the words before it are measured.
         let told = base.events.telling(onTheirWay) { [heard, origin] in await heard(Self.mark($0, origin: origin)) }
-        let forwarding = Task { [origin, sound, measure, call, isJudged, isItsTargetHere] in
+        let forwarding = Task { [origin, sound, measure, call, isJudged, isNamedOnScreen, isItsTargetHere] in
             var call = call
             for await event in told {
                 var event = Self.mark(event, origin: origin)
+                if case var .transcript(transcript) = event, isNamedOnScreen {
+                    transcript.wasNamedOnScreen = true
+                    event = .transcript(transcript)
+                }
                 if let sound, case var .transcript(transcript) = event {
                     transcript.soundWhileSaid = await sound.heardSoFar()
                     // Of all the words, the name too, as when the call brings its request.

@@ -67,7 +67,7 @@ struct ProvidersFileOfAnOlderVersionTests {
 
     /// The text models the app would have after this opening.
     private func textModels(_ configuration: ProvidersConfiguration, _ vault: Kept) async -> Int {
-        let built = await ProviderFactory(secretStore: vault, transport: MockHTTPTransport()).build(configuration: configuration)
+        let built = await ProviderFactory(secretStore: vault, transport: MockHTTPTransport(), screenOutOfReach: nil).build(configuration: configuration)
         return await built.registry.generatorProviders(requiring: [.textGeneration, .streamingOutput]).count
     }
 

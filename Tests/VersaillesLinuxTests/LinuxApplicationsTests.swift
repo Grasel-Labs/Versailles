@@ -368,6 +368,19 @@ struct LinuxApplicationsTests {
         #expect(opened.pid == 9001)
     }
 
+    @Test("The way back dialog is the app's own window, and another program of gjs is not")
+    func wayBackIsOurWindow() {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "Resources/linux")
+        let entries = DesktopEntries(folders: [root.path])
+        let wayBack = applicationReference(pid: -1, desktopFile: "dev.versailles.Versailles.WayBack.desktop", entries: entries)
+        #expect(wayBack.bundleID == "dev.versailles.Versailles.WayBack")
+        let own = AgentProcessIdentity(pids: [])
+        #expect(own.matches(wayBack))
+        #expect(!own.matches(AppRef(bundleID: "/usr/bin/gjs", name: "gjs", pid: -1)))
+    }
+
     @Test("CatalogAndFolders forwards whole-name and alias lookup to the catalog")
     func catalogAndFoldersForwardsWholeNameLookup() {
         let catalog = InstalledAppsCatalog(initialApps: [

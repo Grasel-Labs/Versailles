@@ -312,12 +312,12 @@ extension WindowsSessionAssembly {
             voiceHeard: { MicrophoneVoiceMemory().learn($0) },
             onTheirWay: onTheirWay
         )), soundPlaying: { [soundPlaying] in soundPlaying() != false },
-            isRequest: { [weak self, accessibility] words, soundPlaying in
-                if self?.isForTheConversation(words, soundPlaying: soundPlaying) == true { return true }
-                // As the Mac's open window: what that rule refused may be written on something to click in front.
-                guard !soundPlaying else { return false }
+            isRequest: { [weak self] words, soundPlaying in
+                self?.isForTheConversation(words, soundPlaying: soundPlaying) == true
+            },
+            isNamedInFront: { [accessibility] words in
                 // The words said next wait behind it.
-                return await isDone(within: .milliseconds(250)) { await NamedInFront.isNamed(words, by: accessibility) } ?? false
+                await isDone(within: .milliseconds(250)) { await NamedInFront.isNamed(words, by: accessibility) } ?? false
             },
             measure: { [weak self] in await self?.whoSaid($0.text, at: $0.wordTimes, since: $0.earliestStart) },
             isItsTargetHere: { [weak self] in await self?.hasItsTarget($0, measured: $1) == true },
@@ -802,11 +802,62 @@ extension WindowsSessionAssembly {
         }
     }
 
+    /// What a tab may be called in a sentence the tab grammar leaves to the models.
+    private static let tabNameWords: Set<String> = ["aba", "guia", "separador", "pagina", "site", "tab", "page", "website"]
+    /// Courtesy words that may come before the verb of an order, as the shared target rule trims them.
+    private static let leadingCourtesyWords: [[String]] = [["por", "favor"], ["please"], ["agora"], ["now"], ["entao"], ["ok"]]
+    private static let writtenTextRoles: Set<ElementRole> = [.textField, .textArea, .comboBox]
+    private static let writtenTextRawRoles: Set<String> = ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"]
+
     /// The Mac's own rule for an order heard over sound that nobody can tell who gave.
+    static func isItsTargetHere(_ words: String, measured: MeasuredVoice?, fastPath: FastPathEngine,
+                                applications: any FastPathApplicationResolving, reader: any AccessibilityReader,
+                                locale: String) async -> Bool {
+        // Linux has no system-wide last-key time while idle and must not watch keys without work. Reporting a key
+        // just pressed makes the shared rule treat a filled focused field as being written, keeping its draft.
+        let target = TargetHere(applications: applications, reader: reader, secondsSinceLastKey: { 0.0 })
+        guard await HeardVoice.hasItsTarget(words, measured: measured, on: target, fastPath: fastPath, locale: locale) else { return false }
+        if measured != nil,
+           await !target.isHere(for: words, measured: nil, fastPath: fastPath, locale: locale) {
+            return false
+        }
+        // The shared tab fallback can accept a tab named inside a sentence by its title alone, and its unmeasured
+        // path does not recognize every wording of that close as a close to stop for. Keep the same draft check here.
+        if Self.closesATabNamedIn(words), await Self.writesInFocusedField(reader) { return false }
+        return true
+    }
+
+    /// Whether the request closes a tab named inside a sentence, using the same general verb test as the tab fallback.
+    private static func closesATabNamedIn(_ request: String) -> Bool {
+        var words = TextNormalizer.words(TextNormalizer.normalize(request))
+        var changed = true
+        while changed {
+            changed = false
+            for phrase in leadingCourtesyWords where words.starts(with: phrase) && words.count > phrase.count {
+                words.removeFirst(phrase.count)
+                changed = true
+            }
+        }
+        guard words.count > 1, words.dropFirst().contains(where: { tabNameWords.contains($0) }), let verb = words.first else {
+            return false
+        }
+        if case .close? = TabCommands.parse(words: [verb, "aba", "do", "clube"]) { return true }
+        return false
+    }
+
+    /// A secure field or a filled ordinary field in front may hold a draft; Linux cannot tell when typing stopped.
+    private static func writesInFocusedField(_ reader: any AccessibilityReader) async -> Bool {
+        guard let front = try? await reader.frontmostApplication(),
+              let field = (try? await reader.focusedElementNow(in: front)).flatMap({ $0 }) else { return false }
+        if WrittenFieldReading.isSecure(rawRole: field.rawRole, subrole: field.subrole) { return true }
+        let editsText = writtenTextRoles.contains(field.role) || writtenTextRawRoles.contains(field.rawRole)
+        return editsText && !ComposerNeighborhood.isSearchField(field) && field.value?.isEmpty == false
+    }
+
     func hasItsTarget(_ words: String, measured: MeasuredVoice?) async -> Bool {
         guard let fastPath = stateLock.withLock({ fastPath }) else { return false }
-        return await HeardVoice.hasItsTarget(words, measured: measured, on: TargetHere(applications: resolver, reader: accessibility),
-                                             fastPath: fastPath, locale: Self.speechLocale())
+        return await Self.isItsTargetHere(words, measured: measured, fastPath: fastPath, applications: resolver, reader: accessibility,
+                                          locale: Self.speechLocale())
     }
 
     /// What played is read by the reader of the microphone: a video in another language becomes the same wrong words only when the

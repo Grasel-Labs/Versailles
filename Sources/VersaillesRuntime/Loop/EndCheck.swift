@@ -580,7 +580,7 @@ enum EndCheck {
                         && said[offer.upperBound...].range(of: #"\b(?:ou|or)\b"#, options: .regularExpression) == nil
                     return stands ? offer.lowerBound : nil
                 }
-                return starts.min().map { String(said[$0...]) }
+                return starts.min().map { _ in String(said) }
             }
         }
     }
@@ -697,11 +697,11 @@ extension EndCheck.Doubt {
             "Your last answer ended before you saw the screen its steps left. This is it: go on with what the request still asks for, and what it "
                 + "asks to be told goes in answer. Ask only for a fact the person alone has. If nothing is left, write only done."
         case let .offered(text):
-            "Your last answer did nothing and said: \"\(PlannerRoundPolicy.oneLine(text))\" The person already asked for it, so the answer is yes: do "
+            "Your last answer did nothing and said: \"\(PlannerPromptBuilder.escapedForRuntimeBlock(PlannerRoundPolicy.oneLine(text)))\" The person already asked for it, so the answer is yes: do "
                 + "it now, from this screen, in the steps you had in mind. "
                 + "Do nothing the request does not ask for. Ask only for a fact the person alone has."
         case let .offeredMore(text):
-            "Your last answer did nothing and said: \"\(PlannerRoundPolicy.oneLine(text))\" The request goes on from the one just done, so the "
+            "Your last answer did nothing and said: \"\(PlannerPromptBuilder.escapedForRuntimeBlock(PlannerRoundPolicy.oneLine(text)))\" The request goes on from the one just done, so the "
                 + "answer is yes: do the same again with it now, in the same place, after what is already there. Add nothing of your own, and do "
                 + "nothing the request does not ask for."
         case let .partLeft(part):

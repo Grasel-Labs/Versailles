@@ -200,8 +200,8 @@ final class ClaudeCodeSubscriptionConfigurationTests {
         let factory = ProviderFactory(
             secretStore: InMemorySecretStore(), transport: MockHTTPTransport(),
             claudeCodeConsent: consent(accepted: true),
-            claudeCodePool: ClaudeCodeProcessPool(launcher: ScriptedClaude(lines: Self.answer), keepsWarm: false)
-        )
+            claudeCodePool: ClaudeCodeProcessPool(launcher: ScriptedClaude(lines: Self.answer), keepsWarm: false),
+            screenOutOfReach: nil)
         let built = await factory.build(configuration: ProvidersConfiguration(providers: [.claudeCodeSubscription()]))
         #expect(built.issues.isEmpty)
         let generator = try #require(await built.registry.generatorProvider())
@@ -319,8 +319,8 @@ final class ClaudeCodeSubscriptionConfigurationTests {
             ProviderConnectionTester(
                 secretStore: InMemorySecretStore(), transport: MockHTTPTransport(),
                 claudeCodeConsent: self.consent(accepted: accepted),
-                claudeCodeDiscovery: self.discovery(claude, installed: installed)
-            )
+                claudeCodeDiscovery: self.discovery(claude, installed: installed),
+                configuration: nil)
         }
         let refused = await tester(false, true).test(.claudeCodeSubscription())
         #expect(!refused.isSuccess && refused.failure == .invalidConfiguration)

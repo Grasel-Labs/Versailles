@@ -127,8 +127,11 @@ func main() async throws {
         case "set":
             guard let key = readLine(), !key.isEmpty else { throw Refused(words: "No key in the standard input") }
             try await store.setSecret(Secret(key), for: ref)
+            try await SecretOriginBinding.forgetOrigin(for: ref, in: store)
         case "status": print(try await store.secret(for: ref) == nil ? "missing" : "present")
-        case "remove": try await store.removeSecret(for: ref)
+        case "remove":
+            try await store.removeSecret(for: ref)
+            try await SecretOriginBinding.forgetOrigin(for: ref, in: store)
         default: throw Refused(words: help)
         }
     default:

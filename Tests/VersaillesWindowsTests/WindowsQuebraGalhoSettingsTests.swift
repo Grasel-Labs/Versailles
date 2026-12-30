@@ -304,7 +304,7 @@ struct WindowsQuebraGalhoSettingsTests {
 
     @Test(arguments: ["pt-BR", "en-US"]) func aKeyThatTheServiceRefusesAsksForTheLoginAgain(_ language: String) async throws {
         let bench = try await opened(language, saved: [.jev(), .quebraGalho()]) {
-            $0.test = { ProviderConnectionReport(providerID: $0.id, isSuccess: false, failure: .rejectedKey, httpStatus: 401, messagePtBR: "Recusada") }
+            $0.test = { entry, _ in ProviderConnectionReport(providerID: entry.id, isSuccess: false, failure: .rejectedKey, httpStatus: 401, messagePtBR: "Recusada") }
         }
         defer { bench.end() }
         await bench.take("provider.edit:quebragalho\t")

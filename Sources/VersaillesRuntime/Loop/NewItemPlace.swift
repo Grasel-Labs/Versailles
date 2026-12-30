@@ -158,10 +158,11 @@ struct NewItemPlace: Sendable {
 
     /// The name of an application as a note may quote it: redacted, on one line.
     static func shown(_ application: String) -> String {
-        PrivacyRedactor().redactText(application).text
+        let clean = PrivacyRedactor().redactText(application).text
             .components(separatedBy: .newlines).joined(separator: " ")
             .replacingOccurrences(of: "\"", with: "'")
             .trimmingCharacters(in: .whitespaces)
+        return PlannerPromptBuilder.escapedForRuntimeBlock(clean)
     }
 }
 

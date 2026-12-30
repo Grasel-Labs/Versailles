@@ -22,14 +22,19 @@ public struct PaymentReading: Sendable {
         var kind: Kind, index: Int, page: Int, frame: Rect?, text: String
     }
 
+    private struct Detail: Sendable {
+        var index: Int, page: Int, text: String
+    }
+
     private struct Sentence: Sendable {
         var texts: [String], index: Int, page: Int, frame: Rect?
     }
-    /// What the sentences beside a button say. The patterns are long and only those count, so each is read when a button asks, and once.
+    /// Lazy caches for work needed only when a button asks: warning classification and approval-binding details.
     private final class Warnings: @unchecked Sendable {
         enum Word { case warning, terms, nothing }
         private let lock = NSLock()
         private var found: [Int: Word] = [:]
+        private var foundDetails: [Detail]?
 
         func word(of sentence: Sentence, at place: Int) -> Word {
             lock.lock()
@@ -39,15 +44,27 @@ public struct PaymentReading: Sendable {
             found[place] = word
             return word
         }
+
+        func details(elements: [ScreenElement], again: [ScreenElement], pages: [Int], signs: [Sign]) -> [Detail] {
+            lock.lock()
+            defer { lock.unlock() }
+            if let foundDetails { return foundDetails }
+            let computed = PaymentReading.readDetails(elements, again: again, pages: pages, signs: signs)
+            foundDetails = computed
+            return computed
+        }
     }
 
     private var signs: [Sign] = [], sentences: [Sentence] = [], warnings = Warnings(), places: [ElementID: Int] = [:], pages: [Int] = [], parents: [Int: Int] = [:], ends: [Int] = []
+    private let elements: [ScreenElement], again: [ScreenElement]
     private let isPage: Bool
     /// The program around the page, and what was read again around the button.
     private static let outside = -1, around = -2
 
     /// `again`: what a second look around the button found.
     public init(_ elements: [ScreenElement], again: [ScreenElement] = []) {
+        self.elements = elements
+        self.again = again
         isPage = elements.contains { $0.rawRole == "AXWebArea" }
         var open: [(page: Int, depth: Int)] = []
         ends = Array(repeating: elements.count, count: elements.count)
@@ -196,6 +213,10 @@ public struct PaymentReading: Sendable {
         }
         for (place, sentence) in sentences.enumerated() where mine.contains(sentence.index, of: sentence.page) && Self.isNear(sentence.frame, button.frame) {
             if warnings.word(of: sentence, at: place) == .warning { details += sentence.texts }
+        }
+        // Parsed lazily here so ordinary clicks that only call `answer` never pay for detail matching.
+        for detail in warnings.details(elements: elements, again: again, pages: pages, signs: signs) where mine.contains(detail.index, of: detail.page) {
+            details.append(detail.text)
         }
         return details.map {
             SafetyTextAnalysis.normalized($0).replacingOccurrences(of: #"\d+(?::\d\d)+|\d+ ?(?:s|seg\w*|sec\w*|min\w*|h|horas?|hours?)\b"#, with: "", options: .regularExpression)
@@ -469,6 +490,300 @@ public struct PaymentReading: Sendable {
     static func saysWhatPays(_ text: String) -> Bool {
         let said = Said(text)
         return namesWhatPays(said) || isTheNameOfWhatPays(said) || isAPixToPay(said)
+    }
+
+    // MARK: Recipient, account and quantity
+
+    private struct EmittedKey: Hashable {
+        var page: Int, index: Int
+    }
+
+    private struct DetailCandidate {
+        var hasDigit: Bool
+        var hasColon: Bool
+        var hasSpecial: Bool
+        var startsWithRecipient: Bool
+        var mayMatch: Bool { hasDigit || hasColon || hasSpecial || startsWithRecipient }
+    }
+
+    private static let recipientStarterWords: Set<String> = [
+        "para", "destinatario", "favorecido", "beneficiario", "recebedor", "titular",
+        "to", "recipient", "beneficiary", "payee", "account",
+        "voce", "you", "you're", "youre", "enviando", "transferindo", "sending", "transferring",
+        "pix", "ted", "transferencia", "pagamento", "pagar", "enviar", "transferir", "transfer", "payment", "pay", "send",
+    ]
+    private static let recipientStarterScalars: Set<UInt32> = Set("abdefprstvy".unicodeScalars.map(\.value))
+
+    private static func readDetails(_ elements: [ScreenElement], again: [ScreenElement], pages: [Int], signs: [Sign]) -> [Detail] {
+        var emitted: [EmittedKey: Set<String>] = [:]
+        for sign in signs where sign.kind != .message && sign.kind != .cookies {
+            emitted[EmittedKey(page: sign.page, index: sign.index), default: []].insert(sign.text)
+        }
+        var found: [Detail] = []
+        scanDetails(elements, page: { pages[$0] }, emitted: emitted, into: &found)
+        scanDetails(again, page: { _ in Self.around }, emitted: emitted, into: &found)
+        return found
+    }
+
+    private static func scanDetails(_ elements: [ScreenElement], page: (Int) -> Int, emitted: [EmittedKey: Set<String>], into found: inout [Detail]) {
+        var pendingDetail: (label: String, requiresCapitalizedName: Bool)?
+        var last: Int?
+        for (index, other) in elements.enumerated() {
+            let here = page(index)
+            if last != here { (pendingDetail, last) = (nil, here) }
+            let named = [other.title, other.label, other.placeholder].compactMap { $0 }, isField = Self.isAField(other)
+            if isField || other.role == .popUpButton {
+                if let value = other.value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty,
+                   let label = named.first(where: { Self.isDetailFieldLabel($0) }) {
+                    found.append(Detail(index: index, page: here, text: "\(label): \(value)"))
+                }
+            }
+            if isField || other.role == .button || other.role == .link || other.role == .popUpButton {
+                pendingDetail = nil
+                if isField { continue }
+            }
+            var rawTexts = [.textField, .textArea].contains(other.role) ? named : named + [other.value, other.help].compactMap { $0 }
+            var seen: Set<String> = []
+            rawTexts = rawTexts.filter { $0.contains { $0.isLetter || $0.isNumber } && seen.insert($0).inserted }
+            if other.role == .staticText, let first = rawTexts.first {
+                if let label = Self.standaloneDetailLabel(first) {
+                    pendingDetail = label
+                } else if let pending = pendingDetail {
+                    pendingDetail = nil
+                    if !Self.isPaymentDetail(first),
+                       Self.isPendingDetailValue(first, for: pending.label, requiresCapitalizedName: pending.requiresCapitalizedName) {
+                        found.append(Detail(index: index, page: here, text: "\(pending.label): \(first)"))
+                    }
+                }
+            }
+            guard other.role != .textField && other.role != .textArea else { continue }
+            let already = emitted[EmittedKey(page: here, index: index)]
+            for text in rawTexts where already?.contains(text) != true && Self.isPaymentDetail(text) {
+                found.append(Detail(index: index, page: here, text: text))
+            }
+        }
+    }
+
+    private static func detailCandidate(_ raw: String) -> DetailCandidate {
+        var hasDigit = false, hasColon = false, hasSpecial = false
+        var firstScalar: Unicode.Scalar?
+        for scalar in raw.unicodeScalars {
+            if firstScalar == nil, !scalar.properties.isWhitespace { firstScalar = scalar }
+            if (scalar.value >= 48 && scalar.value <= 57) || scalar.properties.numericType != nil {
+                hasDigit = true
+            } else if scalar == ":" {
+                hasColon = true
+            } else if scalar == "*" || scalar == "•" || scalar == "@" {
+                hasSpecial = true
+            }
+        }
+        let startsWithRecipient = firstScalar.map { startsWithRecipientWord(raw, first: $0) } ?? false
+        return DetailCandidate(hasDigit: hasDigit, hasColon: hasColon, hasSpecial: hasSpecial, startsWithRecipient: startsWithRecipient)
+    }
+
+    private static func startsWithRecipientWord(_ raw: String, first: Unicode.Scalar) -> Bool {
+        if first.value < 128 {
+            let lower = first.value >= 65 && first.value <= 90 ? first.value + 32 : first.value
+            guard recipientStarterScalars.contains(lower) else { return false }
+        }
+        let trimmed = raw.drop(while: \.isWhitespace)
+        guard let end = trimmed.firstIndex(where: { !$0.isLetter && $0 != "'" && $0 != "’" }) else {
+            return isRecipientStarter(trimmed)
+        }
+        return isRecipientStarter(trimmed[..<end])
+    }
+
+    private static func isRecipientStarter(_ word: Substring) -> Bool {
+        if word.utf8.allSatisfy({ $0 < 128 }) {
+            var bytes = [UInt8]()
+            bytes.reserveCapacity(word.utf8.count)
+            for byte in word.utf8 { bytes.append(byte >= 65 && byte <= 90 ? byte + 32 : byte) }
+            return recipientStarterWords.contains(String(decoding: bytes, as: UTF8.self))
+        }
+        return recipientStarterWords.contains(SafetyTextAnalysis.normalized(String(word)))
+    }
+
+    private static let detailFieldLabels: Set<String> = [
+        "para", "destinatario", "favorecido", "beneficiario", "recebedor", "titular",
+        "to", "recipient", "beneficiary", "payee", "account holder",
+        "conta", "conta corrente", "conta poupanca", "conta destino", "numero da conta", "n da conta",
+        "agencia", "ag", "banco", "codigo do banco", "cod banco", "iban", "cpf", "cnpj", "cpf/cnpj",
+        "chave pix", "chave do pix", "chave", "pix key",
+        "account", "account number", "acct", "bank account", "branch", "branch code",
+        "routing", "routing number", "sort code", "swift", "bic", "bank", "tax id", "documento", "document",
+        "qtd", "qtde", "quant", "quantidade", "qty", "quantity", "unidades", "units", "itens", "items",
+    ]
+    private static let quantityLabels: Set<String> = [
+        "qtd", "qtde", "quant", "quantidade", "qty", "quantity", "unidades", "units", "itens", "items",
+    ]
+    private static let keyLabels: Set<String> = ["chave", "chave pix", "chave do pix", "pix key"]
+    private static let documentLabels: Set<String> = ["cpf", "cnpj", "cpf/cnpj", "tax id", "documento", "document"]
+    private static let notRecipientStarts: Set<String> = [
+        "voce", "you", "your", "todos", "todas", "everyone", "all", "mais", "more",
+        "sua", "seu", "esta", "este", "essa", "esse", "quem", "who", "aqui", "here",
+        "agora", "now", "hoje", "today", "melhor", "best", "continuar", "continue",
+        "pagar", "pay", "confirmar", "confirm", "finalizar", "finish", "cancelar", "cancel",
+        "saber", "learn", "ver", "see", "aproveitar", "enjoy", "economizar", "save", "garantir", "get", "start",
+    ]
+    private static let quantityExcludedAfter: Set<String> = [
+        "mais", "more", "faster", "rapido", "rapida", "pontos", "ponto", "points", "point",
+        "cashback", "milhas", "milha", "miles", "mile", "vezes", "sem", "com", "de", "of",
+        "off", "desconto", "discount", "juros", "interest", "bonus", "gratis", "free", "velocidade", "speed",
+    ]
+    private static let quantityExcludedBefore: Set<String> = [
+        "ate", "up", "ganhe", "earn", "acumule", "compre", "buy",
+    ]
+
+    private static let recipientColonRegex = try? NSRegularExpression(
+        pattern: #"^(?:destinatario|favorecido|beneficiario|recebedor|titular|para|recipient|beneficiary|payee|account holder|to|send to|sending to|transfer to|transferring to|pay to|payment to|pagar para|pagamento para|enviar para|enviando para|transferir para|transferindo para|transferencia para|pix para)\s*:\s*\S"#
+    )
+    private static let recipientStrongLabelRegex = try? NSRegularExpression(
+        pattern: #"^(?:destinatario|favorecido|beneficiario|recebedor|titular|recipient|beneficiary|payee|account holder)\s+\S"#
+    )
+    private static let recipientTransferPhraseRegex = try? NSRegularExpression(
+        pattern: #"^(?:(?:voce esta |you are |you're )?(?:enviando|transferindo|sending|transferring)\b.{0,40}\b(?:para|to)\s+\S|(?:pix|ted|transferencia|pagamento|pagar|enviar|transferir|transfer|payment|pay|send)\s+(?:para|to)\s+\S)"#
+    )
+    private static let accountColonRegex = try? NSRegularExpression(
+        pattern: #"\b(?:conta(?: corrente| poupanca| destino)?|numero da conta|n\.? da conta|agencia|ag\.?|codigo do banco|cod\.? banco|banco|iban|cpf/?cnpj|cpf|cnpj|chave(?: do)? pix|chave|account(?: number)?|acct\.?|bank account|branch(?: code)?|routing(?: number)?|sort code|swift|bic|bank|tax id|pix key)\s*:\s*\S"#
+    )
+    private static let documentColonRegex = try? NSRegularExpression(
+        pattern: #"\b(?:documento|document)\s*:\s*[^\n]*[\d*•]"#
+    )
+    private static let pixColonRegex = try? NSRegularExpression(
+        pattern: #"\bpix\s*:\s*([^\n]+)"#
+    )
+    private static let accountNumberRegex = try? NSRegularExpression(
+        pattern: #"(?:^|\s)(?:agencia|ag\.?|branch(?: code)?|conta(?: corrente| poupanca| destino)?|account(?: number)?|acct\.?|routing(?: number)?|sort code)\s*:?\s*[\d*•][\d*•.\-/]*"#
+    )
+    private static let swiftBicRegex = try? NSRegularExpression(
+        pattern: #"(?:^|\s)(?:swift|bic)\s*:?\s*[a-z]{4}[a-z]{2}[a-z0-9]{2}(?:[a-z0-9]{3})?\b"#
+    )
+    private static let documentValueRegex = try? NSRegularExpression(
+        pattern: #"(?:^|\s)(?:cpf/?cnpj|cpf|cnpj|tax id)\s*:?\s*(?=[a-z0-9*•.\-/]*[\d*•])[a-z0-9*•][a-z0-9*•.\-/]{5,}"#
+    )
+    private static let pixKeyInlineRegex = try? NSRegularExpression(
+        pattern: #"(?:^|\s)(?:chave(?: do)? pix|pix key)\s*:?\s*\S"#
+    )
+    private static let ibanInlineRegex = try? NSRegularExpression(
+        pattern: #"(?:^|\s)iban\s*:?\s*[a-z]{2}\d{2}(?:\s*[a-z0-9]){8,}"#
+    )
+    private static let maskedOrFormattedCPFRegex = try? NSRegularExpression(
+        pattern: #"(?<![\d.\-*•])(?:[\d*•]{3}\.\d{3}\.\d{3}-[\d*•]{2}|\d{3}\.[\d*•]{3}\.[\d*•]{3}-[\d*•]{2}|\d{3}\.\d{3}\.\d{3}-\d{2})(?![\d\-])"#
+    )
+    private static let maskedOrFormattedCNPJRegex = try? NSRegularExpression(
+        pattern: #"(?<![A-Z0-9./\-*•])(?:[\d*•]{2}\.[\d*•]{3}\.[\d*•]{3}/[\d*•]{4}-[\d*•]{2}|[A-Z0-9]{2}\.[A-Z0-9]{3}\.[A-Z0-9]{3}/[A-Z0-9]{4}-\d{2})(?![A-Z0-9\-])"#
+    )
+    private static let quantityLabelRegex = try? NSRegularExpression(
+        pattern: #"\b(?:qtd|qtde|quant|quantidade|qty|quantity)\s*[:.]?\s*\d|\b(?:unidades|units|itens|items)\s*:\s*\d|^\d{1,5}\s+(?:unidades?|units?|itens?|items?)$"#
+    )
+    private static let quantityTimesRegex = try? NSRegularExpression(
+        pattern: #"(?:\(\s*\d{1,4}\s*x\s*\)|(?:^|[\s\-–—·,])\d{1,4}\s*x(?=$|[\s,.)]))"#
+    )
+
+    private static func cleanDetailLabel(_ text: String) -> String {
+        SafetyTextAnalysis.normalized(text).trimmingCharacters(in: CharacterSet(charactersIn: ":. *"))
+    }
+
+    private static func isDetailFieldLabel(_ text: String) -> Bool {
+        text.utf8.count <= 32 && detailFieldLabels.contains(cleanDetailLabel(text))
+    }
+
+    private static func standaloneDetailLabel(_ text: String) -> (label: String, requiresCapitalizedName: Bool)? {
+        guard text.utf8.count <= 32 else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasColon = trimmed.hasSuffix(":")
+        let cleaned = cleanDetailLabel(trimmed)
+        guard detailFieldLabels.contains(cleaned) else { return nil }
+        return (cleaned, !hasColon && (cleaned == "para" || cleaned == "to"))
+    }
+
+    private static func isPendingDetailValue(_ text: String, for label: String, requiresCapitalizedName: Bool) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.contains(where: { $0.isLetter || $0.isNumber }) else { return false }
+        let words = RequestIntent.words(SafetyTextAnalysis.normalized(trimmed))
+        guard words.count <= (requiresCapitalizedName ? 6 : 12) else { return false }
+        if requiresCapitalizedName {
+            guard trimmed.first?.isUppercase == true, let first = words.first, !notRecipientStarts.contains(first),
+                  !trimmed.hasSuffix("!"), !trimmed.hasSuffix("?") else { return false }
+        }
+        if quantityLabels.contains(label) { return trimmed.contains(where: \.isNumber) }
+        if keyLabels.contains(label) { return trimmed.contains { $0.isNumber || "@+*•".contains($0) } }
+        if documentLabels.contains(label) { return trimmed.contains { $0.isNumber || "*•".contains($0) } }
+        return true
+    }
+
+    private static func isPaymentDetail(_ text: String) -> Bool {
+        let candidate = detailCandidate(text)
+        guard candidate.mayMatch else { return false }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normal = SafetyTextAnalysis.normalized(trimmed)
+        if candidate.startsWithRecipient, isRecipient(trimmed, normal: normal) { return true }
+        if (candidate.hasDigit || candidate.hasColon || candidate.hasSpecial),
+           isAccountOrDocumentOrPixKey(trimmed, normal: normal, hasDigit: candidate.hasDigit, hasSpecial: candidate.hasSpecial) {
+            return true
+        }
+        return candidate.hasDigit && isQuantity(normal)
+    }
+
+    private static func isRecipient(_ raw: String, normal: String) -> Bool {
+        if SecretPatternMatcher.containsMatch(regex: recipientColonRegex, in: normal) { return true }
+        if SecretPatternMatcher.containsMatch(regex: recipientStrongLabelRegex, in: normal) { return true }
+        if SecretPatternMatcher.containsMatch(regex: recipientTransferPhraseRegex, in: normal) {
+            if let marker = normal.range(of: #"\b(?:para|to)\s+(\S+)"#, options: .regularExpression) {
+                let firstWord = normal[marker].split(whereSeparator: \.isWhitespace).last.map(String.init) ?? ""
+                if !notRecipientStarts.contains(firstWord) { return true }
+            }
+        }
+        // Bare "Para Maria" / "To Alice" without a colon requires a short capitalized name to skip ad copy.
+        for prefix in ["para ", "to "] where normal.hasPrefix(prefix) {
+            guard raw.count > prefix.count, !raw.hasSuffix("!"), !raw.hasSuffix("?") else { continue }
+            let rest = raw.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
+            let words = RequestIntent.words(String(normal.dropFirst(prefix.count)))
+            guard (1...6).contains(words.count), rest.first?.isUppercase == true,
+                  let first = words.first, !notRecipientStarts.contains(first) else { continue }
+            return true
+        }
+        return false
+    }
+
+    private static func isAccountOrDocumentOrPixKey(_ raw: String, normal: String, hasDigit: Bool, hasSpecial: Bool) -> Bool {
+        if SecretPatternMatcher.containsMatch(regex: accountColonRegex, in: normal)
+            || SecretPatternMatcher.containsMatch(regex: documentColonRegex, in: normal)
+            || SecretPatternMatcher.containsMatch(regex: accountNumberRegex, in: normal)
+            || SecretPatternMatcher.containsMatch(regex: swiftBicRegex, in: normal)
+            || SecretPatternMatcher.containsMatch(regex: documentValueRegex, in: normal)
+            || SecretPatternMatcher.containsMatch(regex: pixKeyInlineRegex, in: normal)
+            || SecretPatternMatcher.containsMatch(regex: ibanInlineRegex, in: normal) {
+            return true
+        }
+        if let pixColonRegex,
+           let match = pixColonRegex.firstMatch(in: normal, range: NSRange(normal.startIndex..., in: normal)),
+           let range = Range(match.range(at: 1), in: normal) {
+            let value = String(normal[range])
+            let isPromo = value.contains("%") || value.range(of: #"\b(?:desconto|off|discount|juros|cashback)\b"#, options: .regularExpression) != nil
+            if !isPromo, value.contains(where: { $0.isNumber || "@+*•".contains($0) }) { return true }
+        }
+        guard hasDigit || hasSpecial else { return false }
+        let upper = raw.uppercased()
+        return (hasDigit && (PaymentAndIdentityData.containsCPF(raw)
+            || PaymentAndIdentityData.containsCNPJ(raw)
+            || PaymentAndIdentityData.containsIBAN(raw)))
+            || SecretPatternMatcher.containsMatch(regex: maskedOrFormattedCPFRegex, in: raw)
+            || SecretPatternMatcher.containsMatch(regex: maskedOrFormattedCNPJRegex, in: upper)
+    }
+
+    private static func isQuantity(_ normal: String) -> Bool {
+        if SecretPatternMatcher.containsMatch(regex: quantityLabelRegex, in: normal) { return true }
+        guard let regex = quantityTimesRegex else { return false }
+        let full = NSRange(normal.startIndex..., in: normal)
+        return regex.matches(in: normal, range: full).contains { match in
+            guard let range = Range(match.range, in: normal) else { return false }
+            let before = normal[..<range.lowerBound].split(whereSeparator: { !$0.isLetter && !$0.isNumber }).last.map(String.init)
+            if let before, quantityExcludedBefore.contains(before) { return false }
+            let after = normal[range.upperBound...].split(whereSeparator: { !$0.isLetter && !$0.isNumber }).first.map(String.init)
+            if let after, quantityExcludedAfter.contains(after) { return false }
+            return true
+        }
     }
 
     // MARK: Around it

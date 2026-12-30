@@ -24,7 +24,7 @@ import VersaillesTestSupport
         if let key, let ref = entry.secretRef {
             try await secrets.setSecret(Secret(key), for: ref)
         }
-        return ProviderConnectionTester(secretStore: secrets, transport: transport)
+        return ProviderConnectionTester(secretStore: secrets, transport: transport, configuration: nil)
     }
 
     private func json(_ text: String) -> HTTPResponse {

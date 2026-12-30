@@ -386,7 +386,7 @@ extension WindowsSessionAssembly {
         // They went on talking and none of it was written: the microphone of the request hears it again.
         let unfinished = call.isUnfinished ? unwritten(call) : nil
         let listens = await LinuxVoiceSession.$asked.withValue(locks) {
-            await voice.asks(by: call.origin, unfinishedCall: unfinished) {
+            await voice.asks(by: call.origin, unfinishedCall: unfinished, soundBefore: call.soundWhileSaid) {
                 await session.beginListening(locale: nil, cutsARequest: false)
             }
         }
@@ -417,6 +417,7 @@ extension WindowsSessionAssembly {
                                     isJudgedRequest: call.isJudgedRequest, wordTimes: call.wordTimes)
         (transcript.measured, transcript.goesOn) = (call.measured, call.goesOn)
         (transcript.continuesLastAction, transcript.isStillBeingSaid) = (call.continuesLastAction, call.isStillBeingSaid)
+        transcript.wasNamedOnScreen = call.isNamedOnScreen
         return transcript
     }
 

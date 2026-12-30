@@ -4,7 +4,7 @@ import Foundation
 ///
 /// Read word by word, on a screen and in what is written down alike. Each name looks a few words ahead and a value ends where its blank
 /// or quote is, found beforehand for every place, so the time grows with the length of the text and no faster, whatever is repeated in it.
-struct NamedValues {
+package struct NamedValues {
     enum Kind {
         case password, code, document, card
     }
@@ -343,15 +343,40 @@ struct NamedValues {
         found.append(Found(range: NSRange(location: start, length: end - start), kind: kind))
     }
 
+    private static let publicCodeBefore: Set<String> = [
+        "zip", "postal", "cep", "promo", "promotional", "promocional", "coupon", "cupom",
+        "discount", "desconto", "country", "pais", "area", "dial", "product", "produto",
+        "item", "sku", "bar", "barcode", "barras", "qr", "error", "erro", "status",
+        "source", "fonte", "color", "colour", "cor", "class", "course", "curso", "turma",
+        "language", "lang", "idioma", "airport", "aeroporto", "booking", "reserva", "vs",
+    ]
+    private static let publicCodeAfter: Set<String> = ["postal", "cep"]
+    private static let publicCodeOf: Set<String> = [
+        "produto", "barras", "area", "erro", "desconto", "pais", "cor", "curso", "turma",
+        "idioma", "aeroporto", "reserva", "status", "fonte", "item", "cupom", "promo", "qr",
+        "product", "bar", "error", "discount", "country", "color", "colour", "course", "class",
+        "language", "airport", "booking", "source",
+    ]
+
+    /// Whether any code label inside `text` names a public (non-secret) code such as a ZIP, promo, or error code.
+    package static func isPublicCode(in text: String) -> Bool {
+        let reader = NamedValues(text)
+        return reader.tokens.indices.contains { index in
+            reader.tokens[index].shape == .word
+                && ["code", "codigo", "codice"].contains(reader.tokens[index].word)
+                && reader.isPublicCode(index)
+        }
+    }
+
     /// "Zip code", "error code", "código postal", "código de barras": no secret.
     private func isPublicCode(_ name: Int) -> Bool {
         var before = name - 1
         while before >= 0, tokens[before].shape == .blank || isMark(before, "_") || isMark(before, "-") { before -= 1 }
-        if ["zip", "error", "vs"].contains(word(before)) { return true }
+        if Self.publicCodeBefore.contains(word(before)) { return true }
         var after = name + 1
         while after < tokens.count, tokens[after].shape == .blank || isMark(after, "_") { after += 1 }
-        if ["postal", "cep"].contains(word(after)) { return true }
-        return ["de", "do", "da"].contains(word(after)) && ["produto", "barras", "area", "erro"].contains(word(next(after: after)))
+        if Self.publicCodeAfter.contains(word(after)) { return true }
+        return ["de", "do", "da", "of"].contains(word(after)) && Self.publicCodeOf.contains(word(next(after: after)))
     }
 
     private mutating func code(named name: Int) {

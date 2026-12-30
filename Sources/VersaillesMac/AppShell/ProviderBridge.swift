@@ -45,7 +45,7 @@ extension ShellModel {
 
     func fetchModelList(_ entry: ConfiguredProvider, key: Secret?) async -> ModelListResult? {
         if entry.type == .chatGPTSubscription {
-            let tester = ProviderConnectionTester(secretStore: secrets, transport: modelTransport)
+            let tester = ProviderConnectionTester(secretStore: secrets, transport: modelTransport, configuration: configuration)
             let result = await tester.listModels(for: entry)
             await chatGPT.load()
             return result

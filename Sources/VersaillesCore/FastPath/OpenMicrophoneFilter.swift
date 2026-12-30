@@ -195,7 +195,7 @@ public enum OpenMicrophoneFilter {
     private static let longestNaming = 9
     private static let clicking: Set<String> = ActionVerbs.forms(["clicar", "selecionar", "marcar", "desmarcar", "pressionar", "apertar"]).union(["click", "press", "select", "tap", "hit"])
     private static let opening: Set<String> = ActionVerbs.forms(["abrir", "entrar", "acessar", "mostrar", "escolher"])
-        .union(["vai", "va", "open", "enter", "show", "choose", "pick", "go"])
+        .union(["open", "enter", "show", "choose", "pick"])
     /// "Entra logo", "abre agora": when and how, and no name.
     private static let passing: Set<String> = [
         "logo", "agora", "ja", "cedo", "tarde", "hoje", "amanha", "depois", "direito", "devagar", "rapido", "la", "ai", "ali", "aqui", "mais", "isso", "tudo", "embora", "in", "out",

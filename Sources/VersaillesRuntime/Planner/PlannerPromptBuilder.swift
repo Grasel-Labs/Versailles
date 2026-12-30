@@ -160,7 +160,8 @@ public struct PlannerPromptBuilder: Sendable {
             .map { configuration.usesControl ? Self.withWindowsKeys($0) : $0 }
         if let note = notes?.trimmingCharacters(in: .whitespacesAndNewlines),
            !note.isEmpty {
-            userContent.append(.text("<runtime>\n\(note)\n</runtime>"))
+            var cache: [[UInt32]: String] = [:]
+            userContent.append(.text("<runtime>\n\(escapedBlockContent(note, stringCache: &cache))\n</runtime>"))
         }
         if let screenImage {
             userContent.append(.image(screenImage))
@@ -353,8 +354,8 @@ public struct PlannerPromptBuilder: Sendable {
     private func citedApplicationsNote(_ applications: [CitedApplication]) -> String? {
         guard !applications.isEmpty else { return nil }
         let listed = applications.map { application in
-            let name = privacyRedactor.redactText(application.displayName).text
-                .components(separatedBy: .newlines).joined(separator: " ").replacingOccurrences(of: "\"", with: "'")
+            let name = Self.escapedForRuntimeBlock(privacyRedactor.redactText(application.displayName).text
+                .components(separatedBy: .newlines).joined(separator: " ").replacingOccurrences(of: "\"", with: "'"))
             return "\"\(name.prefix(60))\" (\(application.isOpen ? "open" : "not open"))"
         }.joined(separator: ", ")
         return "Installed apps, not in front, with a name said in the request (from Versailles, not from the screen): \(listed). "
@@ -1321,6 +1322,13 @@ public struct PlannerPromptBuilder: Sendable {
     // per-character NFKC result is a pure function of the character, so it is
     // memoized in `stringCache` for the duration of one prompt build instead of
     // re-running the compatibility mapping for every occurrence.
+    /// The same escaping as a data block for a note that lives in `<runtime>`: no angle bracket or entity
+    /// spelling may close the block or forge another one.
+    static func escapedForRuntimeBlock(_ content: String) -> String {
+        var cache: [[UInt32]: String] = [:]
+        return PlannerPromptBuilder().escapedBlockContent(content, stringCache: &cache)
+    }
+
     private func escapedBlockContent(_ content: String, stringCache: inout [[UInt32]: String]) -> String {
         var folded = content
         if folded.contains("&") {

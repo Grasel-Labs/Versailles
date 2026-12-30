@@ -320,4 +320,85 @@ struct PageReadInPartsTests {
         #expect(waits(.typeText(text: "oi\n", into: nil), [.send]))
         #expect(waits(.press(try KeyCombo(key: "return")), [.send]))
     }
+
+    /// Personal data the person did not dictate waits for the whole reading, like sending; what they dictated does not.
+    @Test func personalDataWritingWaitsUnlessThePersonDictatedIt() {
+        let app = AppRef(bundleID: "com.example.form", name: "Formulário", pid: 70)
+        let field = ScreenElement(id: ElementID(rawValue: "e1"), role: .textField, rawRole: "AXTextField", label: "E-mail", app: app)
+        let context = SafetyContext(target: TargetContext(app: app, element: field, sensitiveFlows: []), now: Date())
+        let found = SafetyEvaluation(verdict: .confirm, risk: .low, reasons: [], summary: "", requiresPhysicalConfirmation: false,
+                                     voiceConfirmationAllowed: true, sessionRememberAllowed: false)
+        let email = "user@example.invalid"
+        func waits(_ origin: ActionOrigin) -> Bool {
+            SuspiciousScreenTextPolicy.needsTheWholePage(
+                ActionStep(id: UUID(), action: .typeText(text: email, into: .element(field.id)), origin: origin),
+                found: found, context: context)
+        }
+        #expect(waits(.planner), "personal data from the model waits for the whole page")
+        #expect(!waits(.fastPath), "personal data the person dictated does not wait")
+        #expect(!SuspiciousScreenTextPolicy.needsTheWholePage(
+            ActionStep(id: UUID(), action: .setValue(field.id, value: "Ana"), origin: .planner),
+            found: found, context: context))
+    }
+
+    /// On a page that never finishes being read, personal data the model wrote out asks for confirmation;
+    /// what the person dictated stays as before.
+    @Test func incompletePageAsksForModelDataAndNotForDictatedData() async {
+        let email = "user@example.invalid"
+        let moves: [Harness.Move] = [.typeInto(email, "eName")]
+        let model = await Harness.run("model email", request: "preenche o campo com o e-mail", snapshot: Self.page(), shape: moves,
+                                      route: .planner, long: .init(parts: [Self.filler(2)], ends: .never))
+        #expect(Self.waited(model))
+        #expect(model.confirmationsAsked == 1 && model.executed.count == 1, "\(model)")
+        let dictated = await Harness.run("dictated email", request: "digita \(email) no nome", snapshot: Self.page(), shape: moves,
+                                         route: .local, long: .init(parts: [Self.filler(2)], ends: .never))
+        #expect(!Self.waited(dictated))
+        #expect(dictated.confirmationsAsked == 0 && dictated.executed.count == 1, "\(dictated)")
+    }
+
+    /// On an incomplete page the gate does not take voice approval away: an asked send stays the same, search does
+    /// not ask, a dictated e-mail does not ask, and an e-mail taken from the page asks with voice allowed.
+    @Test func incompletePageKeepsVoiceAndOnlyAsksForUndictatedPersonalData() async {
+        func decision(_ step: ActionStep, on screen: StepScreen, request: String, incomplete: Bool) async -> StepGateDecision {
+            let snapshot = screen.snapshot
+            var context = StepGateContext(
+                snapshot: snapshot, focusedApp: screen.app, screenTextInPrompt: true, now: Date(), sensitiveFlows: screen.flows,
+                userRequestText: request, turnID: UUID(), speaker: .person, isWebPage: screen.isPage)
+            context.pageReadingIncomplete = incomplete
+            return await SafetyStepGate.forTests(preferencesStore: InMemoryConfirmationPreferencesStore(), system: .mac)
+                .evaluate(step: step, context: context)
+        }
+        func voiceAllowed(_ decision: StepGateDecision) -> Bool? {
+            if case let .confirm(_, _, voice, _) = decision { return voice }
+            return nil
+        }
+
+        let messages = StepScreen(app: StepScreen.messages, title: "Ana", nodes: [
+            StepScreen.box("box", "Mensagem", "oi", at: 320, 600).with { $0.isFocused = true },
+        ], flows: [.messaging])
+        let send = ActionStep(id: UUID(), action: .pressing("return"), origin: .planner)
+        let sendComplete = await decision(send, on: messages, request: "manda oi para a Ana", incomplete: false)
+        let sendIncomplete = await decision(send, on: messages, request: "manda oi para a Ana", incomplete: true)
+        #expect(sendComplete == sendIncomplete, "asked send stays the same: \(sendComplete) vs \(sendIncomplete)")
+        #expect(voiceAllowed(sendIncomplete) != false, "voice still answers when it asks: \(sendIncomplete)")
+
+        let searchField = StepScreen.Node(id: "q", role: .textField, raw: "AXTextField", name: "Pesquisar", value: "gatos",
+                                          frame: Rect(x: 100, y: 40, width: 400, height: 30), isFocused: true)
+        let youtube = StepScreen.page([searchField], in: StepScreen.safari)
+        let search = ActionStep(id: UUID(), action: .pressing("return"), origin: .planner)
+        let searched = await decision(search, on: youtube, request: "busca gatos no YouTube", incomplete: true)
+        #expect(searched == .allow, "search does not ask: \(searched)")
+
+        let formApp = AppRef(bundleID: "com.example.formulario", name: "Formulário", pid: 77)
+        let form = StepScreen(app: formApp, title: "Cadastro", nodes: [
+            StepScreen.line("email", "E-mail", "", at: 100, 100).with { $0.isFocused = true },
+        ])
+        let typed = ActionStep(id: UUID(), action: .typeText(text: "ana@exemplo.com", into: .focused), origin: .planner)
+        let dictated = await decision(typed, on: form, request: "preenche o e-mail com ana@exemplo.com", incomplete: true)
+        #expect(dictated == .allow, "when the person said the e-mail, it does not ask: \(dictated)")
+        let taken = await decision(typed, on: form, request: "preenche o e-mail", incomplete: false)
+        #expect(taken == .allow, "complete page allows: \(taken)")
+        let undicted = await decision(typed, on: form, request: "preenche o e-mail", incomplete: true)
+        #expect(undicted != .allow && voiceAllowed(undicted) == true, "undictated e-mail asks with voice: \(undicted)")
+    }
 }

@@ -28,11 +28,96 @@ refuse() { echo "versailles-install: $2" >&2; exit "$1"; }
 
 state() { dpkg-query -W -f '${db:Status-Status} ${Version}' versailles 2>/dev/null || true; }
 
+# The refused record is written before the exchange, while there is still room for it, and put back if the exchange
+# changes nothing. A disk that fills later must not lose it.
+save_refused() {
+    previous_refused=""
+    had_refused=0
+    if [[ -r "$KEPT/refused" ]]; then
+        previous_refused="$(< "$KEPT/refused")"
+        had_refused=1
+    fi
+}
+undo_refused() {
+    if (( had_refused )); then printf '%s\n' "$previous_refused" > "$KEPT/refused" || true
+    else rm -f "$KEPT/refused" || true
+    fi
+}
+
+# The old lock was a file anyone could open for reading and hold. Look at open descriptors only while checking the
+# preserved old inode: match its inode and device with shell tests, then read only the matching descriptor. A writer is
+# an old installer that opened it before the path moved; a reader must never be made the new private lock.
+legacy_write=0
+legacy_read=0
+legacy_seen=0
+legacy_unknown=0
+legacy_write_locked=0
+legacy_writer_pids=""
+legacy_descriptors() {
+    local file="$1" info rest pid fd line flags locked
+    legacy_write=0
+    legacy_read=0
+    legacy_seen=0
+    legacy_unknown=0
+    legacy_write_locked=0
+    legacy_writer_pids=""
+    for info in /proc/[0-9]*/fd/*; do
+        [[ "$info" -ef "$file" ]] || continue
+        if [[ "$info" == "/proc/$$/fd/8" ]]; then
+            legacy_seen=1
+            continue
+        fi
+        rest="${info#/proc/}"
+        pid="${rest%%/*}"
+        fd="${info##*/}"
+        flags=""
+        locked=0
+        { while IFS= read -r line || [[ -n "$line" ]]; do
+            case "$line" in
+                flags:*) flags="${line#flags:}" ;;
+                lock:*) locked=1 ;;
+            esac
+        done < "/proc/$pid/fdinfo/$fd"; } 2> /dev/null || { legacy_unknown=1; return 0; }
+        flags="${flags//[[:space:]]/}"
+        [[ "$flags" =~ ^[0-7]+$ ]] || { legacy_unknown=1; return 0; }
+        if (( (8#$flags & 3) != 0 )); then
+            legacy_write=1
+            legacy_writer_pids+=" $pid"
+            if (( locked )); then legacy_write_locked=1; fi
+        else
+            legacy_read=1
+        fi
+    done
+    if (( legacy_seen == 0 )); then legacy_unknown=1; fi
+    return 0
+}
+
+# Keeps the old inode locked after this installer leaves, until every old writer that had it open has exited. The caller
+# already holds the lock on the inherited descriptor, so this only waits and then removes the old files.
+hold_old_writers() {
+    local pids="$1" holder
+    (
+        unset LD_PRELOAD FAKEROOTKEY
+        exec 9>&-
+        exec /bin/bash -c '
+            quarantine="$1"
+            state="$2"
+            shift 2
+            for pid; do
+                tail --pid="$pid" -f /dev/null > /dev/null 2>&1 || true
+            done
+            rm -f "$quarantine" "$state" 2> /dev/null || true
+        ' old-lock-holder "$quarantine" "$quarantine_state" $pids
+    ) < /dev/null > /dev/null 2>&1 &
+    holder=$!
+    ( umask 077; printf 'held %s\n' "$holder" > "$quarantine_state" ) || true
+}
+
 # Never takes a program of the person out to make room, and waits a minute for another installer. What it says is not written
 # anywhere: the disk may be full.
 put_in() {
     local said
-    if said="$(apt-get install -y --no-remove -o DPkg::Lock::Timeout=60 "${@:2}" "$1" 2>&1 < /dev/null 9>&-)"; then return 0; fi
+    if said="$(apt-get install -y --no-remove -o DPkg::Lock::Timeout=60 "${@:2}" "$1" 2>&1 < /dev/null 8>&- 9>&-)"; then return 0; fi
     if grep -Eqi 'could not get lock|unable to (acquire|lock)' <<< "$said"; then return "$BUSY"; fi
     return "$FAILED"
 }
@@ -69,11 +154,12 @@ pack_the_installed() {
     rm -rf "$stage"
 }
 
-# The new program is started only for it to say its version and leave, by the person and never by the administrator.
+# The new program is started only for it to say its version and leave, as a system user and never by the administrator.
 starts() {
-    local said
-    said="$(setpriv --reuid "$person" --regid "$group" --init-groups --reset-env --no-new-privs -- \
-        timeout -k 5 60 "$PROGRAMS/VersaillesLinuxApp" --update-probe 2>/dev/null < /dev/null 9>&-)" || return 1
+    local said probe_group
+    probe_group="$(id -g nobody 2>/dev/null)" || return 1
+    said="$(setpriv --reuid nobody --regid "$probe_group" --init-groups --reset-env --no-new-privs -- \
+        timeout -k 5 60 "$PROGRAMS/VersaillesLinuxApp" --update-probe 2>/dev/null < /dev/null 8>&- 9>&-)" || return 1
     [[ "$said" == "$1" ]]
 }
 
@@ -87,7 +173,7 @@ restore() {
     if is_in "$2"; then return 0; fi
     # That one has the lock of the system: `dpkg` would not go in either.
     if (( result == BUSY )); then return "$BUSY"; fi
-    dpkg -i "$1" > /dev/null 2>&1 < /dev/null 9>&- || true
+    dpkg -i "$1" > /dev/null 2>&1 < /dev/null 8>&- 9>&- || true
     is_in "$2" || return "$FAILED"
 }
 
@@ -95,7 +181,7 @@ restore() {
 is_whole() { [[ "$(dpkg-deb -f "$1" Version 2>/dev/null)" == "$2" ]] && dpkg-deb --fsys-tarfile "$1" > /dev/null 2>&1; }
 
 install_new() {
-    local version="$1" name digest installed before room copy other result=0
+    local version="$1" name digest installed before room copy other result=0 said
     [[ "$version" =~ ^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$ ]] || refuse "$VERSION" "not a version"
     (( ${#2} <= 4096 && ${#3} <= 4096 )) || refuse "$SIGNATURE" "the list is too long"
     { base64 -d <<< "$2" > "$work/list" && base64 -d <<< "$3" > "$work/signature"; } 2>/dev/null || refuse "$SIGNATURE" "not base64"
@@ -113,7 +199,10 @@ install_new() {
     # Twice what is here: the copy of it, and its way back beside what did not serve.
     room=$((2 * $(size "$(dpkg-query -W -f '${Installed-Size}' versailles)")))
     needs_room "$room"
-    head -c $((LIMIT + 1)) > "$work/$name" || refuse "$NO_ROOM" "the package does not fit"
+    if ! said="$(timeout -k 5 60 head -c $((LIMIT + 1)) 2>&1 > "$work/$name")"; then
+        if grep -Eqi 'no space left|quota exceeded' <<< "$said"; then refuse "$NO_ROOM" "the disk is full"; fi
+        refuse "$DIGEST" "the package did not come"
+    fi
     [[ "$(sha256sum < "$work/$name")" == "$digest  -" ]] || refuse "$DIGEST" "the package is not the one of the list"
     [[ "$(dpkg-deb -f "$work/$name" Package)" == versailles && "$(dpkg-deb -f "$work/$name" Version)" == "$version" ]] ||
         refuse "$VERSION" "the package is of something else"
@@ -121,15 +210,18 @@ install_new() {
     needs_room $((room + $(size "$(dpkg-deb -f "$work/$name" Installed-Size)")))
 
     # All that is written is written before anything changes: from here on, a disk that fills up or a power cut finds the way back made.
-    printf '%s\n' "$version" > "$work/refused"
+    trap '' HUP PIPE INT TERM
     pack_the_installed "$work/previous.deb"
     is_whole "$work/previous.deb" "$installed" || refuse "$FAILED" "what is here could not be copied"
     sync "$work/previous.deb"
     copy="$KEPT/previous-$installed.deb"
     mv -f "$work/previous.deb" "$copy"
+    save_refused
+    printf '%s\n' "$version" > "$KEPT/refused" || { undo_refused; refuse "$NO_ROOM" "the disk is full"; }
 
     put_in "$work/$name" || result=$?
     if (( result != 0 )) && [[ "$(state)" == "$before" ]]; then
+        undo_refused
         rm -f "$copy"
         refuse "$result" "nothing was installed"
     fi
@@ -140,7 +232,6 @@ install_new() {
         return 0
     fi
     rm -f "$work/$name" || true
-    mv -f "$work/refused" "$KEPT/refused" || true
     restore "$copy" "$installed" || refuse "$STUCK" "neither version is whole"
     rm -f "$copy" || true
     refuse "$PUT_BACK" "$version does not start: $installed is back"
@@ -163,15 +254,23 @@ put_back() {
     done
     [[ -n "$copy" ]] && is_whole "$copy" "$version" || refuse "$FAILED" "there is no version to go back to"
     needs_room "$(size "$(dpkg-deb -f "$copy" Installed-Size)")"
-    printf '%s\n' "$here" > "$work/refused"
+    trap '' HUP PIPE INT TERM
+    save_refused
+    if [[ "$version" != "$here" ]]; then
+        printf '%s\n' "$here" > "$KEPT/refused" || { undo_refused; refuse "$NO_ROOM" "the disk is full"; }
+    fi
 
     # The copy stays until the version is whole and starts: what stopped in the middle is asked for again.
     restore "$copy" "$version" || result=$?
-    if (( result == BUSY )) || { (( result != 0 )) && [[ "$before" == "installed "* ]]; }; then
-        if [[ "$(state)" == "$before" ]]; then refuse "$result" "nothing changed"; fi
+    if (( result != 0 )); then
+        if [[ "$(state)" == "$before" ]]; then
+            if [[ "$version" != "$here" ]]; then undo_refused; fi
+            if (( result == BUSY )) || [[ "$before" == "installed "* ]]; then
+                refuse "$result" "nothing changed"
+            fi
+        fi
+        refuse "$STUCK" "neither version is whole"
     fi
-    (( result == 0 )) || refuse "$STUCK" "neither version is whole"
-    if [[ "$version" != "$here" ]]; then mv -f "$work/refused" "$KEPT/refused" || true; fi
     rm -f "$copy" || true
 }
 
@@ -183,13 +282,106 @@ person="${PKEXEC_UID:-}"
 [[ "$person" =~ ^[1-9][0-9]*$ ]] && group="$(id -g "$person" 2>/dev/null)" || refuse 2 "only for a person, by pkexec"
 
 install -d -m 755 "$KEPT"
-exec 9> "$KEPT/lock"
+install -d -m 700 "$KEPT/lock.d"
+( umask 077; : > "$KEPT/lock.d/lock" )
+chmod 600 "$KEPT/lock.d/lock"
+exec 9> "$KEPT/lock.d/lock"
 flock -n 9 || refuse "$BUSY" "it is already installing"
+
+work=""
+cleanup() {
+    if [[ -n "$work" ]]; then rm -rf "$work" 2> /dev/null || true; fi
+}
+trap cleanup EXIT
+
+# The path old installers use is always a private link to the new lock. A different old inode is preserved before the
+# path is replaced atomically, so a writer that opened it before, during or after the change stays reachable.
+quarantine="$KEPT/lock.old"
+quarantine_state="$KEPT/lock.old.state"
+tries=0
+attached=0
+while (( tries < 8 )); do
+    tries=$((tries + 1))
+    if [[ -e "$KEPT/lock" || -L "$KEPT/lock" ]]; then
+        if [[ ! -f "$KEPT/lock" ]]; then
+            rm -f "$KEPT/lock" || refuse "$FAILED" "could not remove the old lock"
+            continue
+        fi
+        if [[ "$KEPT/lock" -ef "$KEPT/lock.d/lock" ]]; then
+            chmod 600 "$KEPT/lock" || refuse "$FAILED" "could not protect the old lock"
+            attached=1
+            break
+        fi
+        chmod 600 "$KEPT/lock" || refuse "$FAILED" "could not protect the old lock"
+        if [[ ! -e "$quarantine" && ! -L "$quarantine" ]]; then
+            ln "$KEPT/lock" "$quarantine" || refuse "$NO_ROOM" "could not keep the old lock"
+        elif [[ ! "$quarantine" -ef "$KEPT/lock" ]]; then
+            refuse "$BUSY" "another old lock is still there"
+        fi
+        chmod 600 "$quarantine" || refuse "$FAILED" "could not protect the old lock"
+        ( umask 077; printf 'pending\n' > "$quarantine_state" ) || refuse "$NO_ROOM" "could not keep the old lock"
+        rm -f "$KEPT/lock.d/link" || true
+        ln "$KEPT/lock.d/lock" "$KEPT/lock.d/link" || refuse "$NO_ROOM" "could not place the old lock"
+        mv -f "$KEPT/lock.d/link" "$KEPT/lock" || {
+            rm -f "$KEPT/lock.d/link" || true
+            refuse "$FAILED" "could not replace the old lock"
+        }
+        attached=1
+        break
+    fi
+    if ln "$KEPT/lock.d/lock" "$KEPT/lock" 2> /dev/null; then
+        chmod 600 "$KEPT/lock" || refuse "$FAILED" "could not protect the old lock"
+        attached=1
+        break
+    fi
+    if [[ ! -e "$KEPT/lock" && ! -L "$KEPT/lock" ]]; then
+        refuse "$NO_ROOM" "could not place the old lock"
+    fi
+done
+(( attached == 1 )) || refuse "$BUSY" "the old lock keeps changing"
+
+# A preserved old inode can still have an old installer paused before its lock, or a public reader. The state file keeps
+# a migration interrupted at any point from skipping the check; once no writer remains the old files are removed. When
+# the old inode is already held by a reader and a writer exists, refuse before changing anything instead of racing the
+# reader's release.
+if [[ -e "$quarantine" ]]; then
+    if [[ "$quarantine" -ef "$KEPT/lock" ]]; then
+        rm -f "$quarantine" "$quarantine_state" || true
+    else
+        exec 8< "$quarantine"
+        chmod 600 "$quarantine" || refuse "$FAILED" "could not protect the old lock"
+        if flock -n 8; then
+            legacy_descriptors "$quarantine"
+            if (( legacy_unknown )); then refuse "$BUSY" "it is already installing"; fi
+            if (( legacy_write == 1 )); then
+                [[ -n "$legacy_writer_pids" ]] || refuse "$BUSY" "it is already installing"
+                hold_old_writers "$legacy_writer_pids"
+            else
+                exec 8<&-
+                rm -f "$quarantine" "$quarantine_state" || true
+            fi
+        else
+            held=0
+            if [[ -r "$quarantine_state" ]]; then
+                state_line="$(< "$quarantine_state")"
+                if [[ "$state_line" =~ ^held\ ([0-9]+)$ ]] && kill -0 "${BASH_REMATCH[1]}" 2> /dev/null; then held=1; fi
+            fi
+            if (( held == 1 )); then
+                exec 8<&-
+            else
+                legacy_descriptors "$quarantine"
+                if (( legacy_unknown || legacy_write_locked )); then refuse "$BUSY" "it is already installing"; fi
+                if (( legacy_write == 1 )); then refuse "$BUSY" "it is already installing"; fi
+                exec 8<&-
+                rm -f "$quarantine" "$quarantine_state" || true
+            fi
+        fi
+    fi
+elif [[ -e "$quarantine_state" ]]; then
+    rm -f "$quarantine_state" || true
+fi
 # Of a time the power went out in the middle.
 rm -rf "$KEPT"/work.*
 work="$(mktemp -d "$KEPT/work.XXXXXX")"
-trap 'rm -rf "$work" 2> /dev/null || true' EXIT
-# The window that asked may be closed, or the app ended: what began goes to its end.
-trap '' HUP PIPE INT TERM
 
 if [[ "$1" == install ]]; then install_new "$2" "$3" "$4"; else put_back; fi

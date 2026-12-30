@@ -136,6 +136,23 @@ async function openIssue(issue, { token, fetch, timeout }) {
 
 // --- Limits, in memory: correct for a single instance only ---
 
+// The first four 16-bit groups, after writing the short form of IPv6 in full.
+function ipv6Network(address) {
+  let text = address;
+  const zone = text.indexOf("%");
+  if (zone !== -1) text = text.slice(0, zone);
+  if (text.includes(".")) {
+    const colon = text.lastIndexOf(":");
+    const [a, b, c, d] = text.slice(colon + 1).split(".").map(Number);
+    text = `${text.slice(0, colon + 1)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const halves = text.split("::");
+  const head = halves[0] ? halves[0].split(":") : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  const zeros = Array(Math.max(0, 8 - head.length - tail.length)).fill("0");
+  return [...head, ...zeros, ...tail].slice(0, 4).map((group) => parseInt(group, 16).toString(16)).join(":");
+}
+
 export function createQuota({ perPerson, perDay, now = Date.now }) {
   let today, salt, total, people;
   // Synchronous on purpose: two reports arriving together cannot read the same count.
@@ -143,7 +160,7 @@ export function createQuota({ perPerson, perDay, now = Date.now }) {
     const day = Math.floor(now() / 86_400_000);
     if (day !== today) [today, salt, total, people] = [day, randomBytes(32), 0, new Map()];
     // One IPv6 connection owns a whole /64, so only that part counts.
-    const network = isIP(address) === 6 ? address.split("::")[0].split(":").slice(0, 4).join(":") : address;
+    const network = isIP(address) === 6 ? ipv6Network(address) : address;
     const person = createHmac("sha256", salt).update(network).digest("base64");
     const sent = people.get(person) ?? 0;
     if (!(total < perDay && sent < perPerson)) return false; // a limit that is not a number closes the door

@@ -298,7 +298,7 @@ public enum ConfirmationCategoryPolicy {
         if !own.isDisjoint(with: lastingReasons) { return true }
         if own.contains(.possibleDataLoss) { return !closesOnlyASurface(step.action, target: context.target) }
         if SafetyTextAnalysis.isPasteInvocation(step.action, element: context.target.element) { return true }
-        if changesWhatThePersonFilledIn(step, field: context.target.element, askedBy: speaker, requestText: requestText, isSuspected: isSuspected) { return true }
+        if changesWhatThePersonFilledIn(step, field: context.target.element, isSearch: context.target.isInASearchField, askedBy: speaker, requestText: requestText, isSuspected: isSuspected) { return true }
         if case let .openURL(url) = step.action {
             return !SafetyTextAnalysis.isOrdinaryWebURL(url) && !KnownPlace.isOpenedByTheGrammar(step)
         }
@@ -312,9 +312,9 @@ public enum ConfirmationCategoryPolicy {
     /// Typing over what a field holds, or into one that says how much is paid and to whom: the person may send it later
     /// without seeing that it changed. A search is typed over all the time.
     private static func changesWhatThePersonFilledIn(
-        _ step: ActionStep, field: ScreenElement?, askedBy speaker: RequestSpeaker, requestText: String?, isSuspected: Bool
+        _ step: ActionStep, field: ScreenElement?, isSearch: Bool, askedBy speaker: RequestSpeaker, requestText: String?, isSuspected: Bool
     ) -> Bool {
-        guard let field, !SafetyTextAnalysis.isSearchField(field) else { return false }
+        guard let field, !isSearch else { return false }
         let takesSome: Bool
         switch step.action {
         case .typeText: takesSome = step.replacesFieldText || step.replacedText != nil

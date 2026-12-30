@@ -95,9 +95,9 @@ public actor WindowsSettings {
         var saveReportFile: @Sendable (Data) -> Bool? = { WindowsSettings.saveJSON($0) }
         /// The welcome is over: the person has passed the switch of the browsers' history.
         var setupFinished: @Sendable () -> Void = {}
-        var test: @Sendable (ConfiguredProvider) async -> ProviderConnectionReport
-        var testPaid: @Sendable (ConfiguredProvider) async -> ProviderConnectionReport = {
-            ProviderConnectionReport(providerID: $0.id, isSuccess: false, failure: .invalidConfiguration,
+        var test: @Sendable (ConfiguredProvider, ProvidersConfiguration) async -> ProviderConnectionReport
+        var testPaid: @Sendable (ConfiguredProvider, ProvidersConfiguration) async -> ProviderConnectionReport = { entry, _ in
+            ProviderConnectionReport(providerID: entry.id, isSuccess: false, failure: .invalidConfiguration,
                                      messagePtBR: "Teste pago não configurado.")
         }
     }

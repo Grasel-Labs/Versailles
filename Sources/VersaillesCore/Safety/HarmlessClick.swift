@@ -29,17 +29,59 @@ enum HarmlessClick {
     static func startsADownload(_ element: ScreenElement) -> Bool {
         [element.title, element.label, element.value, element.help].contains { text in
             guard let text else { return false }
-            return text.lowercased().split(whereSeparator: { $0.isWhitespace || "()[]?#&\"'".contains($0) }).contains { word in
-                downloads.contains { word.hasSuffix(".\($0)") }
+            return text.lowercased().split(whereSeparator: { $0.isWhitespace || "()[]\"'".contains($0) }).contains { token in
+                if isCodePageToken(token) { return false }
+                return token.split(whereSeparator: { "?#&".contains($0) }).contains { word in
+                    downloads.contains { word.hasSuffix(".\($0)") }
+                }
             }
         }
     }
 
-    static func startsADownload(_ url: URL) -> Bool { downloads.contains(url.pathExtension.lowercased()) }
+    static func startsADownload(_ url: URL) -> Bool {
+        !isCodePage(url) && downloads.contains(url.pathExtension.lowercased())
+    }
 
-    private static let downloads: Set<String> = [
-        "dmg", "pkg", "mpkg", "zip", "app", "iso", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "xip", "command", "sh", "exe", "msi", "jar",
-    ]
+    private static func isCodePageToken(_ token: Substring) -> Bool {
+        let candidate = token.contains("://") ? String(token) : "https://\(token)"
+        guard let url = URL(string: candidate) else { return false }
+        return isCodePage(url)
+    }
+
+    private static func isCodePage(_ url: URL) -> Bool {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let host = components.host?.lowercased(),
+              URLPayload.codeHosts.contains(where: { host == $0 || host.hasSuffix("." + $0) }) else { return false }
+        let steps = components.path.lowercased().split(separator: "/").map(String.init)
+        let isPage: Bool
+        if host == "github.com" || host.hasSuffix(".github.com") {
+            isPage = steps.count >= 4 && ["blob", "tree"].contains(steps[2])
+        } else if host == "gitlab.com" || host.hasSuffix(".gitlab.com") {
+            isPage = steps.firstIndex(of: "-").map { dash in
+                dash >= 2 && dash + 2 < steps.count && ["blob", "tree"].contains(steps[dash + 1])
+            } ?? false
+        } else if host == "sr.ht" || host.hasSuffix(".sr.ht") {
+            isPage = steps.count >= 4 && steps[0].hasPrefix("~") && ["tree", "blob"].contains(steps[2])
+        } else {
+            isPage = false
+        }
+        guard isPage else { return false }
+        let fetchesRaw = (components.queryItems ?? []).contains { item in
+            let name = item.name.lowercased()
+            if name == "download" { return true }
+            guard name == "raw" else { return false }
+            let value = item.value?.lowercased() ?? ""
+            return value != "0" && value != "false"
+        }
+        return !fetchesRaw
+    }
+
+    // Text files rendered by the browser and `.com` (which matches domain names in element text) stay out of download checks.
+    private static let downloads: Set<String> = SafetyTextAnalysis.commonExecutableExtensions
+        .union(SafetyTextAnalysis.windowsExecutableExtensions)
+        .union(SafetyTextAnalysis.linuxExecutableExtensions)
+        .union(["zip", "iso", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "xip"])
+        .subtracting(["js", "py", "rb", "html", "com"])
     private static let harmlessSubroles: Set<String> = [
         "AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton", "AXIncrementPage", "AXDecrementPage", "AXIncrementArrow",
         "AXDecrementArrow", "AXTabButton",

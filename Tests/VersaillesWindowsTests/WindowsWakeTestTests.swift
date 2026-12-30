@@ -33,8 +33,8 @@ private final class WakeTestState: @unchecked Sendable {
     private func makePage(_ bench: Bench, _ state: WakeTestState, levels: Asked? = nil,
                           onAccept: (@Sendable (String) -> Void)? = nil) -> WindowsSettings {
         WindowsSettings(store: bench.store, secrets: bench.secrets, voice: bench.voice, outside: {
-            var outside = WindowsSettings.Outside(test: {
-                ProviderConnectionReport(providerID: $0.id, isSuccess: true, messagePtBR: "Funciona")
+            var outside = WindowsSettings.Outside(test: { entry, _ in
+                ProviderConnectionReport(providerID: entry.id, isSuccess: true, messagePtBR: "Funciona")
             })
             outside.wakeTest = { state.read() }
             outside.setWakeTesting = { state.setTesting($0) }

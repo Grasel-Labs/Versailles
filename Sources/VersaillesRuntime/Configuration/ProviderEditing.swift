@@ -92,7 +92,7 @@ public struct ProviderEditing: Sendable {
     public func openCodeTester(for entry: ConfiguredProvider, key: Secret?, timeout: Duration = .seconds(10)) -> ProviderConnectionTester {
         let store: any SecretStore = key == nil && configuration.mayUseSavedKey(entry)
             ? secrets : DraftSecret(reference: entry.secretRef, value: key)
-        return ProviderConnectionTester(secretStore: store, transport: transport, timeout: timeout)
+        return ProviderConnectionTester(secretStore: store, transport: transport, timeout: timeout, configuration: configuration)
     }
 
     /// The models of this key's account, or nil when the list cannot be read.
@@ -111,7 +111,7 @@ public struct ProviderEditing: Sendable {
         let sharesKey = entry.sharedKeyService != nil && configuration.mayUseSavedKey(entry)
         // A new endpoint has no right to a previously stored credential.
         let store: any SecretStore = key == nil && (isSaved || sharesKey) ? secrets : DraftSecret(reference: entry.secretRef, value: key)
-        return await ProviderConnectionTester(secretStore: store, transport: transport).listModels(for: entry)
+        return await ProviderConnectionTester(secretStore: store, transport: transport, configuration: configuration).listModels(for: entry)
     }
 
     /// The entries with the route and the capabilities of their models. OpenCode's list says both; when it cannot

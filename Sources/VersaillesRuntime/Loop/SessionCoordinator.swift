@@ -430,6 +430,8 @@ public actor SessionCoordinator {
     private var turnFollowUpLine: String?
     /// What was said and answered before this turn, as it was when it began: every round of it is told the same.
     private var turnEarlier: [RecentConversation.Exchange] = []
+    /// What the person dictated just before this request, kept even when `turnEarlier` has its text cleared for a rewrite.
+    private var turnDictatedTexts: [String] = []
     /// `RecentConversation.timesForgotten` when this turn began.
     private var turnTimesForgotten = 0
     /// The answer or the question back this turn showed, for `RecentConversation`.
@@ -4312,6 +4314,7 @@ public actor SessionCoordinator {
         if pausesPlayer { dependencies.recentRequest.pause.invalidateAttempt() }
         noteWhatIsAsked(continuedQuestion == nil && !pausesPlayer ? transcript : nil)
         turnEarlier = whatCameBefore(transcript)
+        turnDictatedTexts = turnEarlier.compactMap(\.text).filter(\.isDictated).map(\.whole)
         turnTexts = turnEarlier.compactMap(\.text)
         turnTextsInReach = textsInReach(of: transcript)
         turnTimesForgotten = dependencies.recentRequest.conversation.timesForgotten
@@ -9156,6 +9159,7 @@ public actor SessionCoordinator {
             dragStart: endpointHits.first??.id,
             dragDestination: DragByReference.destination(approved: approvedDropTarget, named: dragged[1], in: currentObservation?.snapshot)
         )
+        gateContext.pageReadingIncomplete = suspiciousPage.frontReadingIncomplete
         let isAnItem = step.rationale == ItemDeletion.rationale
         if isAnItem, let turnChosenName, gateContext.again?.selectedItems == nil {
             var again = gateContext.again ?? StepReread()
@@ -9352,13 +9356,13 @@ public actor SessionCoordinator {
                 (asked.summary, asked.shown) = (question, nil)
             }
             // A post has its own way to know that it is still the one asked about.
-            let sending = question == nil ? askedAboutSending(step, asked, reasons: evaluation?.reasons ?? [], target: approvedTarget, context: gateContext) : nil
+            let sending = question == nil ? askedAboutSending(step, asked, evaluation: evaluation, reasons: evaluation?.reasons ?? [], target: approvedTarget, context: gateContext) : nil
             async let hasChanged = watchFields(of: sending)
             // What it deletes is found again by itself, below: the name that a gallery shows over the one chosen is no dialog that answers for it.
             let dialog = deleted != nil ? nil : dialogAsked(by: step, on: approvedTarget, in: gateContext, isSending: sending != nil, reasons: evaluation?.reasons ?? []), askedAt = timeSource.now()
             // Behind the lock or a permission window, a question is one that nobody sees.
             if let reason = dependencies.executor.outOfReach { return await stopOutOfReach(reason, generation: generation) }
-            let outcome = if let sending, sending.message != nil, sending == approved { ConfirmationOutcome.approved } else {
+            let outcome = if let sending, sending.message != nil, sending == approved, approved?.covers(evaluation) == true { ConfirmationOutcome.approved } else {
                 await runConfirmation(
                     request: asked,
                     evaluation: evaluation,
@@ -9402,6 +9406,9 @@ public actor SessionCoordinator {
                     }
                     guard !Task.isCancelled, activeTurnGeneration == generation else { return .stopTurnInterrupted }
                     let there = dialog.button(on: whole.snapshot)
+                    guard let there else {
+                        return .failure(reason: "changed under the question", userMessage: SpokenMessages.targetChanged(), targetChanged: true)
+                    }
                     let isTheSame = dialog.isTheSame(around: there, in: whole.snapshot, after: askedAt.duration(to: timeSource.now()))
                     if !isTheSame {
                         diagnose("the dialog asked about changed; judged again")
@@ -9416,7 +9423,7 @@ public actor SessionCoordinator {
                     }
                     currentObservation = whole
                     // Another reading numbers its elements anew. A key goes to whatever has the focus.
-                    guard let again = Self.elementReferences(in: step.action).isEmpty ? step : there.flatMap({ Self.step(step, on: $0, generation: whole.generation) }) else {
+                    guard let again = Self.elementReferences(in: step.action).isEmpty ? step : Self.step(step, on: there, generation: whole.generation) else {
                         return .failure(reason: "changed under the question", userMessage: SpokenMessages.targetChanged(), targetChanged: true)
                     }
                     if isTheSame { (lastApproved, approvedItemStep) = ((step.id, asked.summary), (step.id, evaluation)) }
@@ -10683,6 +10690,7 @@ public actor SessionCoordinator {
         case .late: reading = await scanner.pageInstructionScanSoFar(for: snapshot)
         }
         guard mergePageReading(reading, for: document) else { return false }
+        if reading?.isWhole != true { suspiciousPage.markReadingIncomplete(document) }
         // Back to what it said: a step that runs from here does not change the state, so nothing else would.
         if wasActing, let before { await showActing(detail: before, expectedGeneration: generation) }
         return true
@@ -10790,7 +10798,8 @@ public actor SessionCoordinator {
         }
         let enrichment = await dependencies.gateContextEnrichmentProvider?.enrichment(
             for: step,
-            snapshot: snapshot
+            snapshot: snapshot,
+            resolvedElement: resolvedElement
         )
         if let enrichment, let observation {
             turnWasOnMoney = turnWasOnMoney || Self.isOfMoney(enrichment)
@@ -10871,6 +10880,26 @@ public actor SessionCoordinator {
         if front.contains(where: { SurfaceClassifier.isPasswordManagerSurface(app: $0) || SurfaceClassifier.isShellSurface(app: $0) }) {
             sensitiveApplicationSeenAt = timeSource.now()
         }
+    }
+
+    /// The score of instructions aimed at the agent in the field text this turn sent to the model, by the same
+    /// detector the screen goes through. What the person has just dictated is theirs and does not count.
+    private func noteInstructions(inFieldText text: String) {
+        var remaining = text
+        let dictated = turnDictatedTexts
+            + [turnText, turnOwnText].compactMap { $0 }.filter(\.isDictated).map(\.whole)
+        for piece in dictated.filter({ !$0.isEmpty }).sorted(by: { $0.count > $1.count }) {
+            remaining = remaining.replacingOccurrences(of: piece, with: " ")
+        }
+        let trimmed = remaining.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        turnScreenInstructionScore = max(turnScreenInstructionScore, ScreenInstructionDetector.assess(text: trimmed).probability)
+    }
+
+    /// The field text a hint carries after `WritingPlan.dataFollows`, if it carries one.
+    private func noteInstructions(inHint hint: String?) {
+        guard let hint, let mark = hint.lastIndex(of: WritingPlan.dataFollows) else { return }
+        noteInstructions(inFieldText: String(hint[hint.index(after: mark)...]))
     }
 
     /// The score of instructions aimed at the agent in the screen text this turn sent to the model.
@@ -11019,8 +11048,18 @@ public actor SessionCoordinator {
         var fields: [ScreenElement]
         /// In a window with no page, its title says with whom the conversation is.
         var hasTitle: Bool
+        /// The evaluation the first yes answered, for telling a heavier one from it.
+        var evaluation: SafetyEvaluation?
 
         static func == (one: Self, other: Self) -> Bool { one.question == other.question && one.message == other.message }
+
+        /// Whether a yes to `evaluation` still covers a later one that is the same or lighter.
+        func covers(_ now: SafetyEvaluation?) -> Bool {
+            guard let then = evaluation, let now else { return evaluation == nil && now == nil }
+            return now.risk <= then.risk && Set(now.reasons).isSubset(of: then.reasons)
+                && !(now.requiresPhysicalConfirmation && !then.requiresPhysicalConfirmation)
+                && (now.voiceConfirmationAllowed || !then.voiceConfirmationAllowed)
+        }
     }
 
     /// What a press answers, as it was when it was asked about: the words of its dialog, and what the page around it charges, with what.
@@ -11028,53 +11067,92 @@ public actor SessionCoordinator {
         var words: String?
         var charge: [String]?
         var pressed: ScreenElement
+        var snapshotApp: AppRef
+        var windowIdentity: UInt64?
+        var documentWindow: UInt64?
 
         func isTheSame(around there: ScreenElement?, in snapshot: AccessibilitySnapshot, after elapsed: Duration) -> Bool {
-            guard let there else { return false }
-            // A relocated button may retain the same title while its only name or its payment instructions change.
+            guard let there, isSameWindow(snapshot),
+                  Self.sameApp(pressed.app ?? snapshotApp, there.app ?? snapshot.app) else { return false }
+            // Position and size may change during scrolling or layout; other identity or payment-in-button drift may not.
             if let changed = ElementIdentity.mismatch(approved: pressed, live: there, approvedValueIsRedacted: true),
-               changed == "value" || changed == "help" { return false }
-            if let words, DialogText.around(there, in: snapshot).map({ DialogText.asksTheSame(words, $0, after: elapsed) }) != true { return false }
+               changed != "position" && changed != "size" { return false }
+            if let words, DialogText.reading(around: there, in: snapshot).map({ DialogText.asksTheSame(words, $0, after: elapsed) }) != true { return false }
             guard let charge else { return true }
             let focus = snapshot.elements.first { $0.id == snapshot.focusedElement || $0.isFocused }
             return charge == PaymentReading(DialogText.withoutTheDraft(in: focus, of: snapshot).elements).toPay(around: there)
         }
 
-        /// The button that was asked about, on another reading: where it was, or the only one of that name, in a dialog if it was in one.
+        /// The control that was asked about on another reading: same app (bundle and pid), window, role, subrole and title/label; position and size do not count.
         func button(on snapshot: AccessibilitySnapshot) -> ScreenElement? {
-            if let same = snapshot.elements.first(where: { ElementIdentity.mismatch(approved: pressed, live: $0, approvedValueIsRedacted: true) == nil }) { return same }
+            guard isSameWindow(snapshot) else { return nil }
+            if let same = snapshot.elements.first(where: {
+                Self.sameApp(pressed.app ?? snapshotApp, $0.app ?? snapshot.app)
+                    && ElementIdentity.mismatch(approved: pressed, live: $0, approvedValueIsRedacted: true) == nil
+            }) { return same }
             let alike = snapshot.elements.filter {
-                $0.role == pressed.role && $0.title == pressed.title && $0.label == pressed.label && (words == nil || DialogText.holds($0, in: snapshot))
+                Self.sameApp(pressed.app ?? snapshotApp, $0.app ?? snapshot.app)
+                    && $0.role == pressed.role && $0.rawRole == pressed.rawRole
+                    && Self.normalized($0.subrole) == Self.normalized(pressed.subrole)
+                    && Self.normalized($0.title) == Self.normalized(pressed.title)
+                    && Self.normalized($0.label) == Self.normalized(pressed.label)
+                    && (words == nil || DialogText.holds($0, in: snapshot))
             }
             return alike.count == 1 ? alike[0] : nil
+        }
+
+        private func isSameWindow(_ snapshot: AccessibilitySnapshot) -> Bool {
+            Self.sameApp(snapshotApp, snapshot.app)
+                && snapshot.windowIdentity == windowIdentity
+                && snapshot.documentWindow == documentWindow
+        }
+
+        private static func sameApp(_ one: AppRef, _ other: AppRef) -> Bool {
+            guard one.pid == other.pid else { return false }
+            switch (one.bundleID, other.bundleID) {
+            case let (left?, right?): return left.caseInsensitiveCompare(right) == .orderedSame
+            case (nil, nil): return true
+            default: return false
+            }
+        }
+
+        private static func normalized(_ text: String?) -> String {
+            (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         }
     }
 
     /// Nil when `step` presses nothing, or no dialog is there and nothing is charged. An item has its own way to be found again after the yes, and so does a message written
     /// in the dialog, where other words come and go ("Rascunho salvo").
     private func dialogAsked(by step: ActionStep, on target: ScreenElement?, in context: StepGateContext, isSending: Bool, reasons: [SafetyReason]) -> DialogAsked? {
+        let isPayment = !Set(reasons).isDisjoint(with: [.payment, .purchase])
         switch step.action {
         case .click, .performElementAction, .press: break
+        case .typeText, .setValue:
+            guard isPayment, step.hasLineBreakInText else { return nil }
         default: return nil
         }
         guard itemStep?.id != step.id, let snapshot = context.snapshot,
               let pressed = target ?? snapshot.elements.first(where: { $0.id == snapshot.focusedElement || $0.isFocused }) else { return nil }
-        let words = isSending && DialogText.holdsAField(around: pressed, in: snapshot) ? nil : DialogText.around(pressed, in: snapshot)
+        let words = isSending && DialogText.holdsAField(around: pressed, in: snapshot) ? nil : DialogText.reading(around: pressed, in: snapshot)
         let charge: [String]?
-        if Set(reasons).isDisjoint(with: [.payment, .purchase]) { charge = nil }
+        if !isPayment { charge = nil }
         else {
             let focus = snapshot.elements.first { $0.id == snapshot.focusedElement || $0.isFocused }
             charge = context.reading.payment(in: snapshot, focus: focus).reading.toPay(around: pressed)
         }
-        return words == nil && charge == nil ? nil : DialogAsked(words: words, charge: charge, pressed: pressed)
+        return words == nil && charge == nil ? nil : DialogAsked(
+            words: words, charge: charge, pressed: pressed,
+            snapshotApp: snapshot.app, windowIdentity: snapshot.windowIdentity, documentWindow: snapshot.documentWindow)
     }
 
-    /// The same press on `button`, of a newer reading.
+    /// The same press or submitting text step on `button`, of a newer reading.
     private static func step(_ step: ActionStep, on button: ScreenElement, generation: UInt64?) -> ActionStep? {
         var again = step
         switch step.action {
         case let .click(_, side, count): again.action = .click(target: .element(button.id), button: side, count: count)
         case let .performElementAction(_, name): again.action = .performElementAction(button.id, name: name)
+        case let .typeText(text, target): again.action = .typeText(text: text, into: target.map { $0 == .focused ? .focused : .element(button.id) })
+        case let .setValue(_, value): again.action = .setValue(button.id, value: value)
         default: return nil
         }
         again.provenance = StepProvenance(
@@ -11083,15 +11161,16 @@ public actor SessionCoordinator {
     }
 
     private func askedAboutSending(
-        _ step: ActionStep, _ request: ConfirmationRequest, reasons: [SafetyReason], target: ScreenElement?, context: StepGateContext
+        _ step: ActionStep, _ request: ConfirmationRequest, evaluation: SafetyEvaluation?, reasons: [SafetyReason], target: ScreenElement?, context: StepGateContext
     ) -> AskedAboutSending? {
         guard !Set(reasons).isDisjoint(with: [.send, .submit, .sharing]), let target, let snapshot = context.snapshot else { return nil }
         let focus = snapshot.elements.first { $0.id == snapshot.focusedElement }
         return AskedAboutSending(
             question: request.onScreen,
             message: StepSurroundingsReader.read(step, target: target, focus: focus, flows: context.sensitiveFlows, again: context.again, in: snapshot).outgoing,
-            fields: StepSurroundingsReader.fieldsSent(by: step, from: target, in: snapshot),
-            hasTitle: ScreenTree(snapshot).page(of: target) == nil)
+            fields: StepSurroundingsReader.fieldsSent(by: step, from: target, flows: context.sensitiveFlows, in: snapshot),
+            hasTitle: ScreenTree(snapshot).page(of: target) == nil,
+            evaluation: evaluation)
     }
 
     /// Asks about a request that waited too long (``LateRequest``). False: it is not done, the person was told, and the turn is over.
@@ -11685,6 +11764,7 @@ public actor SessionCoordinator {
         let observation = currentObservation
         turnSkip = await MediaSkip(transcript, on: observation?.snapshot, at: timeSource.now(),
                                    playing: dependencies.mediaPlayback?.isAudioPlaying())
+        noteInstructions(inHint: hint)
         let history = await currentTurnHistory()
         var context = RoutingContext(
             snapshot: typedIntoHiddenFields.annotating(observation?.snapshot),
@@ -12109,7 +12189,7 @@ public actor SessionCoordinator {
             var stepCounter = executedSteps
             let flow = await runSingleStep(
                 step, turnDeadline: turnDeadline, executedSteps: &stepCounter,
-                generation: generation, reobserveAfter: false
+                generation: generation, screenTextInPrompt: isFromScreen, reobserveAfter: false
             )
             switch flow {
             case .continueTurn:
@@ -12887,10 +12967,12 @@ public actor SessionCoordinator {
             guard stream != nil else { return false }
             placement = place
         case let .rewrite(text, goingOn, place):
+            noteInstructions(inFieldText: text)
             again = { writer?.directTextStream(instruction: instruction, rewriting: text, goingOn: goingOn, locale: locale) }
             stream = again()
             placement = place
         case let .revise(old):
+            noteInstructions(inFieldText: old)
             again = {
                 DirectTextWriter.losingNothing(of: old, asked: instruction) {
                     writer?.directTextStream(instruction: instruction, revising: old, isAgain: $0, locale: locale)

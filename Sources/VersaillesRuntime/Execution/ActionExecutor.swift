@@ -1379,7 +1379,20 @@ public struct ActionExecutor: Sendable {
                 try Task.checkCancellation()
                 guard allowed, pause.take() else { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
             }
-            if combo.isCloseOrQuitCommand, await !isFrontmost(app) { throw TargetResolutionError.appLeftFront(app.name) }
+            // Every application shortcut goes to whichever application is in front now, not to the one that
+            // was asked about. If another came forward while this step got ready, bring the approved one back
+            // with the usual short wait and look again; when it does not stay, nothing is sent anywhere.
+            // System keys (volume, media) reach no application and keep their old path.
+            if !combo.isSystemKey, await !isFrontmost(app) {
+                do {
+                    try await bringToFront(app)
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    throw TargetResolutionError.appLeftFront(app.name)
+                }
+                guard await isFrontmost(app) else { throw TargetResolutionError.appLeftFront(app.name) }
+            }
             try await input.execute(.press(key))
             await tracker.markEffectApplied()
 

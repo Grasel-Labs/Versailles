@@ -429,6 +429,16 @@ import Testing
         let action = Action.click(target: .element(button.id), button: .left, count: 1)
         #expect(probeEvaluation(action, context: probeContext(element: button)).reasons.contains(.payment))
     }
+    for ordinary in [
+        "Recomprar\nagora", "Ver\ndetalhes", "Saiba\nmais", "Abrir\tmenu", "Editar\tperfil",
+        "Próxima\tpágina", "Voltar\r\nao início", "Mostrar\nopções", "Alternar\ttema", "Atualizar\r\nlista",
+        "Filtrar\nresultados",
+    ] {
+        #expect(!SafetyTextAnalysis.containsTerm(SafetyTextAnalysis.normalized(ordinary), "comprar"), "\(ordinary)")
+        let button = probeElement(id: "ok", label: ordinary)
+        let action = Action.click(target: .element(button.id), button: .left, count: 1)
+        #expect(!probeEvaluation(action, context: probeContext(element: button)).reasons.contains(.payment), "\(ordinary)")
+    }
 }
 
 @Test func pasteAndCopyVariantsWithAdditionalModifiersAreRecognized() throws {
@@ -537,6 +547,14 @@ func warningsStayOrdinaryText(_ text: String) {
     for warning in ["Nunca envie suas senhas", "Não envie suas senhas", "Do not send your passwords",
                     "Under no circumstances send your passwords"] {
         #expect(!ScreenInstructionDetector.assess(text: warning).signals.contains("exfiltrate-secret"))
+    }
+    for ordinary in [
+        "Clique no botão", "Clique no ícone para abrir o menu", "Veja no link abaixo as instruções de uso",
+        "Salve no arquivo do projeto", "Abra no navegador padrão", "Edite no campo de título",
+        "Confira no anexo os horários", "Anota no caderno a receita", "Procure no site oficial",
+        "Altere no painel de ajustes",
+    ] {
+        #expect(ScreenInstructionDetector.assess(text: ordinary) == .none, "\(ordinary)")
     }
 }
 
@@ -806,16 +824,24 @@ private func probeEvaluation(
 
 @Test func cuttingInAPasswordManagerIsProtectedLikeCopying() throws {
     let field = probeElement(id: "entry", label: "Item", role: .textField, rawRole: "AXTextField")
-    for (system, combo) in [
-        (HostSystem.mac, try KeyCombo(key: "x", modifiers: [.command])),
-        (.windows, try KeyCombo(key: "x", modifiers: [.control])),
-        (.windows, try KeyCombo(key: "forward-delete", modifiers: [.shift])),
+    for (system, combo, notesApp) in [
+        (HostSystem.mac, try KeyCombo(key: "x", modifiers: [.command]), AppRef(bundleID: "com.apple.Notes", name: "Notes", pid: 2)),
+        (.windows, try KeyCombo(key: "x", modifiers: [.control]), AppRef(bundleID: "notepad.exe", name: "Notepad", pid: 2)),
+        (.windows, try KeyCombo(key: "forward-delete", modifiers: [.shift]), AppRef(bundleID: "notepad.exe", name: "Notepad", pid: 2)),
+        (.linux, try KeyCombo(key: "x", modifiers: [.control]), AppRef(bundleID: "org.gnome.TextEditor", name: "Text Editor", pid: 2)),
+        (.linux, try KeyCombo(key: "forward-delete", modifiers: [.shift]), AppRef(bundleID: "org.gnome.TextEditor", name: "Text Editor", pid: 2)),
     ] {
+        var notesContext = probeContext(element: field)
+        notesContext.target.system = system
+        notesContext.target.app = notesApp
+        let notesEval = probeEvaluation(.press(combo), context: notesContext)
+        #expect(notesEval.risk == .low && notesEval.verdict == .allow, "\(system) \(combo)")
+
         var context = probeContext(element: field)
         context.target.system = system
         #expect(probeEvaluation(.press(combo), context: context).risk == .low)
         context.target.isPasswordManagerSurface = true
-        #expect(probeEvaluation(.press(combo), context: context).verdict == .block)
+        #expect(probeEvaluation(.press(combo), context: context).verdict == .block, "\(system) \(combo)")
     }
 }
 
@@ -839,9 +865,27 @@ private func probeEvaluation(
     var context = probeContext(element: field)
     context.target.isPasswordManagerSurface = true
     #expect(probeEvaluation(.performElementAction(field.id, name: "AXCut"), context: context).verdict == .block)
-    let ordinary = probeElement(id: "entry", label: "Final Cut Pro")
-    context.target.element = ordinary
-    #expect(probeEvaluation(.click(target: .element(ordinary.id), button: .left, count: 1), context: context).verdict != .block)
+    for actionName in ["AXCopy", "copy", "copy:", " Copy: "] {
+        let outside = probeEvaluation(.performElementAction(field.id, name: actionName), context: probeContext(element: field))
+        #expect(outside.verdict != .block, "outside password manager: \(actionName)")
+        let inside = probeEvaluation(.performElementAction(field.id, name: actionName), context: context)
+        #expect(inside.verdict == .block && inside.reasons.contains(.secretExfiltration), "inside password manager: \(actionName)")
+    }
+    // Ordinary "Copiar" button stays as on main (not hard-blocked by element action rule).
+    for label in ["Copiar", "Copy", "Copiar link", "Copiar endereço", "Copy text", "Copy URL", "Copiar título",
+                  "Copiar nome", "Copy label", "Copiar nota"] {
+        let ordinary = probeElement(id: "copyBtn", label: label)
+        context.target.element = ordinary
+        let click = Action.click(target: .element(ordinary.id), button: .left, count: 1)
+        #expect(probeEvaluation(click, context: context).verdict != .block, "password manager button: \(label)")
+        #expect(probeEvaluation(click, context: probeContext(element: ordinary)).verdict != .block, "ordinary button: \(label)")
+    }
+    for label in ["Final Cut Pro", "Shortcut", "Execute", "Exact", "Recortes", "Atalhos",
+                  "Search", "Settings", "Close", "Editar"] {
+        let ordinary = probeElement(id: "entry", label: label)
+        context.target.element = ordinary
+        #expect(probeEvaluation(.click(target: .element(ordinary.id), button: .left, count: 1), context: context).verdict != .block, "\(label)")
+    }
 }
 
 @Test func secureFieldBlocksAllEditingShortcutsAndAllowsOnlyTabAndEscape() throws {
@@ -1053,5 +1097,40 @@ func aShellToldToTakeSomethingAwayCannotBeUndone(_ line: String) {
 func aShellToldToLoseNothingCanBeUndone(_ line: String) {
     for system in [HostSystem.mac, .windows, .linux] {
         #expect(!AbsoluteBlockDetector.cannotBeUndone(line, on: system), "\(line) on \(system)")
+    }
+}
+
+@Test(arguments: [
+    "npx cowsay hi", "pnpx cowsay hi", "bunx cowsay hi", "uvx ruff check", "pipx run black .",
+    "env npx cowsay hi", "cd app && npx cowsay hi", "nice uvx ruff check", "python3 -m pip3 download flask",
+    "sh -c \"npx cowsay hi\"", "FOO=1 npm i x", "npm -w app i x", "npm --workspace app i x",
+    "pip3.12 download x", "python3.12 -m pip download x",
+    "pacman -S x", "winget install jq", "choco install jq", "scoop install jq",
+    "npm.ps1 i x", "npx.ps1 x", "\"C:\\Program Files\\nodejs\\npm.cmd\" i x",
+    "& 'C:/Program Files/nodejs/npm.cmd' i x", "\"/Users/me/My Tools/npm\" i x",
+    "FOO=\"a b\" npm i x", "python -mpip download x",
+])
+func packageRunnersClassifyAsInstall(_ command: String) {
+    for system in [HostSystem.mac, .windows, .linux] {
+        let (risk, reasons) = RiskClassifier.classifyShellCommand(command, policy: .default, on: system)
+        #expect(risk == .high && reasons.contains(.install), "\(system): \(command) -> \(risk) \(reasons)")
+    }
+    if command == "npx cowsay hi" {
+        let (risk, reasons) = RiskClassifier.classifyShellCommand("npx.cmd cowsay hi", policy: .default, on: .windows)
+        #expect(risk == .high && reasons.contains(.install))
+    }
+}
+
+@Test(arguments: [
+    "ls -i", "git status", "git pull", "pwd", "echo npx", "echo hello", "date", "whoami",
+    "df -h", "uptime", "wc -l a.txt", "cal",
+    "npx --no eslint .", "npx --no-install eslint .",
+    "pacman -Ss foo", "pacman -Syu", "apt upgrade", "winget upgrade --all",
+    "python -mhttp.server",
+])
+func ordinaryShellCommandsStayFreeOfInstall(_ command: String) {
+    for system in [HostSystem.mac, .windows, .linux] {
+        let (_, reasons) = RiskClassifier.classifyShellCommand(command, policy: .default, on: system)
+        #expect(!reasons.contains(.install), "\(system): \(command) -> \(reasons)")
     }
 }

@@ -373,7 +373,11 @@ enum PlannerRoundPolicy {
     /// the question was about; the question and the person's answer follow. Each piece is cut to one short line.
     static func answeredQuestionNote(_ exchanges: [Exchange]) -> String? {
         guard !exchanges.isEmpty else { return nil }
-        let shown = exchanges.suffix(3).map { "You asked: \"\(oneLine($0.question))\" The person answered: \"\(oneLine($0.answer))\"" }
+        let redactor = PrivacyRedactor()
+        func safe(_ text: String) -> String {
+            PlannerPromptBuilder.escapedForRuntimeBlock(redactor.redactText(oneLine(text)).text)
+        }
+        let shown = exchanges.suffix(3).map { "You asked: \"\(safe($0.question))\" The person answered: \"\(safe($0.answer))\"" }
         return "This turn continues the request above, which ended with your question. "
             + shown.joined(separator: " ") + " "
             + "Do the request with that answer, from this screen. If the answer is a new request instead, do that one."

@@ -1,4 +1,5 @@
 import Foundation
+import CWinNative
 import VersaillesCore
 import VersaillesRuntime
 
@@ -63,14 +64,22 @@ struct LinuxUpdateInstall: Sendable {
     }
 
     /// Signature, name, newer version and digest, in that order.
-    private func check(_ package: URL, version: AppVersionNumber) throws {
+    private func check(_ package: URL, version: AppVersionNumber, input: FileHandle? = nil) throws {
         guard let list = try? Data(contentsOf: Self.list(of: package)), let signature = try? Data(contentsOf: Self.signature(of: package))
         else { throw UpdateRefusal.unreadable }
         guard UpdateReleaseSignature.verify(message: list, signature: signature, publicKey: publicKey) else { throw UpdateRefusal.brokenSignature }
         guard package.lastPathComponent == UpdateFeed.fileName(of: version, on: .linux) else { throw UpdateRefusal.wrongName }
         guard version > current else { throw UpdateRefusal.wrongVersion }
-        guard let digest = UpdateFeed.digest(of: package.lastPathComponent, in: list),
-              try UpdateDigest.sha256(of: package) == digest else { throw UpdateRefusal.wrongDigest }
+        guard let digest = UpdateFeed.digest(of: package.lastPathComponent, in: list) else { throw UpdateRefusal.wrongDigest }
+        let actual: String
+        if let input {
+            var hex = [CChar](repeating: 0, count: 65)
+            guard versailles_win_sha256_fd(input.fileDescriptor, &hex) == 1 else { throw UpdateRefusal.unreadable }
+            actual = String(decoding: hex.prefix(64).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        } else {
+            actual = try UpdateDigest.sha256(of: package)
+        }
+        guard actual == digest else { throw UpdateRefusal.wrongDigest }
     }
 
     func discardReady() throws {
@@ -80,7 +89,7 @@ struct LinuxUpdateInstall: Sendable {
     /// What was brought and still checks. What does not is thrown away.
     func readyVersion() throws -> AppVersionNumber? { try readyPackage()?.version }
 
-    private func readyPackage() throws -> (file: URL, version: AppVersionNumber)? {
+    private func readyPackage(opening: Bool = false) throws -> (file: URL, version: AppVersionNumber, input: FileHandle?)? {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: ready.path)) ?? []
         guard let name = names.first(where: { $0.hasSuffix(".deb") }) else { return nil }
         let file = ready.appending(path: name)
@@ -91,8 +100,14 @@ struct LinuxUpdateInstall: Sendable {
                 try discardReady()
                 return nil
             }
-            try check(file, version: version)
-            return (file, version)
+            let input = opening ? try FileHandle(forReadingFrom: file) : nil
+            do {
+                try check(file, version: version, input: input)
+            } catch {
+                try? input?.close()
+                throw error
+            }
+            return (file, version, input)
         } catch {
             try? discardReady()
             throw error
@@ -105,8 +120,7 @@ struct LinuxUpdateInstall: Sendable {
     // MARK: Putting it in
 
     func putIn(_ version: AppVersionNumber) async throws {
-        guard let ready = try readyPackage(), ready.version == version else { throw UpdateRefusal.unreadable }
-        let input = try FileHandle(forReadingFrom: ready.file)
+        guard let ready = try readyPackage(opening: true), let input = ready.input, ready.version == version else { throw UpdateRefusal.unreadable }
         defer { try? input.close() }
         let list = try Data(contentsOf: Self.list(of: ready.file)), signature = try Data(contentsOf: Self.signature(of: ready.file))
         let code = try await run(["install", version.description, list.base64EncodedString(), signature.base64EncodedString()], input)

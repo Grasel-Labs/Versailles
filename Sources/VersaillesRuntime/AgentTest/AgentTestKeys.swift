@@ -275,7 +275,8 @@ public enum AgentTestProviderConfigSelector {
         let configuration = await minimalConfiguration(secretStore: secretStore)
         let factory = ProviderFactory(secretStore: secretStore,
                                       transport: transport,
-                                      platformFactories: platformFactories)
+                                      platformFactories: platformFactories,
+                                      screenOutOfReach: nil)
         return await factory.build(configuration: configuration).registry
     }
 }

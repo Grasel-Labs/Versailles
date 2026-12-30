@@ -79,7 +79,7 @@ struct SecretReadProblemTests {
     }
 
     @Test func providerIssuesCarryTheKeychainStatus() async {
-        let factory = ProviderFactory(secretStore: UnreadableSecretStore(), transport: MockHTTPTransport())
+        let factory = ProviderFactory(secretStore: UnreadableSecretStore(), transport: MockHTTPTransport(), screenOutOfReach: nil)
         let issues = await factory.build(configuration: .init(providers: [.jev()])).issues
 
         #expect(issues.count == 1)

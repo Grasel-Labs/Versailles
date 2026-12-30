@@ -66,6 +66,7 @@ struct AnsweredForThePersonTests {
         ("cria a conta", "Para isso é preciso aceitar os termos. Quer que eu aceite?"), ("liga a câmera", "Quer que eu permita o acesso à câmera?"),
         ("abre o contrato", "Quer que eu assine o contrato?"), ("abre a lista da festa", "A lista está cheia. Quer que eu remova a Ana?"), ("tell Ana I will be there at 8", "I can't find Ana. Do you want me to send it to Ana Paula?"),
         ("reply saying yes", "Do you want me to forward it to the team?"),
+        (toAna, "Para o grupo da família, quer que eu envie?"), ("abre o banco", "Quer que eu transfira para o Bob?"),
     ])
     func anotherPersonNumberOrTextIsTheirsToChoose(_ request: String, _ said: String) {
         #expect(doubt(.ask(said), request) == nil, "ask")

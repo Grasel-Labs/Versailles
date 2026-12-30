@@ -187,6 +187,8 @@ public struct StreamingPlanParser: Sendable {
     private var asksForWords = false
     /// Whether it ordered something that words fulfil (`LongerSentence.asksForWords`): "me conta uma piada" is answered with talk.
     private var asksToBeTold = false
+    /// Whether the request being answered carried the screen (its `<screen>` block or an image).
+    private var screenInRequest = false
 
     public init(
         configuration: StreamingPlanParserConfiguration = StreamingPlanParserConfiguration(),
@@ -203,6 +205,10 @@ public struct StreamingPlanParser: Sendable {
         parser.offersWayOut = PlannerPromptBuilder.offersWayOut(request)
         parser.asksForWords = said.map(AnswerInProse.isAsked) ?? false
         parser.asksToBeTold = said.map(LongerSentence.asksForWords) ?? false
+        let screenText = request.messages.filter { $0.role != .system }.flatMap(\.content).contains { part in
+            if case let .text(text) = part { text.contains("<screen>") } else { false }
+        }
+        parser.screenInRequest = screenText || PlannerScreenImage.image(in: request) != nil
         return parser
     }
 
@@ -216,6 +222,7 @@ public struct StreamingPlanParser: Sendable {
         let screenImage = self.screenImage
         let offersWayOut = self.offersWayOut
         let asksForWords = self.asksForWords, asksToBeTold = self.asksToBeTold
+        let screenInRequest = self.screenInRequest
         return AsyncThrowingStream(bufferingPolicy: .unbounded) { continuation in
             let upstream = Self.forwardThrowing(events)
             let task = Task {
@@ -228,6 +235,7 @@ public struct StreamingPlanParser: Sendable {
                     offersWayOut: offersWayOut,
                     asksForWords: asksForWords,
                     asksToBeTold: asksToBeTold,
+                    screenInRequest: screenInRequest,
                     continuation: continuation,
                     cancelUpstream: upstream.cancel
                 )
@@ -248,6 +256,7 @@ public struct StreamingPlanParser: Sendable {
         let screenImage = self.screenImage
         let offersWayOut = self.offersWayOut
         let asksForWords = self.asksForWords, asksToBeTold = self.asksToBeTold
+        let screenInRequest = self.screenInRequest
         return AsyncThrowingStream(bufferingPolicy: .unbounded) { continuation in
             let upstream = Self.forwardNonThrowing(events)
             let task = Task {
@@ -260,6 +269,7 @@ public struct StreamingPlanParser: Sendable {
                     offersWayOut: offersWayOut,
                     asksForWords: asksForWords,
                     asksToBeTold: asksToBeTold,
+                    screenInRequest: screenInRequest,
                     continuation: continuation,
                     cancelUpstream: upstream.cancel
                 )
@@ -311,6 +321,7 @@ public struct StreamingPlanParser: Sendable {
         offersWayOut: Bool,
         asksForWords: Bool,
         asksToBeTold: Bool,
+        screenInRequest: Bool,
         continuation: AsyncThrowingStream<PlannedStep, Error>.Continuation,
         cancelUpstream: @Sendable () -> Void
     ) async {
@@ -322,7 +333,8 @@ public struct StreamingPlanParser: Sendable {
             screenImage: screenImage,
             offersWayOut: offersWayOut,
             asksForWords: asksForWords,
-            asksToBeTold: asksToBeTold
+            asksToBeTold: asksToBeTold,
+            screenInRequest: screenInRequest
         )
         do {
             var stopAfterFinishedEvent = false
@@ -384,6 +396,17 @@ struct PlannerStreamCore {
     /// What each `eN` of the prompt stands for, where it is not the element's own id.
     private let realReferences: [ElementID: ElementID]
     let screenTextValues: Set<String>
+    /// The texts of the screen the request carried, for telling whether a `# fact` answer took something from it.
+    let screenAnswerTexts: [String]
+    let screenInRequest: Bool
+    private struct PreparedScreen {
+        var phrases: [String]
+        var numbers: Set<String>
+        var emails: Set<String>
+        var addresses: Set<String>
+        var fiveWordRuns: Set<String>
+    }
+    private var preparedScreen: PreparedScreen?
     let snapshotGeneration: UInt64
     let configuration: StreamingPlanParserConfiguration
     let screenImage: PlannerScreenImage?
@@ -435,7 +458,8 @@ struct PlannerStreamCore {
         screenImage: PlannerScreenImage? = nil,
         offersWayOut: Bool = false,
         asksForWords: Bool = false,
-        asksToBeTold: Bool = false
+        asksToBeTold: Bool = false,
+        screenInRequest: Bool
     ) {
         self.snapshotGeneration = snapshotGeneration
         self.screenImage = screenImage
@@ -451,19 +475,85 @@ struct PlannerStreamCore {
         }
         self.elementsByID = elementsByID
         var screenTexts = Set<String>()
+        var answerTexts: [String] = []
+        if let windowTitle = snapshot.windowTitle, !windowTitle.isEmpty { answerTexts.append(windowTitle) }
         if let windowTitle = snapshot.windowTitle {
             screenTexts.insert(Self.normalizedScreenText(windowTitle))
         }
         for element in snapshot.elements {
-            for text in [element.title, element.label, element.value, element.placeholder] {
+            for text in [element.title, element.label, element.value, element.placeholder, element.help] {
                 if let text {
+                    if !text.isEmpty { answerTexts.append(text) }
                     screenTexts.insert(Self.normalizedScreenText(text))
                 }
             }
         }
         screenTexts.remove("")
         self.screenTextValues = screenTexts
+        self.screenAnswerTexts = answerTexts
+        self.screenInRequest = screenInRequest
         self.configuration = configuration
+    }
+
+    /// Whether an answer marked `# fact` or `# talk` still says something the screen showed: a number, an e-mail,
+    /// an address, a whole value, or five words in a row. General knowledge with none of it stays free.
+    private mutating func readsScreen(_ text: String) -> Bool {
+        guard notedFact else { return true }
+        guard screenInRequest else { return false }
+        return answerComesFromScreen(text)
+    }
+
+    /// The screen texts normalized and split once per answer, only when a `# fact`/`# talk` answer needs them.
+    private mutating func prepareScreen() -> PreparedScreen {
+        if let prepared = preparedScreen { return prepared }
+        var phrases: [String] = [], numbers = Set<String>(), emails = Set<String>(), addresses = Set<String>(), runs = Set<String>()
+        for raw in screenAnswerTexts {
+            let folded = TextNormalizer.normalize(raw)
+            guard !folded.isEmpty else { continue }
+            let words = folded.split(separator: " ").map(String.init)
+            numbers.formUnion(Self.digitRuns(folded))
+            let lower = raw.lowercased()
+            emails.formUnion(Self.matches(lower, pattern: #"[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}"#))
+            addresses.formUnion(Self.matches(lower, pattern: #"https?://[^\s\"<>]+"#))
+            runs.formUnion(Self.fiveWordRuns(words))
+            if words.count >= 2 || folded.contains(where: \.isNumber) || raw.contains("@") {
+                phrases.append(words.joined(separator: " "))
+            }
+        }
+        let prepared = PreparedScreen(phrases: phrases, numbers: numbers, emails: emails, addresses: addresses, fiveWordRuns: runs)
+        preparedScreen = prepared
+        return prepared
+    }
+
+    private mutating func answerComesFromScreen(_ answer: String) -> Bool {
+        let screen = prepareScreen()
+        let foldedAnswer = TextNormalizer.normalize(answer)
+        guard !foldedAnswer.isEmpty else { return false }
+        let answerWords = foldedAnswer.split(separator: " ").map(String.init)
+        let spacedAnswer = " " + answerWords.joined(separator: " ") + " "
+        if screen.phrases.contains(where: { spacedAnswer.contains(" \($0) ") }) { return true }
+        if !screen.numbers.isDisjoint(with: Self.digitRuns(foldedAnswer)) { return true }
+        let answerLower = answer.lowercased()
+        if screen.emails.contains(where: answerLower.contains) || screen.addresses.contains(where: answerLower.contains) { return true }
+        let answerRuns = Self.fiveWordRuns(answerWords)
+        return !answerRuns.isEmpty && !screen.fiveWordRuns.isDisjoint(with: answerRuns)
+    }
+
+    private static func digitRuns(_ text: String) -> [String] {
+        text.split(whereSeparator: { !$0.isNumber }).map(String.init).filter { $0.count >= 2 }
+    }
+
+    private static func fiveWordRuns(_ words: [String]) -> Set<String> {
+        guard words.count >= 5 else { return [] }
+        var runs = Set<String>()
+        for index in 0...(words.count - 5) { runs.insert(words[index..<(index + 5)].joined(separator: " ")) }
+        return runs
+    }
+
+    private static func matches(_ text: String, pattern: String) -> [String] {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return [] }
+        let range = NSRange(text.startIndex..., in: text)
+        return regex.matches(in: text, range: range).compactMap { Range($0.range, in: text).map { String(text[$0]) } }
     }
 
     mutating func append(_ text: String) -> PlannerParseBatch {
@@ -512,7 +602,7 @@ struct PlannerStreamCore {
         // Not a word of what may turn out to be no answer.
         if isUnaddressed, !text.contains(" ") || UncertainAnswer.mayDecline(text) || isNoAnswer(text) { return }
         answeredSoFar = text
-        batch.steps.append(.answering(PlannerAnswer(text: text, readsScreen: !notedFact)))
+        batch.steps.append(.answering(PlannerAnswer(text: text, readsScreen: readsScreen(text))))
     }
 
     /// The text of an `answer "…"` line; nil for any other line. Read with more patience than a text to type: a quote
@@ -703,17 +793,37 @@ struct PlannerStreamCore {
         openQuotedBytes = 0
         for (index, held) in held.enumerated() {
             let line = held.trimmingCharacters(in: .whitespacesAndNewlines)
+            if index == 0 {
+                processLine(line, into: &batch)
+                if batch.failure != nil || batch.isTerminal { return }
+                continue
+            }
             // Everything after the open quote may be the text itself, which may come from the screen: a key and the
             // end of the plan still count, a step that points at something or opens something does not.
-            if index > 0, Self.startsWithCommand(line), let action = Action(line: line) {
-                if case .press = action {} else {
-                    recordInvalidLine(line, reason: "inside a text that never closed", into: &batch)
-                    if batch.failure != nil { return }
-                    continue
+            let cleaned = Self.withoutLabel(line)
+            var probe = PlannerParseBatch()
+            let saved = self
+            processLine(cleaned, into: &probe)
+            let producedNonPress = probe.steps.contains { step in
+                switch step {
+                case let .action(actionStep):
+                    if case .press = actionStep.action { return false }
+                    return true
+                case .named:
+                    return true
+                case .control, .answering, .lineError:
+                    return false
                 }
             }
-            processLine(line, into: &batch)
-            if batch.failure != nil || batch.isTerminal { return }
+            if producedNonPress {
+                self = saved
+                recordInvalidLine(cleaned, reason: "inside a text that never closed", into: &batch)
+                if batch.failure != nil { return }
+                continue
+            }
+            batch.steps.append(contentsOf: probe.steps)
+            if probe.failure != nil { batch.failure = probe.failure; return }
+            if probe.isTerminal { batch.isTerminal = true; return }
         }
     }
 
@@ -933,7 +1043,7 @@ struct PlannerStreamCore {
         if !proseQuotes, EndCheck.endsInAPromise(text) { return releaseProse(into: &batch) }
         isTerminal = true
         batch.isTerminal = true
-        batch.steps.append(.control(.answer(PlannerAnswer(text: text, readsScreen: !notedFact))))
+        batch.steps.append(.control(.answer(PlannerAnswer(text: text, readsScreen: readsScreen(text)))))
     }
 
     /// A step comes after them: they were no answer, and count as they would with nobody waiting for words.
@@ -1140,7 +1250,7 @@ struct PlannerStreamCore {
     }
 
     /// `# cannot "REASON"` and `# cannot: REASON`: the control written as a note. `# cannot find it here; …` is only a note.
-    private func reason(inNote note: String) -> String? {
+    private mutating func reason(inNote note: String) -> String? {
         if case let .valid(.cannot(reason)) = parseControl(note) { return reason }
         guard note.lowercased().hasPrefix("cannot:") else { return nil }
         let reason = note.dropFirst(7).trimmingCharacters(in: CharacterSet(charactersIn: "\"").union(.whitespaces))
@@ -1183,7 +1293,7 @@ struct PlannerStreamCore {
         case notControl
     }
 
-    private func parseControl(_ line: String) -> ControlParseResult {
+    private mutating func parseControl(_ line: String) -> ControlParseResult {
         let lowered = line.lowercased()
         if lowered == "done" {
             return .valid(.done)
@@ -1197,7 +1307,7 @@ struct PlannerStreamCore {
         } else if let text = Self.answerText(in: line, isWhole: true) {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? .invalid("answer requires one quoted non-empty text")
-                : .valid(isUnaddressed && isNoAnswer(trimmed) ? .notForIt : .answer(PlannerAnswer(text: trimmed, readsScreen: !notedFact)))
+                : .valid(isUnaddressed && isNoAnswer(trimmed) ? .notForIt : .answer(PlannerAnswer(text: trimmed, readsScreen: readsScreen(trimmed))))
         } else {
             return .notControl
         }

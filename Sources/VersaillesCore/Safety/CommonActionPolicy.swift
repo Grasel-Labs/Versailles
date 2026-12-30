@@ -89,6 +89,8 @@ public enum CommonActionPolicy {
         case let .press(combo):
             if CalculatorKeys.areAll(of: step.action, on: target) { return true }
             if combo.key == "return" && combo.modifiers.isEmpty {
+                // Return in a search box searches, in a page or in a conversation.
+                if target.isInASearchField { return true }
                 return lineBreakIsSafe(target) && (target.returnSendsNothing || target.element?.role != .textArea || target.returnIsANewLine)
             }
             return isCommonShortcut(combo, in: target.app, webPage: target.isWebPage) || isNavigationKey(combo)
@@ -162,7 +164,7 @@ public enum CommonActionPolicy {
     /// alone, in such a text, also needs an application known to edit documents.
     private static func lineBreakIsSafe(_ target: TargetContext) -> Bool {
         if target.returnSendsNothing { return true }
-        if SafetyTextAnalysis.isSearchField(target.element) { return true }
+        if target.isInASearchField { return true }
         guard let element = target.element else { return false }
         return element.role == .textArea && !SafetyTextAnalysis.isWebSurface(target)
     }

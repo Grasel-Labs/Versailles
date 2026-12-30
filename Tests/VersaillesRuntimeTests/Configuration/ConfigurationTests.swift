@@ -157,8 +157,8 @@ struct ConfigurationTests {
         let factory = ProviderFactory(
             secretStore: secrets,
             transport: transport,
-            platformFactories: factories
-        )
+            platformFactories: factories,
+            screenOutOfReach: nil)
         let result = await factory.build(configuration: config)
 
         #expect(result.issues.isEmpty)
@@ -194,7 +194,7 @@ struct ConfigurationTests {
             .appleSpeech(enabled: true),
         ])
 
-        let factory = ProviderFactory(secretStore: secrets, transport: MockHTTPTransport())
+        let factory = ProviderFactory(secretStore: secrets, transport: MockHTTPTransport(), screenOutOfReach: nil)
         let result = await factory.build(configuration: config)
 
         #expect(result.registeredIDs == [ProviderID(rawValue: "openai"), ProviderID(rawValue: "ollama")])
@@ -220,8 +220,8 @@ struct ConfigurationTests {
         let factory = ProviderFactory(
             secretStore: secrets,
             transport: MockHTTPTransport(),
-            platformFactories: factories
-        )
+            platformFactories: factories,
+            screenOutOfReach: nil)
         let result = await factory.build(configuration: ProvidersConfiguration(providers: [.jev()]))
 
         #expect(result.registeredIDs.isEmpty)
@@ -671,7 +671,7 @@ struct ConfigurationTests {
         }
 
         // SecretStore error containing opaque token must never leak token.
-        let storeErrFactory = ProviderFactory(secretStore: ThrowingSecretStore(token: opaqueToken), transport: MockHTTPTransport())
+        let storeErrFactory = ProviderFactory(secretStore: ThrowingSecretStore(token: opaqueToken), transport: MockHTTPTransport(), screenOutOfReach: nil)
         let storeErrResult = await storeErrFactory.build(configuration: ProvidersConfiguration(providers: [.jev()]))
         let storeIssue = try #require(storeErrResult.issues.first)
         #expect(storeIssue.kind == .secretStoreError)
@@ -688,8 +688,8 @@ struct ConfigurationTests {
                 makeJev: { _, _, _ in
                     throw VersaillesError.invalidInput("failed with \(base64Key)")
                 }
-            )
-        )
+            ),
+            screenOutOfReach: nil)
         let b64Result = await b64Factory.build(configuration: ProvidersConfiguration(providers: [.jev()]))
         let initIssue = try #require(b64Result.issues.first)
         #expect(initIssue.kind == .initializationFailed)
@@ -699,7 +699,7 @@ struct ConfigurationTests {
         // Option key containing secret must never leak into ProviderBuildIssue.
         var badOptionEntry = ConfiguredProvider.openAI()
         badOptionEntry.options["sk-proj-forbiddenvalue123456"] = "Bearer abc12345"
-        let badFactory = ProviderFactory(secretStore: InMemorySecretStore(), transport: MockHTTPTransport())
+        let badFactory = ProviderFactory(secretStore: InMemorySecretStore(), transport: MockHTTPTransport(), screenOutOfReach: nil)
         let optResult = await badFactory.build(configuration: ProvidersConfiguration(providers: [badOptionEntry]))
         let optIssue = try #require(optResult.issues.first)
         #expect(optIssue.kind == .invalidConfiguration)
@@ -720,8 +720,8 @@ struct ConfigurationTests {
         let factory = ProviderFactory(
             secretStore: secrets,
             transport: MockHTTPTransport(),
-            platformFactories: factories
-        )
+            platformFactories: factories,
+            screenOutOfReach: nil)
 
         // [jev, jev, jev, openAI]: only duplicate occurrences at [1] and [2] are rejected;
         // first jev and openAI still register.
@@ -767,8 +767,8 @@ struct ConfigurationTests {
         let factory = ProviderFactory(
             secretStore: secrets,
             transport: MockHTTPTransport(),
-            platformFactories: PlatformProviderFactories()
-        )
+            platformFactories: PlatformProviderFactories(),
+            screenOutOfReach: nil)
 
         // 1. probe: [openAI invalid (model with spaces), openAI valid] -> valid entry registers.
         var invalidOpenAI = ConfiguredProvider.openAI(priority: 100)

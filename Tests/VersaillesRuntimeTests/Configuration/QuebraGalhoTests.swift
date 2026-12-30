@@ -119,7 +119,7 @@ struct QuebraGalhoTests {
             let added = try list.addOpenAICompatible(displayName: "QuebraGalho Anthropic", baseURL: #require(URL(string: "https://proxy.example/v1")), model: "m")
             #expect(try await vault.secret(for: #require(added.secretRef)) == nil)
             let transport = MockHTTPTransport()
-            #expect(await ProviderConnectionTester(secretStore: vault, transport: transport).test(added).failure == .missingSecret)
+            #expect(await ProviderConnectionTester(secretStore: vault, transport: transport, configuration: nil).test(added).failure == .missingSecret)
             #expect(transport.recordedRequests().isEmpty)
         }
     }
@@ -363,11 +363,11 @@ struct QuebraGalhoTests {
             let good = SharedKeyService.allCases.filter { $0 != service }.map { $0.preset(.text) }
             let transport = MockHTTPTransport()
             let vault = InMemorySecretStore(secrets: Dictionary(uniqueKeysWithValues: ([entry] + good).map { ($0.secretRef!, Secret("fixture")) }))
-            let tester = ProviderConnectionTester(secretStore: vault, transport: transport)
+            let tester = ProviderConnectionTester(secretStore: vault, transport: transport, configuration: nil)
             #expect(await tester.test(entry).failure == .invalidConfiguration)
             _ = await tester.catalog(for: entry)
             #expect(transport.recordedRequests().isEmpty)
-            let built = await ProviderFactory(secretStore: vault, transport: transport).build(configuration: .init(providers: [entry] + good))
+            let built = await ProviderFactory(secretStore: vault, transport: transport, screenOutOfReach: nil).build(configuration: .init(providers: [entry] + good))
             #expect(built.registeredIDs == good.map(\.id))
             #expect(built.issues.map(\.kind) == [.invalidConfiguration])
         }
@@ -378,7 +378,7 @@ struct QuebraGalhoTests {
         let transport = MockHTTPTransport()
         transport.addResponse(.init(statusCode: 401), for: try #require(URL(string: "https://api.quebragalho.dev/v1/models")))
         let vault = InMemorySecretStore(secrets: [shared: Secret("fixture-" + UUID().uuidString)])
-        let report = await ProviderConnectionTester(secretStore: vault, transport: transport).test(entry)
+        let report = await ProviderConnectionTester(secretStore: vault, transport: transport, configuration: nil).test(entry)
         #expect(report.httpStatus == 401)
         #expect(report.messagePtBR == SpokenMessages.reconnectQuebraGalho())
     }

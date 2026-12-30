@@ -284,6 +284,44 @@ struct WakeListenerTests {
         await listener.shutdown()
     }
 
+    @Test func theVoiceStartsAtTheFirstVoiceFrameNotAtTheAnnouncement() async throws {
+        let audio = FakeWakeAudio(), handler = FakeWakeHandler(), recognizer = FakeWakeRecognizer(), clock = ManualWakeClock()
+        let tail = MicrophoneTail(now: { 0 })
+        tail.keep(true)
+        let listener = WakeListener(
+            settings: WakeSettings(isEnabled: true, phrases: ["Versailles"], preferredLanguages: ["pt-BR"]),
+            audio: audio, recognizer: recognizer, handler: handler, locale: "pt-BR",
+            configuration: WakeListenerConfiguration(
+                gate: WakeVoiceGateConfiguration(minimumVoiceDuration: .milliseconds(120), hangover: .zero),
+                tickInterval: nil),
+            clock: clock, soundPlaying: { nil }, tail: tail)
+        await listener.start()
+        #expect(await eventually { audio.isOpen })
+        let start = clock.now
+        var host: UInt64 = 1_000_000_000
+        func stamp() -> UInt64 { host += 20_000_000; return host }
+        // The room and the first voice come from the tail before this microphone opened.
+        for age in stride(from: 200, through: 120, by: -20) {
+            _ = audio.send(level: 0.001, marker: 7, at: stamp(), age: .milliseconds(age))
+            await audio.allTaken()
+        }
+        // The voice is shorter than the gate needs and the sentence is announced on a live frame.
+        for age in stride(from: 100, through: 40, by: -20) {
+            _ = audio.send(level: 0.2, marker: 7, at: stamp(), age: .milliseconds(age))
+            await audio.allTaken()
+        }
+        _ = audio.send(level: 0.2, marker: 7, at: stamp(), age: .zero)
+        await audio.allTaken()
+        #expect(await eventually { !recognizer.sessions.value.isEmpty })
+        let session = try #require(recognizer.sessions.value.first)
+        session.say("Versailles, abre o Safari", isFinal: true)
+        #expect(await eventually { !handler.activations.value.isEmpty })
+        let call = try #require(handler.activations.value.first)
+        #expect(call.voiceSince == start - .milliseconds(120))
+        #expect(call.soundWhileSaid == true)
+        await listener.shutdown()
+    }
+
     @Test func whenTheWordsWereSaidGoesWithTheCall() async throws {
         let recognizer = FakeWakeRecognizer()
         let listener = listener(recognizer: recognizer, soundPlaying: { true })

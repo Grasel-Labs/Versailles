@@ -84,6 +84,7 @@ if (( ${#PROGRAMS[@]} > 1 )); then
 fi
 install -D -m 644 Resources/AppIcon/AppIcon.svg "$SHARE/icons/hicolor/scalable/apps/$APP.svg"
 install -D -m 644 "Resources/linux/$APP.desktop" "$SHARE/applications/$APP.desktop"
+install -D -m 644 "Resources/linux/$APP.WayBack.desktop" "$SHARE/applications/$APP.WayBack.desktop"
 install -D -m 644 LICENSE "$SHARE/doc/versailles/copyright"
 install -m 644 NOTICE Resources/linux/AdwaitaSans-OFL.txt "$SHARE/doc/versailles/"
 

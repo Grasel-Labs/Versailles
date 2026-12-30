@@ -25,7 +25,10 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
 
     private let base: any WindowsRequestVoice
     private let soundPlaying: @Sendable () async -> Bool
+    private let soundClock: any WakeClock
     private let isRequest: @Sendable (_ words: String, _ soundPlaying: Bool) async -> Bool
+    /// What the open window refused may still be written on something to click in front.
+    private let isNamedInFront: @Sendable (_ words: String) async -> Bool
     /// True when the final text is plainly in a language the person does not use (V48).
     private let isForeign: @Sendable (_ words: String) -> Bool
     /// What the microphone says of an answer heard over sound: whether somebody in the room said it.
@@ -50,6 +53,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     private var open = false
     private var talking = false
     private var heardSound = false
+    private var soundBefore: Bool?
+    private var soundWatching: Task<Void, Never>?
     private var conversing = false
     /// The person talked over a reply, which gave way, and what they say is still to be heard to its end.
     private var talksOver = false
@@ -82,16 +87,20 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
 
     init(_ base: any WindowsRequestVoice, soundPlaying: @escaping @Sendable () async -> Bool = { false },
          isRequest: @escaping @Sendable (_ words: String, _ soundPlaying: Bool) async -> Bool = { _, _ in true },
+         isNamedInFront: @escaping @Sendable (_ words: String) async -> Bool = { _ in false },
          isForeign: @escaping @Sendable (_ words: String) -> Bool = { _ in false },
          measure: @escaping @Sendable (Transcript) async -> MeasuredVoice? = { _ in nil },
          isItsTargetHere: @escaping @Sendable (String, MeasuredVoice?) async -> Bool = { _, _ in false },
          wordsCount: @escaping @Sendable () -> Bool = { true }, heard: (@Sendable (VoiceEvent) async -> Void)? = nil,
          soundHint: (@Sendable (_ words: String) -> String?)? = nil,
-         showSoundHint: (@Sendable (_ hint: String) -> Void)? = nil, onTheirWay: WordsOnTheirWay? = nil) {
+         showSoundHint: (@Sendable (_ hint: String) -> Void)? = nil, onTheirWay: WordsOnTheirWay? = nil,
+         clock: any WakeClock = ContinuousWakeClock()) {
         self.onTheirWay = onTheirWay
         self.base = base
         self.soundPlaying = soundPlaying
+        self.soundClock = clock
         self.isRequest = isRequest
+        self.isNamedInFront = isNamedInFront
         self.isForeign = isForeign
         self.measure = measure
         self.isItsTargetHere = isItsTargetHere
@@ -107,11 +116,11 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     /// of it runs before the person is asked (`LateRequest`).
     @discardableResult
     func press(held: Bool = false, conversation: Bool = false, origin: RequestOrigin = .shortcut,
-               isJudged: Bool = false, unfinishedCall: UnwrittenCall? = nil, isLate: Bool = false) -> Int {
+               isJudged: Bool = false, unfinishedCall: UnwrittenCall? = nil, isLate: Bool = false, soundBefore: Bool? = nil) -> Int {
         lock.withLock {
             self.isLate = isLate
             (opening, conversing, self.held, gaveSoundHint, talksOver) = (.request, conversation && !held, held, false, false)
-            (self.origin, self.isJudged, self.unfinishedCall) = (origin, isJudged, unfinishedCall)
+            (self.origin, self.isJudged, self.unfinishedCall, self.soundBefore) = (origin, isJudged, unfinishedCall, soundBefore)
             presses += 1
             return presses
         }
@@ -121,14 +130,16 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     /// Returns the same.
     @discardableResult
     func press(held: Bool = false, conversation: Bool = false, origin: RequestOrigin = .shortcut,
-               isJudged: Bool = false, unfinishedCall: UnwrittenCall? = nil, isLate: Bool = false, open: @Sendable () async -> Bool) async -> Bool {
+               isJudged: Bool = false, unfinishedCall: UnwrittenCall? = nil, isLate: Bool = false, soundBefore: Bool? = nil,
+               open: @Sendable () async -> Bool) async -> Bool {
         let before = lock.withLock { (conversing, ended) }
-        let press = press(held: held, conversation: conversation, origin: origin, isJudged: isJudged, unfinishedCall: unfinishedCall, isLate: isLate)
+        let press = press(held: held, conversation: conversation, origin: origin, isJudged: isJudged, unfinishedCall: unfinishedCall, isLate: isLate,
+                          soundBefore: soundBefore)
         let isOver = await open()
         lock.withLock {
             // Not of a press that came meanwhile.
             guard opening == .request, presses == press else { return }
-            (opening, self.held, self.isJudged, self.unfinishedCall) = (.answer, false, false, nil)
+            (opening, self.held, self.isJudged, self.unfinishedCall, self.soundBefore) = (.answer, false, false, nil, nil)
             if isOver {
                 conversing = false
             } else if !conversation, ended == before.1 {
@@ -201,6 +212,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     var isSpeaking: Bool { lock.withLock { readings > 0 } }
     /// Somebody is in the middle of a sentence.
     var isHearing: Bool { lock.withLock { open && talking } }
+    /// Whether the computer played sound while the request microphone was open.
+    var isOverSound: Bool { lock.withLock { heardSound } }
 
     var events: AsyncStream<VoiceEvent> {
         let (events, passed) = AsyncStream<VoiceEvent>.makeStream()
@@ -240,7 +253,10 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         switch event {
         case .userSpeechStarted:
             let playing = await soundPlaying()
-            lock.withLock { (talking, heardSound) = (true, playing) }
+            lock.withLock {
+                talking = true
+                heardSound = next == .request ? (heardSound || playing) : playing
+            }
             return event
         case .endpointReached:
             lock.withLock { talking = false }
@@ -294,7 +310,10 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         }
         if saidFor == .request, calledBy == .wakePhrase || judgedCall, heard.isFinal {
             let playsNow = await soundPlaying()
-            let playing = lock.withLock { heardSound } || playsNow
+            let playing = lock.withLock { () -> Bool in
+                if playsNow { heardSound = true }
+                return heardSound
+            }
             transcript.soundWhileSaid = playing
             if playing, !StopPhrases.stopsTheAssistant(heard.text) {
                 transcript.measured = await measure(heard)
@@ -318,18 +337,30 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
             if lock.withLock({ heardSound }) { (transcript.soundWhileSaid, transcript.measured) = (true, await measure(heard)) }
             return transcript
         }
+        let wasHeard = lock.withLock { heardSound }
         let playsNow = await soundPlaying()
-        let playing = lock.withLock { heardSound } || playsNow
+        let playing = wasHeard || playsNow
+        if wasHeard { transcript.soundWhileSaid = true }
+        if playing { transcript.measured = await measure(heard) }
         // What ran of a sentence is not judged again: only the rest is, by `live`.
-        let isForIt = acted ? true : await isRequest(heard.text, playing)
+        var isForIt = acted
+        if !isForIt, transcript.measured != .loudspeaker {
+            // Said by somebody in the room, words are judged as in silence.
+            isForIt = await isRequest(heard.text, playing && transcript.measured?.isSomebodyNear != true)
+        }
+        if !isForIt, !acted, !playing, await isNamedInFront(heard.text) {
+            isForIt = true
+            transcript.wasNamedOnScreen = true
+        }
         // The conversation ended meanwhile: what was said in it is let go.
         guard lock.withLock({ ended == conversation }) else { return nil }
         guard isForIt else {
-            WindowsTrace.log("conversation: not a request, ignored chars=\(heard.text.count) sound=\(playing)")
+            WindowsTrace.log("conversation: not a request, ignored chars=\(heard.text.count) sound=\(playing) said=\(transcript.measured?.rawValue ?? "?")")
             if playing { showHint(for: heard.text) }
             return nil
         }
-        transcript.conversation = playing ? .playing : .silence
+        transcript.conversation = playing && transcript.measured != .silence ? .playing : .silence
+        if transcript.measured == .room { transcript.isJudgedRequest = true }
         return transcript
     }
 
@@ -338,6 +369,50 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         guard lock.withLock({ !gaveSoundHint }), let hint = soundHint?(words) else { return }
         lock.withLock { gaveSoundHint = true }
         showSoundHint?(hint)
+    }
+
+    private func soundWatchState() -> (watches: Bool, done: Bool) {
+        lock.withLock {
+            guard next == .request else { return (false, false) }
+            return (true, heardSound)
+        }
+    }
+
+    private func noteSound() -> Bool {
+        lock.withLock {
+            guard next == .request else { return false }
+            heardSound = true
+            return true
+        }
+    }
+
+    private func cancelSoundWatch() {
+        let task = lock.withLock { () -> Task<Void, Never>? in
+            defer { soundWatching = nil }
+            return soundWatching
+        }
+        task?.cancel()
+    }
+
+    /// Reads whether the computer plays sound while the request microphone is open, in case it starts and stops between two words.
+    private func beginSoundWatch(_ watches: Bool, startingWith sound: Bool = false) {
+        cancelSoundWatch()
+        lock.withLock { heardSound = sound }
+        guard watches else { return }
+        let clock = soundClock, reading = soundPlaying
+        let task = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                let state = self.soundWatchState()
+                if state.done { return }
+                if state.watches, await reading() {
+                    guard !Task.isCancelled else { return }
+                    if self.noteSound() { return }
+                }
+                do { try await clock.sleep(for: .milliseconds(150)) } catch { return }
+            }
+        }
+        lock.withLock { soundWatching = task }
     }
 
     private func isAnswer(_ words: String) async -> Bool {
@@ -360,6 +435,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
 
     /// The microphone or the recognizer died: it does not open again by itself.
     private func failed() async {
+        cancelSoundWatch()
+        lock.withLock { heardSound = false }
         lock.withLock { (open, talking, conversing, talksOver, isJudged, unfinishedCall) = (false, false, false, false, false, nil) }
         await live?.closed()
     }
@@ -372,7 +449,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
             lock.withLock { opening = .answer }
             return
         }
-        let (manual, isAsked, runsEarly, byVoice) = lock.withLock {
+        let (manual, isAsked, runsEarly, watchesSound, startingSound, byVoice) = lock.withLock {
             defer { held = false }
             next = opening
             // Opened by nobody else: the session itself, for the answer to what it just asked.
@@ -380,10 +457,14 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
             open = true
             let manual = next == .request && held
             reason = Self.reason(for: next, held: manual)
+            let startingWithSound = next == .request && soundBefore == true
+            soundBefore = nil
             // After the name, whose words they are is only known at the end.
             let byVoice = next == .request && origin != .shortcut && !isLate
-            return (manual, next == .request && origin == .shortcut, next == .anybody || next == .request && !isLate, byVoice)
+            return (manual, next == .request && origin == .shortcut, next == .anybody || next == .request && !isLate,
+                    next == .request, startingWithSound, byVoice)
         }
+        beginSoundWatch(watchesSound, startingWith: startingSound)
         await live?.opened(runsEarly: runsEarly, held: manual, byVoice: byVoice)
         do {
             await base.setManualEndpointing(manual)
@@ -396,6 +477,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
 
     func stopListening() async {
         if await live?.takesTheMicrophoneBack() == true { return }
+        cancelSoundWatch()
         lock.withLock { (open, talking, next, isJudged, unfinishedCall) = (false, false, .anybody, false, nil) }
         await live?.closed()
         await base.stopListening()

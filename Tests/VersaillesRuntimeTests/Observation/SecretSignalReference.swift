@@ -33,7 +33,12 @@ enum SecretSignalReference {
 
     private static func containsSecretSignal(_ normalized: NormalizedLabel) -> Bool {
         if let nonLatin = normalized.nonLatinLowercased {
-            if ObservationValuePolicy.secretEmojiMarkers.contains(where: { nonLatin.contains($0) }) {
+            if let raw = normalized.nonLatinRaw,
+               ObservationValuePolicy.secretEmojiMarkers.contains(where: { raw.contains($0) }) {
+                return true
+            }
+            if nonLatin.unicodeScalars.contains(where: ObservationValuePolicy.secretEmojiScalars.contains),
+               !nonLatin.unicodeScalars.contains(where: { $0.properties.isAlphabetic }) {
                 return true
             }
             if ObservationValuePolicy.nonLatinSecretSubstrings.contains(where: { nonLatin.contains($0) }) {
@@ -92,6 +97,9 @@ enum SecretSignalReference {
         /// Arabic alef folded + lowercased, preserving original non-Latin scripts for emoji and
         /// `ObservationValuePolicy.nonLatinSecretSubstrings` matching. `nil` on the pure-ASCII fast path.
         let nonLatinLowercased: String?
+        /// Same as `nonLatinLowercased`, except variation selectors are kept so grapheme emoji
+        /// matching stays identical to prior behavior. `nil` on the pure-ASCII fast path.
+        let nonLatinRaw: String?
         /// NFKC + format controls stripped with conservative Cyrillic/Greek homoglyph folding,
         /// preserving letter case for camelCase Latin tokenization.
         let latinSource: String
@@ -121,6 +129,7 @@ enum SecretSignalReference {
         if text.utf8.allSatisfy({ $0 < 0x80 }) {
             return NormalizedLabel(
                 nonLatinLowercased: nil,
+                nonLatinRaw: nil,
                 latinSource: text,
                 latinFolded: text.lowercased()
             )
@@ -128,30 +137,43 @@ enum SecretSignalReference {
 
         let compatibility = text.precomposedStringWithCompatibilityMapping
         var nonLatinScalars: [Unicode.Scalar] = []
+        var nonLatinRawScalars: [Unicode.Scalar]?
         var latinScalars: [Unicode.Scalar] = []
         nonLatinScalars.reserveCapacity(compatibility.unicodeScalars.count)
         latinScalars.reserveCapacity(compatibility.unicodeScalars.count)
 
         for scalar in compatibility.unicodeScalars {
             let v = scalar.value
+            if scalar.properties.isVariationSelector {
+                if nonLatinRawScalars == nil {
+                    nonLatinRawScalars = nonLatinScalars
+                }
+                nonLatinRawScalars?.append(scalar)
+                latinScalars.append(scalar)
+                continue
+            }
             if isStrippedFormatOrDiacritic(scalar, value: v) {
                 continue
             }
             if v == 0x0622 || v == 0x0623 || v == 0x0625 || v == 0x0671 {
                 nonLatinScalars.append(arabicAlef)
+                nonLatinRawScalars?.append(arabicAlef)
                 latinScalars.append(arabicAlef)
                 continue
             }
             nonLatinScalars.append(scalar)
+            nonLatinRawScalars?.append(scalar)
             latinScalars.append(foldHomoglyphToLatin(scalar))
         }
 
         let nonLatinLowercased = String(String.UnicodeScalarView(nonLatinScalars)).lowercased()
+        let nonLatinRaw = nonLatinRawScalars.map { String(String.UnicodeScalarView($0)).lowercased() } ?? nonLatinLowercased
         let latinSource = String(String.UnicodeScalarView(latinScalars))
         let latinFolded = foldForLatin(latinSource)
 
         return NormalizedLabel(
             nonLatinLowercased: nonLatinLowercased,
+            nonLatinRaw: nonLatinRaw,
             latinSource: latinSource,
             latinFolded: latinFolded
         )
@@ -159,7 +181,8 @@ enum SecretSignalReference {
 
     private static func isStrippedFormatOrDiacritic(_ scalar: Unicode.Scalar, value v: UInt32) -> Bool {
         // Explicit cover for all requested Cf controls (soft hyphen, ZW*, bidi, joiners, isolates,
-        // BOM), plus general category `.format` to catch the full Unicode Cf category.
+        // BOM) and general category `.format` (Cf). Variation selectors are handled in
+        // `normalizeForComparison` so `nonLatinRaw` keeps them for grapheme emoji matching.
         if v == 0x00AD
             || (v >= 0x200B && v <= 0x200F)
             || (v >= 0x202A && v <= 0x202E)

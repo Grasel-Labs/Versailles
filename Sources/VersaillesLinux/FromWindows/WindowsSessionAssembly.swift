@@ -333,6 +333,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     let claudeOnThisComputer = ClaudeCodeOnThisComputer()
     public let eventBus = EventBus()
     public let catalog: InstalledAppsCatalog
+    public let historySites: BrowserHistorySites
     public let screenObserver: ScreenObserver
 
     private let includeConsoleHostsAsOwn: Bool
@@ -392,15 +393,18 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         secrets: (any SecretStore)? = nil,
         transport: any HTTPTransport = URLSessionTransport(),
         configurationStore: ConfigurationStore = ConfigurationStore(),
+        historySites: BrowserHistorySites = .shared,
         failureLog: FailureLogStore? = nil,
         microphone: WindowsAudioInput = WindowsAudioInput(),
         defaults: UserDefaults = .standard,
         soundPlaying: @escaping @Sendable () -> Bool? = { CoreAudioPlaybackProbe.anotherProcessIsAudible() },
-        inACall: @escaping @Sendable () -> Bool? = { CoreAudioPlaybackProbe.isInACall() }
+        inACall: @escaping @Sendable () -> Bool? = { CoreAudioPlaybackProbe.isInACall() },
+        screen: WindowsScreenSource? = nil
     ) {
         (self.soundPlaying, self.inACall) = (soundPlaying, inACall)
         self.uiHost = uiHost
         self.includeConsoleHostsAsOwn = includeConsoleHostsAsOwn
+        self.historySites = historySites
         self.configurationStore = configurationStore
         self.failureLog = failureLog ?? FailureLogStore(
             directoryURL: FailureLogStore.defaultDirectory(),
@@ -413,7 +417,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         canListen = voiceModels.inUse != nil || !Self.isLocalOnly(beside: configurationStore)
             && (try? configurationStore.load()).flatMap(WindowsProviderForm.speech)?.enabled == true
 
-        screen = WindowsScreenSource()
+        self.screen = screen ?? WindowsScreenSource()
         accessibility = WindowsAccessibilityReader(includeConsoleHostsAsOwn: includeConsoleHostsAsOwn)
         input = WindowsInputDriver(beforeVolumeKey: { [listeningVolume] in await listeningVolume.giveBackNow() })
         applications = WindowsApplicationController()
@@ -446,7 +450,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         var observation = ScreenObserverConfiguration()
         // As in the Mac app: the first notification is often only the start of a change.
         observation.notificationsEndWait = false
-        screenObserver = ScreenObserver(accessibilityReader: accessibility, screenSource: screen, configuration: observation)
+        screenObserver = ScreenObserver(accessibilityReader: accessibility, screenSource: self.screen, configuration: observation)
         catalog.setMissHandler { [weak self] in self?.readApplications() }
         readApplications()
     }
@@ -580,8 +584,6 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     }
 
     private func makeRouter(models: Models) async -> (TurnRouterEngine, FastPathEngine) {
-        // "abre o X": a short name that is no installed app opens the site the browsers' history knows by it.
-        BrowserHistorySites.shared.setupFinished()
         let resolver = resolver
         let fastPath = makeFastPath(over: resolver)
 

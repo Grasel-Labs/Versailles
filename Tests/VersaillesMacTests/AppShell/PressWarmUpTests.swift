@@ -13,7 +13,7 @@ struct PressWarmUpTests {
         let entry = ConfiguredProvider.openAI()
         let secrets = InMemorySecretStore()
         if withKey, let ref = entry.secretRef { try await secrets.setSecret(Secret("sk-testkey12345678"), for: ref) }
-        return await ProviderFactory(secretStore: secrets, transport: transport)
+        return await ProviderFactory(secretStore: secrets, transport: transport, screenOutOfReach: nil)
             .build(configuration: ProvidersConfiguration(providers: [entry])).registry
     }
 

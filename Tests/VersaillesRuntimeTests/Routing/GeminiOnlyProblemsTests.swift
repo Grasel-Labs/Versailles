@@ -71,7 +71,7 @@ struct GeminiOnlyProblemsTests {
         try await secrets.setSecret(Secret("wrong-key-000000"), for: SecretRef(name: "provider.gemini.apiKey"))
         var entry = ConfiguredProvider.gemini()
         entry.baseURL = URL(string: "https://generativelanguage.googleapis.com/v1beta")
-        let report = await ProviderConnectionTester(secretStore: secrets, transport: Refusing()).test(entry)
+        let report = await ProviderConnectionTester(secretStore: secrets, transport: Refusing(), configuration: nil).test(entry)
         #expect(report.failure == .rejectedKey)
     }
 

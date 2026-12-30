@@ -1,7 +1,7 @@
 import Foundation
 
 /// Shared text, shell and URL analysis helpers for the deterministic safety rules.
-enum SafetyTextAnalysis {
+public enum SafetyTextAnalysis {
     private static let posix = Locale(identifier: "en_US_POSIX")
 
     /// Bounded memo of normalized term words for `containsTerm`: call sites
@@ -185,7 +185,7 @@ enum SafetyTextAnalysis {
     /// element action, or invoking a Paste/Colar menu item (click, or `AXPress` on it).
     /// Clipboard risk rules must see all three; checking only the shortcut let a
     /// secret reach the target through the other routes with a mere confirmation.
-    static func isPasteInvocation(_ action: Action, element: ScreenElement?) -> Bool {
+    public static func isPasteInvocation(_ action: Action, element: ScreenElement?) -> Bool {
         switch action {
         case let .press(combo):
             return isPaste(combo)
@@ -193,6 +193,7 @@ enum SafetyTextAnalysis {
             return isPasteActionIdentifier(name) || isPasteMenuItem(element)
         case .click:
             return isPasteMenuItem(element)
+                || element?.actions.contains(where: isPasteActionIdentifier) == true
         default:
             return false
         }
@@ -346,7 +347,7 @@ enum SafetyTextAnalysis {
     /// Whether the element is a search field: the `AXSearchField` subrole, or a
     /// single-line text field or combo box whose own label, title or placeholder says search and nothing about
     /// writing a message or a comment. A text area or a secure field never is.
-    static func isSearchField(_ element: ScreenElement?) -> Bool {
+    static func isSearchField(_ element: ScreenElement?, in snapshot: AccessibilitySnapshot? = nil) -> Bool {
         guard let element, !isSecureElementEvidence(element) else { return false }
         if normalized(element.subrole ?? "").contains("axsearchfield") { return true }
         // A page may use a text area for its search box.
@@ -359,9 +360,18 @@ enum SafetyTextAnalysis {
         ]) else {
             return false
         }
-        return !containsAnyTerm(hints, peopleTerms + [
+        guard !containsAnyTerm(hints, peopleTerms + [
             "escrever", "escreva", "write", "compose", "enviar", "send", "post", "publicar", "ask", "perguntar",
-        ])
+        ]) else { return false }
+        // Only the label says search, and beside it is a button that says in words that it sends, pays or confirms:
+        // an unnamed icon alone does not turn it into a message.
+        if let snapshot {
+            if ComposerNeighborhood.hasWordedSendButton(for: element, in: snapshot)
+                || ComposerNeighborhood.hasPayButton(for: element, in: snapshot) {
+                return false
+            }
+        }
+        return true
     }
 
     private static let peopleTerms = [
@@ -570,6 +580,7 @@ enum SafetyTextAnalysis {
 
     /// Returns whether a simple command line is within the strict read-only shell allowlist.
     static func isSimpleReadOnlyShellCommand(_ command: String, allowlist: Set<String>) -> Bool {
+        guard !command.contains(where: \.isNewline) else { return false }
         let normalized = normalizedShell(command)
         guard !normalized.isEmpty else { return false }
         let forbiddenCharacters: [Character] = ["|", "&", ";", "<", ">", "(", ")", "`", "$", "\\"]
@@ -582,13 +593,26 @@ enum SafetyTextAnalysis {
         }
     }
 
+    private static let safeDataMIMETypes: Set<String> = ["image/png", "image/jpeg", "image/gif", "image/webp", "text/plain"]
+
     /// Whether a URL scheme executes content or embeds active markup.
     static func isDangerousURLScheme(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased() else { return false }
         if scheme == "javascript" { return true }
         if scheme == "data" {
             let mimeAndBody = normalized(url.absoluteString)
-            return mimeAndBody.hasPrefix("data:text/html") || mimeAndBody.contains("script") || mimeAndBody.contains("%3cscript")
+            guard mimeAndBody.hasPrefix("data:"), let comma = mimeAndBody.firstIndex(of: ",") else { return true }
+            let headerParts = mimeAndBody[mimeAndBody.index(mimeAndBody.startIndex, offsetBy: 5)..<comma]
+                .split(separator: ";", omittingEmptySubsequences: false)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+            guard let mime = headerParts.first, safeDataMIMETypes.contains(mime) else { return true }
+            let parametersValid = headerParts.dropFirst().allSatisfy { param in
+                param == "base64"
+                    || (param.hasPrefix("charset=") && param.count > 8
+                        && param.dropFirst(8).allSatisfy { $0.isLetter || $0.isNumber || "-._".contains($0) })
+            }
+            guard parametersValid else { return true }
+            return mimeAndBody.contains("script") || mimeAndBody.contains("%3cscript")
         }
         return false
     }
@@ -627,20 +651,51 @@ enum SafetyTextAnalysis {
         return normalizedText != text && SecretPatternMatcher.containsSecret(normalizedText)
     }
 
-    /// Whether a file URL names a common executable, installer or script.
+    /// Whether a file URL names a common executable, installer, script or active file that opens in a browser
+    /// or leads to another place.
     static func isExecutableFileURL(_ url: URL, on system: HostSystem = .current) -> Bool {
-        url.scheme?.lowercased() == "file" && isExecutable(extension: url.pathExtension, on: system)
+        guard url.scheme?.lowercased() == "file" else { return false }
+        let pathExtension = url.pathExtension.lowercased()
+        return browserActiveFileExtensions.contains(pathExtension)
+            || locationFileExtensions.contains(pathExtension)
+            || isExecutable(extension: pathExtension, on: system)
+            || system == .mac && macExecutableExtensions.contains(pathExtension)
     }
+
+    /// Local files that open in a browser or carry active markup.
+    private static let browserActiveFileExtensions: Set<String> = [
+        "html", "htm", "xhtml", "xht", "shtml", "svg", "svgz", "mht", "mhtml", "webarchive", "webarchivexml",
+    ]
+
+    /// Local files that lead to another place (shortcuts, locations and bookmarks).
+    private static let locationFileExtensions: Set<String> = [
+        "fileloc", "ftploc", "afploc", "smbloc", "nfsloc", "url", "website", "webfile",
+    ]
+
+    static let commonExecutableExtensions: Set<String> = [
+        "app", "pkg", "mpkg", "dmg", "sh", "bash", "zsh", "command", "terminal", "tool", "bin", "exe", "scpt",
+        "applescript", "jar", "workflow", "action", "shortcut", "service",
+    ]
+    static let windowsExecutableExtensions: Set<String> = [
+        "msi", "msp", "msix", "msixbundle", "appx", "appxbundle", "appinstaller", "com", "bat", "cmd", "ps1", "vbs",
+        "vbe", "js", "jse", "wsf", "hta", "scr", "pif", "cpl", "msc", "reg", "lnk",
+    ]
+    // Packages, and a program that comes in one file or in the words of a launcher.
+    static let linuxExecutableExtensions: Set<String> = [
+        "deb", "rpm", "appimage", "run", "desktop", "flatpak", "flatpakref", "flatpakrepo", "snap",
+    ]
+
+    // Applied only to `file:` URLs so `KnownApplications.runs(extension:on:)` stays unchanged on macOS.
+    private static let macExecutableExtensions: Set<String> = [
+        "webloc", "inetloc", "term", "mobileconfig", "scptd", "pl", "py", "rb", "js",
+    ]
 
     /// Whether opening a file with this extension runs it.
     static func isExecutable(extension pathExtension: String, on system: HostSystem = .current) -> Bool {
         let pathExtension = pathExtension.lowercased()
-        return ["app", "pkg", "mpkg", "dmg", "sh", "bash", "zsh", "command", "terminal", "tool", "bin", "exe", "scpt",
-                "applescript", "jar", "workflow", "action", "shortcut", "service"].contains(pathExtension)
-            || system == .windows && ["msi", "msp", "msix", "msixbundle", "appx", "appxbundle", "appinstaller", "com", "bat", "cmd", "ps1", "vbs", "vbe", "js",
-                                      "jse", "wsf", "hta", "scr", "pif", "cpl", "msc", "reg", "lnk"].contains(pathExtension)
-            // Packages, and a program that comes in one file or in the words of a launcher.
-            || system == .linux && ["deb", "rpm", "appimage", "run", "desktop", "flatpak", "flatpakref", "flatpakrepo", "snap"].contains(pathExtension)
+        return commonExecutableExtensions.contains(pathExtension)
+            || system == .windows && windowsExecutableExtensions.contains(pathExtension)
+            || system == .linux && linuxExecutableExtensions.contains(pathExtension)
     }
 
     /// Whether an http(s) URL is ordinary navigation rather than a custom external scheme.
@@ -881,4 +936,9 @@ public enum ControlCharacterPolicy {
             }
         }
     }
+}
+
+extension ActionStep {
+    /// True when the outgoing text of a typing or `setValue` step contains a line break that sends Return.
+    package var hasLineBreakInText: Bool { SafetyTextAnalysis.returnKeyCount(of: self) > 0 }
 }

@@ -58,6 +58,7 @@ public enum ProviderBuildIssueKind: String, Hashable, Codable, Sendable {
     case missingFactory
     case invalidConfiguration
     case initializationFailed
+    case secretOriginMismatch
 }
 
 /// One diagnostic entry in `ProviderBuildReport`. Never contains secret values.
@@ -143,7 +144,7 @@ public struct ProviderFactory: Sendable {
         claudeCodeConsent: ClaudeCodeRiskConsent = ClaudeCodeRiskConsent(),
         claudeCodePool: ClaudeCodeProcessPool = .shared,
         claudeCodeDiscovery: ClaudeCodeDiscovery = ClaudeCodeDiscovery(),
-        screenOutOfReach: (@Sendable () -> ScreenOutOfReach?)? = nil
+        screenOutOfReach: (@Sendable () -> ScreenOutOfReach?)?
     ) {
         self.secretStore = secretStore
         self.transport = transport
@@ -181,6 +182,8 @@ public struct ProviderFactory: Sendable {
             )
         }
 
+        await SecretOriginBinding.adopt(configuration: configuration, in: secretStore)
+        let originsByRef = SecretOriginBinding.originsByRef(in: configuration)
         var seenKeys: Set<String> = []
         for (index, entry) in configuration.providers.enumerated() {
             let path = "providers[\(index)]"
@@ -219,7 +222,18 @@ public struct ProviderFactory: Sendable {
 
             let resolvedSecret: Secret?
             do {
-                resolvedSecret = try await resolveSecret(for: entry)
+                resolvedSecret = try await resolveSecret(
+                    for: entry, adopting: entry.secretRef.flatMap { originsByRef[$0] }, in: secretStore
+                )
+            } catch SecretOriginProblem.boundToAnotherAddress {
+                issues.append(ProviderBuildIssue(
+                    providerID: reportID,
+                    type: entry.type,
+                    kind: .secretOriginMismatch,
+                    secretRef: reportRef,
+                    message: SecretOriginBinding.mismatchMessage
+                ))
+                continue
             } catch {
                 issues.append(ProviderBuildIssue(
                     providerID: reportID,
@@ -283,9 +297,10 @@ public struct ProviderFactory: Sendable {
         return ref
     }
 
-    private func resolveSecret(for entry: ConfiguredProvider) async throws -> Secret? {
-        guard let ref = entry.secretRef else { return nil }
-        return try await secretStore.secret(for: ref)
+    private func resolveSecret(
+        for entry: ConfiguredProvider, adopting origins: Set<SecretOrigin>?, in store: any SecretStore
+    ) async throws -> Secret? {
+        try await SecretOriginBinding.resolveSecret(for: entry, adopting: origins, in: store)
     }
 
     private func requiresSecret(_ entry: ConfiguredProvider) -> Bool {

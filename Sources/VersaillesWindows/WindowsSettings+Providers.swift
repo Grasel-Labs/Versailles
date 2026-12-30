@@ -286,7 +286,8 @@ extension WindowsSettings {
             secretStore: secrets,
             transport: transport,
             platformFactories: .decisions,
-            claudeCodeConsent: ClaudeCodeRiskConsent(defaults: defaults)
+            claudeCodeConsent: ClaudeCodeRiskConsent(defaults: defaults),
+            screenOutOfReach: nil
         )
         provider.issues = await factory.build(configuration: provider.configuration).issues
         let (present, problem) = await readDecisionKey(in: provider.configuration)
@@ -405,6 +406,7 @@ extension WindowsSettings {
             let code: String = switch report.failure {
             case .missingSecret: "missing_secret"
             case .secretStoreError: "secret_store_error"
+            case .keyOriginMismatch: "key_origin_mismatch"
             case .invalidConfiguration: "invalid_configuration"
             case .rejectedKey: "rejected_key"
             case .insufficientBalance: "insufficient_balance"
@@ -686,7 +688,8 @@ extension WindowsSettings {
     }
 
     private func localCheck(_ entry: ConfiguredProvider) async -> ProviderConnectionReport {
-        let factory = ProviderFactory(secretStore: secrets, transport: transport, platformFactories: .decisions)
+        let factory = ProviderFactory(secretStore: secrets, transport: transport, platformFactories: .decisions,
+                                      screenOutOfReach: nil)
         let built = await factory.build(configuration: ProvidersConfiguration(providers: [entry]))
         let ok = entry.enabled && built.issues.isEmpty
         return ProviderConnectionReport(
@@ -705,8 +708,9 @@ extension WindowsSettings {
         working.feedback = .init(tone: .plain, message: text("Testando…", "Testing…"))
         provider.mode = .edit(working)
         let tester = paid ? outside.testPaid : outside.test
+        let currentConfiguration = provider.configuration
         provider.activeTask = Task {
-            let report = await tester(entry)
+            let report = await tester(entry, currentConfiguration)
             guard !Task.isCancelled else { return }
             provider.activeTask = nil
             recordConnectionReport(report, entry: entry)
@@ -1000,6 +1004,9 @@ extension WindowsSettings {
             await recordSettingsFailure(code: "settings.save", error: error)
             return notSaved
         }
+        if key == nil {
+            await SecretOriginBinding.updateBindings(from: before, to: proposed, using: secrets)
+        }
 
         if let key {
             let uniqueRefs = Array(Set(secretRefs))
@@ -1033,6 +1040,7 @@ extension WindowsSettings {
                 await recordSettingsFailure(code: "settings.save", error: error)
                 return keyNotConfirmed
             }
+            await SecretOriginBinding.bindKey(refs: Set(uniqueRefs), in: proposed, using: secrets)
         }
 
         if key != nil, secretRefs.contains(SharedKeyService.quebraGalho.secretRef) { await quebraGalhoKeyPasted() }
@@ -1536,6 +1544,9 @@ extension WindowsSettings {
         if let issue = provider.issues.first(where: { $0.providerID == entry.id }) {
             if let problem = issue.secretAccessProblem {
                 return .status(.bad, problem.shortLabel(preferredLanguages: languages, on: .current))
+            }
+            if issue.kind == .secretOriginMismatch {
+                return .status(.bad, text("Chave de outro endereço", "Key from another address"))
             }
             if issue.kind == .missingSecret {
                 let label = entry.type == .chatGPTSubscription

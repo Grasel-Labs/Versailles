@@ -19,6 +19,8 @@ public struct StepSurroundings: Sendable, Hashable {
     /// The text in focus is a document that fills its page, and no button there sends, buys or accepts anything. Read for a line break and
     /// for the keys that change how a text looks.
     public var isInADocument = false
+    /// Whether the text box in front is a search box, as the screen around it tells (`SafetyTextAnalysis.isSearchField`).
+    public var isInASearchField: Bool?
     /// What the step deletes is in the Trash, or in another place where deleted things stay: from there nothing comes back. Nor from where there is
     /// no such place, as a USB stick on Windows.
     public var isAmongDeletedItems = false
@@ -80,6 +82,9 @@ public struct StepSurroundings: Sendable, Hashable {
         /// What goes with it and the question does not show: something attached, another field with something written in it.
         public var hasAttachment = false
         public var hasMoreFields = false
+        /// What is attached, and what the other fields hold, so that swapping one for another is a change too.
+        public var attachment: String?
+        public var moreFields: String?
 
         public init(text: String, recipient: String? = nil, publishes: Bool = false, isTypedByTheStep: Bool = false) {
             self.text = text
@@ -91,6 +96,9 @@ public struct StepSurroundings: Sendable, Hashable {
 }
 
 extension TargetContext {
+    /// Whether the field of this context is a search box, as read from the screen when the gate saw one.
+    var isInASearchField: Bool { surroundings.isInASearchField ?? SafetyTextAnalysis.isSearchField(element) }
+
     /// Takes what is around the target for true, or forgets what would let the step go. The words of a question stay either way.
     mutating func settleSurroundings(askedBy speaker: RequestSpeaker, isSuspected: Bool) {
         // The window that would say so is the one under suspicion.

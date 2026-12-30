@@ -16,6 +16,8 @@ struct SuspiciousPageGuard {
     private(set) var signals: [String] = []
     /// The score that marked it.
     private(set) var score: Double = 0
+    /// The front document's whole-tree reading ended before the end of the page.
+    private(set) var frontReadingIncomplete = false
     /// Documents whose whole-tree reading (`PageInstructionScanning`) was already taken into account.
     private var fullyRead: [ScreenDocument] = []
     private var lastScanned: ScannedObservation?
@@ -27,6 +29,7 @@ struct SuspiciousPageGuard {
         // about the page under it: the mark stays.
         guard let observation, !observation.snapshot.elements.isEmpty else { return false }
         let document = ScreenDocument(snapshot: observation.snapshot)
+        if front?.isSame(as: document) != true { frontReadingIncomplete = false }
         front = document
         if let marked {
             if marked.mayBeSame(as: document) {
@@ -59,10 +62,17 @@ struct SuspiciousPageGuard {
                         policy: SafetyPolicy = .default) -> Bool {
         guard let fullReading, let front, front.isSame(as: document) else { return false }
         if isWhole {
+            frontReadingIncomplete = false
             forgetRead(front)
             fullyRead.append(front)
         }
         return mark(front, with: fullReading, policy: policy)
+    }
+
+    /// Notes that the whole reading of `document` did not reach its end.
+    mutating func markReadingIncomplete(_ document: ScreenDocument) {
+        guard let front, front.isSame(as: document) else { return }
+        frontReadingIncomplete = true
     }
 
     /// The marked document, when it is the one in front.

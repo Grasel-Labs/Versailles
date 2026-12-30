@@ -50,8 +50,8 @@ struct Bench {
         voice = WindowsVoiceModels(root: folder.appendingPathComponent("voz", isDirectory: true), settings: suite, models: voices)
         if let saved { try store.save(ProvidersConfiguration(providers: saved)) }
         var outside = WindowsSettings.Outside(
-            test: { ProviderConnectionReport(providerID: $0.id, isSuccess: true, messagePtBR: "Funciona") },
-            testPaid: { ProviderConnectionReport(providerID: $0.id, isSuccess: true, messagePtBR: "Chamada real funciona", mayCostMoney: true, performedPaidCall: true) }
+            test: { entry, _ in ProviderConnectionReport(providerID: entry.id, isSuccess: true, messagePtBR: "Funciona") },
+            testPaid: { entry, _ in ProviderConnectionReport(providerID: entry.id, isSuccess: true, messagePtBR: "Chamada real funciona", mayCostMoney: true, performedPaidCall: true) }
         )
         outside.open = { [asked] description, section in
             let control = description.prefix { $0 != "\n" }.split(separator: "\t").dropFirst(2).map(String.init) // when there is one to go to
@@ -950,7 +950,7 @@ extension SettingsLine {
         let secrets = InMemorySecretStore()
         try await secrets.setSecret(Secret("ant-key-exemplo-5678"), for: SecretRef(name: "provider.anthropic.apiKey"))
         let bench = try Bench(saved: [.jev(), .anthropic(), .ollama(enabled: true), .lmStudio(enabled: false)], secrets: secrets) {
-            $0.test = { entry in
+            $0.test = { entry, _ in
                 entry.id.rawValue == "anthropic"
                     ? ProviderConnectionReport(providerID: entry.id, isSuccess: true, messagePtBR: "Conexão funcionando.")
                     : ProviderConnectionReport(providerID: entry.id, isSuccess: false, failure: .rejectedKey, messagePtBR: "Chave recusada.")
@@ -1500,7 +1500,7 @@ extension SettingsLine {
         try await secrets.setSecret(Secret("jev-key-exemplo-1234"), for: SecretRef(name: "provider.jev.apiKey"))
         let paidCalls = Asked()
         let bench = try Bench(saved: [.jev()], secrets: secrets) {
-            $0.testPaid = { entry in
+            $0.testPaid = { entry, _ in
                 paidCalls.note(entry.id.rawValue)
                 return ProviderConnectionReport(providerID: entry.id, isSuccess: true, messagePtBR: "Chamada real ok",
                                                 mayCostMoney: true, performedPaidCall: true)
@@ -1537,7 +1537,7 @@ extension SettingsLine {
         try await secrets.setSecret(Secret("ant-key-exemplo-5678"), for: SecretRef(name: "provider.anthropic.apiKey"))
         let provider = SlowProvider(), shown = Asked()
         let bench = try Bench(saved: [.jev(), .anthropic()], secrets: secrets) {
-            $0.test = { await provider.test($0) }
+            $0.test = { entry, _ in await provider.test(entry) }
             $0.update = { shown.note($0) }
         }
         defer { bench.end() }
