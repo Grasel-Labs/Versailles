@@ -799,6 +799,27 @@ package enum SecureFileStorage {
         return nil
     }
 
+    /// True when Foundation's error says the file or folder does not exist.
+    package static func isNotFoundError(_ error: any Error) -> Bool {
+        if let code = windowsErrorCode(of: error), code == 2 || code == 3 { return true }
+        var pending: [Any] = [error]
+        var checked = 0
+        while checked < 8, let value = pending.popLast() {
+            checked += 1
+            guard let nsError = value as? NSError else { continue }
+            if nsError.domain == NSCocoaErrorDomain,
+               nsError.code == CocoaError.Code.fileNoSuchFile.rawValue
+                || nsError.code == CocoaError.Code.fileReadNoSuchFile.rawValue {
+                return true
+            }
+            if nsError.domain == NSPOSIXErrorDomain, nsError.code == 2 { return true }
+            if let underlying = nsError.userInfo[NSUnderlyingErrorKey] {
+                pending.append(underlying)
+            }
+        }
+        return false
+    }
+
     /// True when Foundation's error hides a Win32 busy code in `NSUnderlyingErrorKey`.
     private static func isBusyFileError(_ error: Error) -> Bool {
         guard let code = windowsErrorCode(of: error) else { return false }

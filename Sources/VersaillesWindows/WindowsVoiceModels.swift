@@ -266,7 +266,7 @@ actor WindowsVoiceModels {
     }
 
     private static func removalIsPending(_ folder: URL) -> Bool {
-        FileManager.default.fileExists(atPath: folder.appendingPathComponent(removalMarker).path)
+        Self.isPresent(folder.appendingPathComponent(removalMarker))
     }
 
     /// Tries every file of the model, its index and the engine. Model and index files get ten tries; a library gets one,
@@ -277,17 +277,17 @@ actor WindowsVoiceModels {
         let libraries = Array(WindowsVoiceModel.engineParts.keys) + [WindowsVoiceModel.engine.name, WindowsVoiceModel.engine.name + ".part"]
         for name in modelAndIndex {
             let url = folder.appendingPathComponent(name)
-            for _ in 0..<10 where files.fileExists(atPath: url.path) {
+            for _ in 0..<10 where Self.isPresent(url) {
                 if (try? files.removeItem(at: url)) != nil { break }
                 try? await Task.sleep(for: .milliseconds(300))
             }
         }
-        for name in libraries where files.fileExists(atPath: folder.appendingPathComponent(name).path) {
+        for name in libraries where Self.isPresent(folder.appendingPathComponent(name)) {
             try? files.removeItem(at: folder.appendingPathComponent(name))
         }
         let leftovers = await WindowsVoiceModels.removeLeftoverStagingFolders(in: folder)
-        let leftModel = modelAndIndex.filter { files.fileExists(atPath: folder.appendingPathComponent($0).path) }
-        let leftLibraries = libraries.filter { files.fileExists(atPath: folder.appendingPathComponent($0).path) } + leftovers
+        let leftModel = modelAndIndex.filter { Self.isPresent(folder.appendingPathComponent($0)) }
+        let leftLibraries = libraries.filter { Self.isPresent(folder.appendingPathComponent($0)) } + leftovers
         // With only libraries left, the marker stays: the next opening collects them silently. With nothing left it
         // goes first, or the folder it is in would not be empty.
         if leftModel.isEmpty && leftLibraries.isEmpty { try? files.removeItem(at: folder.appendingPathComponent(removalMarker)) }
@@ -350,27 +350,26 @@ actor WindowsVoiceModels {
         for name in VoiceModelIndex.files { try? files.removeItem(at: folder.appendingPathComponent(name)) }
         for (name, sha) in WindowsVoiceModel.engineParts {
             let url = folder.appendingPathComponent(name)
-            if files.fileExists(atPath: url.path), Self.sha256(url) != sha {
+            if Self.isPresent(url), Self.sha256(url) != sha {
                 try? files.removeItem(at: url)
             }
         }
         for file in model.files {
             let url = folder.appendingPathComponent(file.name)
-            guard files.fileExists(atPath: url.path),
+            guard Self.isPresent(url),
                   Self.bytes(at: url) != file.bytes || Self.sha256(url) != file.sha256 else { continue }
-            for _ in 0..<10 where files.fileExists(atPath: url.path) {
+            for _ in 0..<10 where Self.isPresent(url) {
                 if (try? files.removeItem(at: url)) != nil { break }
                 try? await Task.sleep(for: .milliseconds(300))
             }
-            if files.fileExists(atPath: url.path) { throw Failure.removal }
+            if Self.isPresent(url) { throw Failure.removal }
         }
     }
 
     private func fetch(_ model: WindowsVoiceModel) async throws {
         guard let folder = folder(of: model) else { throw Failure.download }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let old = await Self.removeLeftoverStagingFolders(in: folder)
-        guard old.isEmpty else { throw Failure.inUse }
+        _ = await Self.removeLeftoverStagingFolders(in: folder)
         // A new download cancels the pending removal before its first byte; otherwise the next opening would erase it.
         try? FileManager.default.removeItem(at: folder.appendingPathComponent(Self.removalMarker))
         try await Self.removeMismatchedFiles(of: model, in: folder)
@@ -385,10 +384,10 @@ actor WindowsVoiceModels {
             do {
                 try await Self.installEngine(packed, in: folder)
             } catch {
-                try? await Self.removeItem(at: packed)
+                await Self.removeItem(at: packed)
                 throw error
             }
-            try await Self.removeItem(at: packed)
+            await Self.removeItem(at: packed)
         }
         done += WindowsVoiceModel.engine.bytes
         for file in model.files {
@@ -406,7 +405,7 @@ actor WindowsVoiceModels {
         let part = folder.appendingPathComponent(file.name + ".part")
         for attempt in 0..<5 {
             if attempt > 0 { try await Task.sleep(for: .seconds(2)) }
-            if Self.bytes(at: part) > file.bytes { try await Self.removeItem(at: part) }
+            if Self.bytes(at: part) > file.bytes { await Self.removeItem(at: part) }
             if Self.bytes(at: part) < file.bytes {
                 do {
                     try await Self.resume(file, at: part) {
@@ -419,7 +418,7 @@ actor WindowsVoiceModels {
             }
             guard Self.bytes(at: part) == file.bytes else { continue }
             if Self.sha256(part) == file.sha256 { return part }
-            try await Self.removeItem(at: part)
+            await Self.removeItem(at: part)
         }
         throw Failure.download
     }
