@@ -162,7 +162,7 @@ O tempo de silêncio do VAD historicamente domina o fim→ação: um silêncio d
 
 1. **Wake word rápida** (Earlybird, hop de ~80 ms) abre a sessão e mantém o `SpeechAnalyzer` preparado — o `prepare` nunca entra no caminho.
 2. **Silero VAD** (CoreML) decide atividade frame a frame; o fim de turno começa como **timer de silêncio adaptativo** (ex.: 250 ms de silêncio sustentado, encurtando para comandos curtos conhecidos).
-3. **Smart Turn** (prosódia, ~8 s de janela, opt-in) refina: se a prosódia indica continuação, o timer estica; se indica fim, corta cedo. Falha aberta para o timer (nunca trava esperando o modelo).
+3. **Detector de fim de turno** (prosódia, ~8 s de janela, opt-in) refina: se a prosódia indica continuação, o timer estica; se indica fim, corta cedo. Falha aberta para o timer (nunca trava esperando o modelo).
 4. **Decisão especulativa** aos ~50% da fala (só "é comigo?") roda em paralelo e não depende do fim de turno.
 5. Meio-duplex por construção: mic mudo durante o TTS (barge-in por evento físico — Esc×2, mouse, Option+Esc), sem depender de AEC para o caminho padrão.
 

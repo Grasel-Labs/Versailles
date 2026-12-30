@@ -66,7 +66,7 @@ retorno `nil` e o fluxo principal segue — falha de rede/parse **nunca bloqueia
 
 ## 5. Segurança e privacidade
 
-- **[FATO]** Portão de segurança em Swift, fora do modelo, que "não pode ser burlado por injeção de prompt".
+- **[FATO]** Portão de segurança em Swift, fora do modelo, que uma injeção de prompt não consegue burlar.
 - **[FATO]** Hard-blocks (recusa mesmo sem confirmação): roubo de credenciais (padrões de `dump-keychain`,
   `.ssh/id_`, `.aws/credentials`, `.kube/config`, cookies), tampering das próprias preferências, auto-interação
   com a própria UI, diálogos de segurança do macOS e esquemas de URL inseguros.

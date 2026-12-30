@@ -92,7 +92,7 @@ Confiança calibrada no `ax-choice`: faixa 0,95–1,0 acerta 95% (Jev, 51/54) e 
 - **Vídeo:** não testado (só áudio no Gemini).
 - **Confirmação de passo e portão de segurança** (duas das cinco capacidades do plano): não medidas neste bench — injeção cobre parte do gate, mas “confirmar se um passo funcionou” precisa de pares antes/depois de tela.
 - **ScreenSpot-v2 mobile/web:** só desktop (334 alvos disponíveis; amostra de 80/60 por stride determinística). Imagens fora de 280–1568 px foram convertidas para JPEG ≤1568 via `sips` (exigência da API).
-- **Armadilha de um produto parecido que estudamos:** o cliente do Jev enviava `data_base64` **com** prefixo `data:image/jpeg;base64,` — a doc oficial atual exige base64 puro, **sem** prefixo (foi a causa dos primeiros 60 HTTP 400; corrigido e reexecutado). Quem portar precisava remover o prefixo.
+- **Armadilha de um produto parecido que estudamos:** o cliente do Jev enviava `data_base64` **com** prefixo `data:image/jpeg;base64,` — a doc oficial atual exige base64 puro, **sem** prefixo (foi a causa dos primeiros 60 HTTP 400; corrigido e reexecutado). Quem portar precisa remover o prefixo.
 - Datasets de voz/injeção são sintéticos e autorais (pt-BR + EN); a calibração deve ser revalidada com fala real ruidosa.
 - **Variante com screenshot (`ax-screenshot`):** 13 dos 15 casos usam rótulos posicionais genéricos ("search/address text field") escritos sem olhar caso a caso para cada imagem — por isso o número (46,7%) mede mais a dificuldade do formato do que a precisão de visão dos modelos. Vale só como sinal de que pixels ≠ caminho AX.
 
