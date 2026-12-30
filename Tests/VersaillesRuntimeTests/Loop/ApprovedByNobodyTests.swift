@@ -214,11 +214,32 @@ struct ApprovedByNobodyTests {
         let turn = await bench.ask()
         #expect(await silencing.waitUntilEntered())
         bench.time.advance(by: .seconds(1))
+        await bench.isHeard()
         var words = bench.said(Self.yes, .openMicrophone, conversation: nil)
         words.wordTimes = [bench.now, bench.now + 400_000_000]
         bench.time.advance(by: .milliseconds(500))
         await silencing.open()
         await bench.isQuiet()
+        bench.time.advance(by: .milliseconds(200))
+        await stays(bench, "", hearing: words)
+        await bench.end(turn)
+    }
+
+    @Test("a quiet reading held from before the sound stopped does not approve a yes said over it")
+    func heldQuietReading() async {
+        let bench = Bench([Self.deletes]), reading = LoopLatch()
+        bench.measure.value = nil
+        bench.playback.play(true)
+        let turn = await bench.ask()
+        bench.playback.holdNextRead(on: reading)
+        #expect(await reading.waitUntilEntered())
+        bench.time.advance(by: .seconds(1))
+        await bench.isHeard(times: 1)
+        var words = bench.said(Self.yes, .openMicrophone, conversation: nil)
+        words.wordTimes = [bench.now, bench.now + 400_000_000]
+        bench.time.advance(by: .milliseconds(500))
+        bench.playback.play(false)
+        await reading.open()
         bench.time.advance(by: .milliseconds(200))
         await stays(bench, "", hearing: words)
         await bench.end(turn)

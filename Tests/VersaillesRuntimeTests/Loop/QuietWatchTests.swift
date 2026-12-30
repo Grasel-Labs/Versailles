@@ -62,6 +62,33 @@ struct QuietWatchTests {
         #expect(await watch.during(Self.said(reading, by: time)).sound == sound)
     }
 
+    @Test("a quiet reading requested before the sound stopped does not hide the speech where time does not leap")
+    func lateQuietReadingWhereTimeDoesNotLeap() async {
+        let time = ManualTimeSource(), playback = Playback(), held = LoopLatch(), once = Box(true)
+        let watch = QuietWatch(playback, longestLook: .seconds(60), clock: time.source)
+        await watch.look()
+        time.advance(by: .milliseconds(500))
+        playback.takes {
+            if once.value {
+                once.value = false
+                await held.enterAndWait()
+            }
+        }
+        let late = Task { await watch.look() }
+        #expect(await held.waitUntilEntered())
+        let began = time.source.now() + .seconds(1)
+        time.advance(by: .seconds(1))
+        let span = SpeechSpan(began: began, end: began + .milliseconds(400))
+        time.advance(by: .milliseconds(500))
+        playback.stop()
+        await held.open()
+        await late.value
+        await watch.look()
+        time.advance(by: .milliseconds(200))
+        #expect(await watch.during(span).sound == .unseen)
+        await watch.end()
+    }
+
     @Test("what began to play after the last word says nothing of an answer that comes late", arguments: [
         (Duration.milliseconds(1_380), AnswerGate.Sign.no), (.zero, .yes),
     ])

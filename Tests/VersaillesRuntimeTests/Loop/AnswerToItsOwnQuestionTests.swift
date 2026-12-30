@@ -12,14 +12,22 @@ struct AnswerToItsOwnQuestionTests {
     final class Playback: MediaPlaybackProbing, @unchecked Sendable {
         private let lock = NSLock()
         private var sound: Bool? = false, call: Bool? = false, heard = 0, asked = 0, calls = 0
+        private var heldRead: LoopLatch?
         func play(_ sound: Bool?, call: Bool? = false) { lock.withLock { (self.sound, self.call) = (sound, call) } }
+        /// The next reading of the sound waits for `latch` before answering, as a slow probe would.
+        func holdNextRead(on latch: LoopLatch) { lock.withLock { heldRead = latch } }
         /// How many looks found sound.
         var timesHeard: Int { lock.withLock { heard } }
         var timesAsked: Int { lock.withLock { asked } }
         func isAudioPlaying() async -> Bool? { lock.withLock { sound } }
         func isAnySoundPlaying() async -> Bool? {
-            lock.withLock {
+            let latch = lock.withLock { () -> LoopLatch? in
                 asked += 1
+                defer { heldRead = nil }
+                return heldRead
+            }
+            await latch?.enterAndWait()
+            return lock.withLock {
                 if sound != false { heard += 1 }
                 return sound
             }
@@ -130,10 +138,26 @@ struct AnswerToItsOwnQuestionTests {
             return said
         }
 
-        /// The watch over the sound found it playing.
-        func isHeard() async {
+        /// The watch over the sound found it playing at least `times` more times.
+        func isHeard(times: Int = 2) async {
             let before = playback.timesHeard
-            #expect(await waitUntil { playback.timesHeard > before + 1 })
+            #expect(await waitUntil { playback.timesHeard >= before + times })
+        }
+
+        /// The watch of the pending question. Reached through the session's private state so the test can wait for its
+        /// readings to be recorded before the clock moves.
+        private var soundWatch: QuietWatch? {
+            func unwrapped(_ value: Any) -> Any? {
+                let mirror = Mirror(reflecting: value)
+                guard mirror.displayStyle == .optional else { return value }
+                guard let wrapped = mirror.children.first else { return nil }
+                return unwrapped(wrapped.value)
+            }
+            guard let pending = Mirror(reflecting: coordinator).children.first(where: { $0.label == "pendingConfirmation" })?.value,
+                  let confirmation = unwrapped(pending),
+                  let quiet = Mirror(reflecting: confirmation).children.first(where: { $0.label == "quiet" })?.value,
+                  let watch = unwrapped(quiet) else { return nil }
+            return watch as? QuietWatch
         }
 
         /// The sound is over, and the look that found it last is too.
@@ -141,6 +165,8 @@ struct AnswerToItsOwnQuestionTests {
             playback.play(false)
             let before = playback.timesAsked
             #expect(await waitUntil { playback.timesAsked > before + 1 })
+            // Wait for every reading asked before the clock moved to be recorded, and take one more now.
+            await soundWatch?.look()
         }
 
         func runs(_ count: Int = 1) async -> Bool { await waitUntil { await executor.executedSteps.count == count } }
