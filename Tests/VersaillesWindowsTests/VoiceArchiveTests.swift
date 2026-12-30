@@ -309,6 +309,25 @@ import WinSDK
         #expect(WindowsVoiceModels.isPresent(packed))
     }
 
+    @Test func installReplacesAFolderUnderALibraryName() async throws {
+        let files = FileManager.default
+        let folder = try makeFolder()
+        defer { try? files.removeItem(at: folder) }
+        let packed = try writePacked(folder)
+        let library = folder.appendingPathComponent("onnxruntime.dll", isDirectory: true)
+        try files.createDirectory(at: library, withIntermediateDirectories: false)
+        try Data("old".utf8).write(to: library.appendingPathComponent("inside"))
+        let waits = Locked<[Int]>([])
+
+        try await WindowsVoiceModels.installEngine(packed, in: folder, parts: tinyParts, sleep: { milliseconds in
+            waits.update { $0.append(milliseconds) }
+        })
+
+        #expect(waits.value.isEmpty)
+        #expect(WindowsVoiceModels.isRegularFile(library))
+        #expect(WindowsVoiceModels.sha256(library) == tinyParts["onnxruntime.dll"])
+    }
+
     @Test func movingWaitsWhileItsSourceIsHeld() async throws {
         let files = FileManager.default
         let folder = try makeFolder()

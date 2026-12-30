@@ -101,6 +101,14 @@ extension WindowsVoiceModels {
         windowsAttributes(of: url) != DWORD(0xFFFF_FFFF)
     }
 
+    /// True when `url` is a regular file, not a folder or a shortcut, checked without opening it.
+    static func isRegularFile(_ url: URL) -> Bool {
+        let attributes = windowsAttributes(of: url)
+        guard attributes != DWORD(0xFFFF_FFFF) else { return false }
+        // 0x10 is a directory and 0x400 a reparse point: a junction, a symbolic link, and the like.
+        return attributes & DWORD(0x10) == 0 && attributes & DWORD(0x400) == 0
+    }
+
     /// A folder the app itself makes for staging: a real folder, not a shortcut, whose whole name is a UUID.
     private static func isStagingLeftover(_ url: URL) -> Bool {
         guard UUID(uuidString: url.lastPathComponent) != nil else { return false }

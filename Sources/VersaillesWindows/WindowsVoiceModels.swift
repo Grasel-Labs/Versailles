@@ -358,6 +358,7 @@ actor WindowsVoiceModels {
         for attempt in 0...waits.count {
             if attempt > 0 { sleep(waits[attempt - 1]) }
             guard Self.isPresent(url) else { return .absent }
+            guard Self.isRegularFile(url) else { return .differs }
             if let bytes {
                 guard let actual = Self.readableSize(at: url) else { continue }
                 if actual != bytes { return .differs }
