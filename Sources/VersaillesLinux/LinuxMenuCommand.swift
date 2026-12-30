@@ -4,6 +4,50 @@ import VersaillesCore
 import VersaillesPlatform
 import VersaillesRuntime
 
+/// The last windows put in place on Linux, shared by every command of the session as on the Mac and Windows.
+final class LinuxPlacedWindowLog: Sendable {
+    static let shared = LinuxPlacedWindowLog()
+    private struct Entry: Sendable {
+        var app: AppRef
+        var frame: Rect?
+        var place: WindowPlace?
+        var at: DispatchTime
+    }
+    private let entries = Mutex<[Entry]>([])
+    private let now: @Sendable () -> DispatchTime
+    private static let maxAge: TimeInterval = 180
+    private static let maxAgeNanoseconds = UInt64(maxAge * 1_000_000_000)
+
+    init(now: @escaping @Sendable () -> DispatchTime = { DispatchTime.now() }) {
+        self.now = now
+    }
+
+    func record(_ app: AppRef, frame: Rect? = nil, place: WindowPlace? = nil) {
+        entries.withLock { list in
+            let current = now()
+            list = list.filter { Self.isRecent($0.at, now: current) }
+            list.removeAll { $0.app.pid == app.pid }
+            list.append(Entry(app: app, frame: frame, place: place, at: current))
+            if list.count > 6 { list.removeFirst(list.count - 6) }
+        }
+    }
+
+    func recent() -> [RecentlyPlacedWindow] {
+        entries.withLock { list in
+            let current = now()
+            return list.filter { Self.isRecent($0.at, now: current) }
+                .reversed().map { RecentlyPlacedWindow(app: $0.app, frame: $0.frame, place: $0.place) }
+        }
+    }
+
+    private static func isRecent(_ at: DispatchTime, now: DispatchTime) -> Bool {
+        let (age, underflow) = now.uptimeNanoseconds.subtractingReportingOverflow(at.uptimeNanoseconds)
+        return underflow || age < maxAgeNanoseconds
+    }
+
+    func hasRecentPair() -> Bool { WindowSwapPlanner.hasRecentPair(recent()) }
+}
+
 /// What the Window menu does on the Mac for the window in front: the shell does it here, for any program. As keys, F11 is a
 /// switch that could enter instead of leaving, Esc takes few programs out of full screen, and the ones that tile a window may be turned
 /// off, or be an arrow typed in it while the shortcut is held.
@@ -13,21 +57,10 @@ final class LinuxWindowCommand: MenuCommandPressing {
     /// Why the last placement failed, for the router to say it as it happened: a window that fitted and ran out of time is
     /// not one that refused.
     private let failure = Mutex<WindowPlacementFailure?>(nil)
-    /// The windows put in place in the last few minutes, newest last, for a swap that names none of the two.
-    private let recent = Mutex<[(app: AppRef, at: DispatchTime)]>([])
+    private let recentLog: LinuxPlacedWindowLog
 
-    init(shell: GnomeShell = GnomeShell(), placed: PlacedWindows = .shared) { (self.shell, self.placed) = (shell, placed) }
-
-    private static let recentAge: TimeInterval = 180
-
-    private func recordPlacement(_ app: AppRef) {
-        recent.withLock { list in
-            let now = DispatchTime.now()
-            list = list.filter { now.uptimeNanoseconds - $0.at.uptimeNanoseconds < UInt64(Self.recentAge * 1_000_000_000) }
-            list.removeAll { $0.app.pid == app.pid }
-            list.append((app, now))
-            if list.count > 6 { list.removeFirst(list.count - 6) }
-        }
+    init(shell: GnomeShell = GnomeShell(), placed: PlacedWindows = .shared, recentLog: LinuxPlacedWindowLog = .shared) {
+        (self.shell, self.placed, self.recentLog) = (shell, placed, recentLog)
     }
 
     private struct SwapMove: Encodable, Sendable { var id: UInt64, to: [Double], place: [Double] }
@@ -115,7 +148,7 @@ final class LinuxWindowCommand: MenuCommandPressing {
                 return .notPressed
             }
             placed.wasPlaced(front.id, on: part)
-            recordPlacement(app)
+            recentLog.record(app, frame: nil, place: place)
         } catch let reason as ScreenOutOfReach {
             throw reason
         } catch {
@@ -155,13 +188,9 @@ final class LinuxWindowCommand: MenuCommandPressing {
         }
     }
 
-    func recentlyPlacedWindows() async -> [RecentlyPlacedWindow] {
-        let now = DispatchTime.now()
-        return recent.withLock { list in
-            list.filter { now.uptimeNanoseconds - $0.at.uptimeNanoseconds < UInt64(Self.recentAge * 1_000_000_000) }
-                .reversed().map { RecentlyPlacedWindow(app: $0.app, frame: nil) }
-        }
-    }
+    func recentlyPlacedWindows() async -> [RecentlyPlacedWindow] { recentLog.recent() }
+
+    func hasRecentPair() -> Bool { recentLog.hasRecentPair() }
 
     func performWindowMoves(_ moves: [WindowMove]) async -> WindowMoveOutcome {
         guard !moves.isEmpty else { return .notEnoughWindows }
@@ -172,7 +201,7 @@ final class LinuxWindowCommand: MenuCommandPressing {
             let answer = try await shell.call("Swap", call, as: SwapAnswer.self)
             switch answer {
             case .done:
-                for move in moves { recordPlacement(move.app) }
+                for move in moves { recentLog.record(move.app, frame: nil, place: move.place) }
                 return .done(undo: moves.map { WindowRestore(id: $0.id, app: $0.app, frame: $0.from, area: $0.area) })
             case .taken: return .taken
             case .refused: return .refused(app: moves[0].app)

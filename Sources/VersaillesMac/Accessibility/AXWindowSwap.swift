@@ -12,11 +12,12 @@ final class PlacedWindowLog: Sendable {
     private struct Entry: Sendable {
         var app: AppRef
         var frame: Rect?
+        var place: WindowPlace?
         var at: ContinuousClock.Instant
     }
     private let entries = OSAllocatedUnfairLock<[Entry]>(initialState: [])
 
-    func record(_ app: AppRef, frame: Rect?) {
+    func record(_ app: AppRef, frame: Rect?, place: WindowPlace? = nil) {
         entries.withLock { list in
             let now = ContinuousClock.now
             list = list.filter { $0.at.duration(to: now) < Self.maxAge }
@@ -25,7 +26,7 @@ final class PlacedWindowLog: Sendable {
                 guard let old = entry.frame, let new = frame else { return true }
                 return Self.close(old, new, within: 24)
             }
-            list.append(Entry(app: app, frame: frame, at: now))
+            list.append(Entry(app: app, frame: frame, place: place, at: now))
             if list.count > 6 { list.removeFirst(list.count - 6) }
         }
     }
@@ -33,9 +34,13 @@ final class PlacedWindowLog: Sendable {
     func recent() -> [RecentlyPlacedWindow] {
         entries.withLock { list in
             let now = ContinuousClock.now
-            return list.filter { $0.at.duration(to: now) < Self.maxAge }.reversed().map { RecentlyPlacedWindow(app: $0.app, frame: $0.frame) }
+            return list.filter { $0.at.duration(to: now) < Self.maxAge }.reversed().map {
+                RecentlyPlacedWindow(app: $0.app, frame: $0.frame, place: $0.place)
+            }
         }
     }
+
+    func hasRecentPair() -> Bool { WindowSwapPlanner.hasRecentPair(recent()) }
 
     private static func close(_ one: Rect, _ other: Rect, within tolerance: Double) -> Bool {
         abs(one.minX - other.minX) <= tolerance && abs(one.minY - other.minY) <= tolerance
@@ -83,6 +88,7 @@ extension AXMenuCommand {
     }
 
     public func recentlyPlacedWindows() async -> [RecentlyPlacedWindow] { PlacedWindowLog.shared.recent() }
+    public func hasRecentPair() -> Bool { PlacedWindowLog.shared.hasRecentPair() }
 
     public func performWindowMoves(_ moves: [WindowMove]) async -> WindowMoveOutcome {
         guard AXIsProcessTrusted(), !moves.isEmpty else { return moves.isEmpty ? .notEnoughWindows : .blocked(app: moves[0].app, why: .system) }
@@ -203,7 +209,7 @@ extension AXMenuCommand {
             }
             if allDone {
                 for entry in windows where !entry.move.app.name.isEmpty {
-                    PlacedWindowLog.shared.record(entry.move.app, frame: entry.window.frame)
+                    PlacedWindowLog.shared.record(entry.move.app, frame: entry.window.frame, place: entry.move.place)
                 }
                 return .done(undo: originals)
             }

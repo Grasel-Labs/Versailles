@@ -101,6 +101,9 @@ public protocol MenuCommandPressing: Sendable {
     /// The last windows this application placed, newest first, kept only for a few minutes (`RecentlyPlacedWindow`).
     func recentlyPlacedWindows() async -> [RecentlyPlacedWindow]
 
+    /// Synchronous snapshot of whether the last two placed windows form a pair, for routing that cannot wait.
+    func hasRecentPair() -> Bool
+
     /// Moves the windows of a swap together, before waiting for them: each to `to`, and one that refuses that size keeps its own and
     /// leans on `place`. Nothing is moved when a window cannot move. `undo` returns where each one was.
     func performWindowMoves(_ moves: [WindowMove]) async -> WindowMoveOutcome
@@ -110,6 +113,9 @@ public protocol MenuCommandPressing: Sendable {
 }
 
 extension MenuCommandPressing {
+    /// Platforms override this with their own log.
+    public func hasRecentPair() -> Bool { false }
+
     public func pressMenuItem(
         titledAnyOf titles: [String], inSubmenuTitledAnyOf submenus: [String], in app: AppRef, timeout: Duration
     ) async -> MenuCommandOutcome { .notPressed }

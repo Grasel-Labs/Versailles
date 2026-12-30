@@ -8,13 +8,20 @@ import VersaillesCore
 /// go on to whoever reads the screen.
 enum WindowRequest {
     /// Each application comes to the front, and there the system does the rest (`CommonCommand`). Nil for any other request.
-    static func actions(for request: String, front: AppRef?, applications: CitedApplicationFinder, on system: HostSystem = .current) -> [Action]? {
+    /// `hasRecentPair`: true when the app just placed two distinct windows, so a damaged or cut place ending still swaps them.
+    static func actions(for request: String, front: AppRef?, applications: CitedApplicationFinder, on system: HostSystem = .current,
+                        hasRecentPair: Bool = false) -> [Action]? {
         guard !FastPathEngine.isQuoted(request) else { return nil }
         let words = Reader(request, system, front)
-        if let (head, swap) = words.trailingSwap(applications) {
+        if let (head, swap) = words.trailingSwap(applications, hasRecentPair: hasRecentPair) {
             guard let head else { return [.swapWindows(swap)] }
             guard let first = actions(for: head, front: front, applications: applications, on: system) else { return nil }
             return first + [.swapWindows(swap)]
+        }
+        if !hasRecentPair, let (head, swap) = words.trailingSwap(applications, hasRecentPair: true), let head,
+           let placed = actions(for: head, front: front, applications: applications, on: system),
+           placesTwoWindows(placed, front: front) {
+            return placed + [.swapWindows(swap)]
         }
         guard words.mayBeAboutWindows,
               let orders = words.hides(applications) ?? words.standsSideBySide(applications) ?? words.places(applications) else { return nil }
@@ -24,6 +31,30 @@ enum WindowRequest {
             front = application.bundleID
             return [.openApplication(name: application.displayName), .press(order.keys)]
         }
+    }
+
+    /// Whether `actions` place two distinct windows, as in "abre o Safari na esquerda, o Notas na direita".
+    private static func placesTwoWindows(_ actions: [Action], front: AppRef?) -> Bool {
+        var current = front?.bundleID?.lowercased() ?? front.map { TextNormalizer.normalize($0.name) } ?? "front"
+        var placed: Set<String> = []
+        for action in actions {
+            switch action {
+            case let .openApplication(name):
+                current = TextNormalizer.normalize(name)
+            case let .press(combo) where WindowPlace(combo) != nil:
+                placed.insert(current)
+            default:
+                break
+            }
+        }
+        return placed.count >= 2
+    }
+
+    /// Whether `request` might be a short or misheard swap of two recently placed windows ("troca eles de possalo",
+    /// "troca os dois"), so the router checks `recentlyPlacedWindows()` before giving up on a local swap.
+    static func mayBeRecentSwap(_ request: String) -> Bool {
+        guard !FastPathEngine.isQuoted(request) else { return false }
+        return Reader(request, .current, nil).mayBeRecentSwap
     }
 
     /// Whether all that `request` asks is where the window of `app` goes, with it in front.
@@ -93,18 +124,39 @@ enum WindowRequest {
             WindowPlace.mayBeSaid(in: plain) || plain.contains(where: hiding.contains) || sideBySideEnding != nil || theOtherSide != nil || asksToSplit
         }
 
+        var mayBeRecentSwap: Bool {
+            let trimmed = Self.trimmedCourtesy(plain, written: written, marked: isMarked).words
+            if Self.isRecentSwapClause(trimmed) { return true }
+            guard plain.count > 1 else { return false }
+            for start in 1..<plain.count {
+                let before = plain[start - 1]
+                guard courtesy.contains(before) || isMarked[start - 1] || [",", "e", "and"].contains(written[start - 1].lowercased()) else { continue }
+                let tail = Self.trimmedCourtesy(Array(plain[start...]), written: Array(written[start...]), marked: Array(isMarked[start...])).words
+                if Self.isRecentSwapClause(tail) { return true }
+            }
+            return false
+        }
+
+        private static func isRecentSwapClause(_ words: [String]) -> Bool {
+            guard words.count >= 2, swapVerbs.contains(words[0]), words[0] != "switch" else { return false }
+            let rest = Array(words.dropFirst())
+            if isBareRecentPair(rest) { return true }
+            guard rest.count >= 3, rest[rest.count - 2] == "de", isNearSwapPlace(rest[rest.count - 1]) else { return false }
+            return isFuzzySwapObject(Array(rest.dropLast(2)))
+        }
+
         /// A swap said alone, or at the end of a request that already placed or opened windows. `head`: what comes before
         /// it, as written; nil when the whole request is only the swap.
-        func trailingSwap(_ applications: CitedApplicationFinder) -> (head: String?, swap: WindowSwap)? {
+        func trailingSwap(_ applications: CitedApplicationFinder, hasRecentPair: Bool = false) -> (head: String?, swap: WindowSwap)? {
             let trimmed = Self.trimmedCourtesy(plain, written: written, marked: isMarked)
-            if let swap = swapClause(trimmed.words, trimmed.written, applications) { return (nil, swap) }
+            if let swap = swapClause(trimmed.words, trimmed.written, applications, hasRecentPair: hasRecentPair) { return (nil, swap) }
             guard plain.count > 1 else { return nil }
             for start in 1..<plain.count {
                 let before = plain[start - 1]
                 let marked = isMarked[start - 1]
                 guard courtesy.contains(before) || marked || [",", "e", "and"].contains(written[start - 1].lowercased()) else { continue }
                 let tail = Self.trimmedCourtesy(Array(plain[start...]), written: Array(written[start...]), marked: Array(isMarked[start...]))
-                guard let swap = swapClause(tail.words, tail.written, applications) else { continue }
+                guard let swap = swapClause(tail.words, tail.written, applications, hasRecentPair: hasRecentPair) else { continue }
                 // The marks of the words before it are kept, so the orders before the swap read apart as they were said.
                 var headWords = (0..<start).map { written[$0] + (isMarked[$0] ? "," : "") }
                 while let last = headWords.last {
@@ -126,7 +178,8 @@ enum WindowRequest {
         }
 
         /// Whether the words say to swap two windows, and which two. Nil for anything else ("troca de aba", "troca a música").
-        private func swapClause(_ words: [String], _ written: [String], _ applications: CitedApplicationFinder) -> WindowSwap? {
+        private func swapClause(_ words: [String], _ written: [String], _ applications: CitedApplicationFinder,
+                                hasRecentPair: Bool = false) -> WindowSwap? {
             guard !words.isEmpty else { return nil }
             // "Põe um no lugar do outro": the placing verb with the pair said whole.
             if WindowRequest.placing.contains(words[0]) || moves(words[0]) {
@@ -153,10 +206,20 @@ enum WindowRequest {
                 endingLength = ending.count
                 break
             }
+            // Right after the app placed two windows, accept a damaged or cut spelling of "posição", "lugar" or "lado".
+            if endingLength == nil, hasRecentPair, verb != "switch", rest.count >= 3,
+               rest[rest.count - 2] == "de", Self.isNearSwapPlace(rest[rest.count - 1]),
+               Self.isFuzzySwapObject(Array(rest.dropLast(2))) {
+                return WindowSwap()
+            }
             let head = endingLength.map { Array(rest.dropLast($0)) } ?? rest
             let stripped = Array(head.drop { articles.contains($0) || ["two", "duas", "dois", "2"].contains($0) })
             let core = stripped.filter { !articles.contains($0) && !Self.swapFillers.contains($0) }
-            if core.isEmpty { return endingLength != nil ? WindowSwap() : nil }
+            if core.isEmpty {
+                if endingLength != nil { return WindowSwap() }
+                if hasRecentPair, verb != "switch", Self.isBareRecentPair(head) { return WindowSwap() }
+                return nil
+            }
             // Pronouns, windows and positions: "inverte eles", "swap the windows", "inverte as posições".
             if core.allSatisfy({ Self.pronouns.contains($0) || Self.windowObjects.contains($0) || Self.soloSwapObjects.contains($0) }) {
                 if core.contains(where: Self.soloSwapObjects.contains) { return WindowSwap() }
@@ -250,6 +313,35 @@ enum WindowRequest {
             ["um", "pelo", "outro"], ["uma", "pela", "outra"], ["one", "with", "the", "other"], ["each", "other"],
         ]
         private static let swapConnectors: Set<String> = ["e", "com", "and", "with"]
+        private static let fuzzySwapObjects: Set<String> = ["eles", "elas", "janelas", "dois", "duas", "2"]
+        private static let barePairCounts: Set<String> = ["dois", "duas", "two", "2"]
+        private static let swapPlaceTargets: [String] = ["posicao", "posicoes", "lugar", "lugares", "lado", "lados"]
+
+        private static func isBareRecentPair(_ words: [String]) -> Bool {
+            words.allSatisfy { articles.contains($0) || barePairCounts.contains($0) }
+                && words.contains(where: barePairCounts.contains)
+        }
+
+        private static func isFuzzySwapObject(_ words: [String]) -> Bool {
+            !words.isEmpty
+                && words.allSatisfy { articles.contains($0) || fuzzySwapObjects.contains($0) }
+                && words.contains(where: fuzzySwapObjects.contains)
+        }
+
+        /// Common words that start like "posição" but are not it.
+        private static let commonPosWords: Set<String> = [
+            "posto", "posse", "pose", "postos", "poses", "positivo", "poste", "posts",
+        ]
+        private static let nearSwapPlaceTargets: [String] = ["posicao", "posicoes"]
+
+        /// The exact place word or its cut start of 3+ letters ("lugar", "lado", "Pos"); the sound distance is
+        /// only for "posição"/"posições" and only from a word that starts like it and is not a common one.
+        private static func isNearSwapPlace(_ word: String) -> Bool {
+            guard word.count >= 3 else { return false }
+            if swapPlaceTargets.contains(where: { $0.hasPrefix(word) }) { return true }
+            guard word.hasPrefix("pos"), !commonPosWords.contains(word) else { return false }
+            return nearSwapPlaceTargets.contains { WordSounds.distance(word, $0) <= 0.35 }
+        }
 
         /// The order of a verb heard as the first person ("coloco", "boto"), next to a place of the window.
         private static let misheardPlacing: [String: String] = [

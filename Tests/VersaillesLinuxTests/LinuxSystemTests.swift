@@ -297,7 +297,7 @@ struct LinuxSystemTests {
             }
         }
         let app = AppRef(bundleID: "org.gnome.Ptyxis", name: "Terminal", pid: pid)
-        let command = LinuxWindowCommand(shell: GnomeShell(bus: gnome.way))
+        let command = LinuxWindowCommand(shell: GnomeShell(bus: gnome.way), recentLog: LinuxPlacedWindowLog())
         let done = try await command.pressMenuItem(titledAnyOf: [title], inSubmenuTitledAnyOf: [], in: app, timeout: .seconds(1))
         #expect(done == outcome)
         #expect(await command.lastPlacementFailure() == failure)
@@ -416,7 +416,7 @@ struct LinuxSystemTests {
         // Both on the real clock, and both far from what a busy computer takes: the window is watched for longer than any change takes to be
         // told (12 s were measured), and it rests for much longer than the 20 ms between two changes in a row, however late they come.
         let placed = PlacedWindows(limit: .seconds(20), rest: .seconds(1)), shell = GnomeShell(bus: gnome.way)
-        let command = LinuxWindowCommand(shell: shell, placed: placed), app = AppRef(bundleID: nil, name: "Terminal", pid: 40)
+        let command = LinuxWindowCommand(shell: shell, placed: placed, recentLog: LinuxPlacedWindowLog()), app = AppRef(bundleID: nil, name: "Terminal", pid: 40)
         @Sendable func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds / 1000 }
         func told(_ id: Int = 7) {
             gnome.tell("window", #"{"change":"changed","id":\#(id),"window":\#(desktop.state.withLock { Desktop.describe(id, $0) })}"#, lasts: .seconds(5))
@@ -510,7 +510,7 @@ struct LinuxSystemTests {
                 }
             }
             let app = AppRef(bundleID: bundle, name: "App", pid: 40)
-            let done = try await LinuxWindowCommand(shell: GnomeShell(bus: gnome.way)).pressMenuItem(
+            let done = try await LinuxWindowCommand(shell: GnomeShell(bus: gnome.way), recentLog: LinuxPlacedWindowLog()).pressMenuItem(
                 titledAnyOf: ["Left"], inSubmenuTitledAnyOf: [], in: app, timeout: .seconds(1))
             #expect(done == .pressed)
             let asked = gnome.everythingAsked.last?.arguments ?? ""

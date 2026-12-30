@@ -500,7 +500,7 @@ extension AXMenuCommand {
                     let isThere = AXWindowMover.move(window, to: place, in: area, watch: watch, pause: { usleep(10_000) })
                     if isThere == true {
                         request.moved.withLock { $0 = window }
-                        PlacedWindowLog.shared.record(app, frame: window.frame)
+                        PlacedWindowLog.shared.record(app, frame: window.frame, place: place)
                     }
                     continuation.resume(returning: isThere)
                 }

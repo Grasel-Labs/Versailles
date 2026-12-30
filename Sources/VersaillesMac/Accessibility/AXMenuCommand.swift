@@ -36,7 +36,8 @@ public struct AXMenuCommand: MenuCommandPressing {
         let seconds = Double(timeout.components.seconds) + Double(timeout.components.attoseconds) / 1e18
         let outcome = await press(titles, submenus: submenus, in: app, seconds: max(0.01, min(1, seconds)))
         if outcome == .pressed, submenus.contains(where: WindowPlace.menuTitles.contains) {
-            PlacedWindowLog.shared.record(app, frame: nil)
+            let place = WindowPlace.allCases.first { !Set($0.itemTitles).isDisjoint(with: titles) }
+            PlacedWindowLog.shared.record(app, frame: nil, place: place)
         }
         return outcome
     }

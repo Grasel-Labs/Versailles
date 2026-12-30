@@ -46,15 +46,17 @@ public struct SwappableWindow: Hashable, Sendable {
     }
 }
 
-/// A window the application placed recently, for a swap that names none of the two. `frame`: nil when only the
-/// application was kept; the frontmost visible window of that application matches it.
+/// A window the application placed recently, for a swap that names none of the two. `frame`: nil when the platform
+/// kept no frame; `place`: the place asked, when the platform kept it, so two placements at the same place overlap.
 public struct RecentlyPlacedWindow: Hashable, Sendable {
     public var app: AppRef
     public var frame: Rect?
+    public var place: WindowPlace?
 
-    public init(app: AppRef, frame: Rect? = nil) {
+    public init(app: AppRef, frame: Rect? = nil, place: WindowPlace? = nil) {
         self.app = app
         self.frame = frame
+        self.place = place
     }
 }
 

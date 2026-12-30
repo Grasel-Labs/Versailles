@@ -371,10 +371,17 @@ struct WindowRequestTests {
     @Test("A swap inside a request that placed windows comes after them", arguments: [
         ("abre o Lumora na esquerda, o Cartas na direita e troca eles",
          [left, "open \"Cartas\"", right, "swap-windows"]),
+        ("abre o Lumora na esquerda, o Cartas na direita e troca eles de possalo",
+         [left, "open \"Cartas\"", right, "swap-windows"]),
         ("put Lumora on the left and Cartas on the right, then swap them",
          [left, "open \"Cartas\"", right, "swap-windows"]),
     ])
     func swapInsideARequest(_ request: String, _ expected: [String]) { #expect(lines(request) == expected) }
+
+    @Test("A misheard swap after a request that places only one window is not a swap")
+    func misheardSwapNeedsTwoPlacedWindowsInTheSameRequest() {
+        #expect(lines("abre o Lumora na esquerda e troca eles de possalo") == nil)
+    }
 
     @Test("What is not a swap of windows goes to whoever reads the screen or stays as it was", arguments: [
         "troca de aba", "troca de app", "troca a música", "troca essa palavra por outra", "troca a imagem de lugar",

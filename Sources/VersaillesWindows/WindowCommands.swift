@@ -41,7 +41,7 @@ extension WindowsApplicationController {
             false
         }
         guard isDone else { throw VersaillesError.providerUnavailable("The window of \(application.name) did not do it: \(command.rawValue)") }
-        if WindowPlace(command) != nil { PlacedWindowLogWindows.shared.record(application, frame: nil) }
+        if let place = WindowPlace(command) { PlacedWindowLogWindows.shared.record(application, frame: nil, place: place) }
     }
 
     /// As the close button of each of its windows. One that was just launched may have none yet.

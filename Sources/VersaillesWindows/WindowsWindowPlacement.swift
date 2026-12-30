@@ -170,7 +170,9 @@ enum WindowsWindowPlacement {
                 }
             }
             if allDone {
-                for entry in entries { PlacedWindowLogWindows.shared.record(entry.move.app, frame: visibleFrame(of: entry.window)) }
+                for entry in entries {
+                    PlacedWindowLogWindows.shared.record(entry.move.app, frame: visibleFrame(of: entry.window), place: entry.move.place)
+                }
                 return .done(undo: originals)
             }
         }

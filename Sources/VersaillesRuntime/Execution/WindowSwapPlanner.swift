@@ -94,7 +94,16 @@ public enum WindowSwapPlanner {
     private static func unnamed(
         among windows: [SwappableWindow], recent: [RecentlyPlacedWindow], front: SwappableWindow? = nil
     ) -> WindowSwapPlan {
-        // The newest placed window and the first older one not over it: two in the same half swap nothing.
+        // The two windows the app placed last. A window the person dragged is still the same one; if one of them
+        // is gone and three or more windows are open, no other pair is guessed.
+        if let last = lastPlacedPair(recent) {
+            if let first = matchingSameApp(last.first, among: windows), let second = matchingSameApp(last.second, among: windows),
+               first.id != second.id {
+                return pair(first, second)
+            }
+            if windows.count >= 3 { return .notEnough }
+        }
+        // Older fallback: the newest placed window and the first older one not over it.
         let placed = recentWindows(recent, among: windows)
         if let newest = placed.first, let other = placed.dropFirst().first(where: { !coversMuch(newest, $0) }) {
             return pair(newest, other)
@@ -146,6 +155,62 @@ public enum WindowSwapPlanner {
         return result
     }
 
+    /// Whether the app placed two distinct windows recently, so a short or misheard swap refers to that pair.
+    public static func hasRecentPair(_ recent: [RecentlyPlacedWindow]) -> Bool {
+        lastPlacedPair(recent) != nil
+    }
+
+    /// The two windows the app placed last, newest first, with or without a frame.
+    private static func lastPlacedPair(_ recent: [RecentlyPlacedWindow]) -> (first: RecentlyPlacedWindow, second: RecentlyPlacedWindow)? {
+        guard recent.count >= 2 else { return nil }
+        var picked: [RecentlyPlacedWindow] = []
+        for entry in recent {
+            if let first = picked.first, sameWindow(first, entry) { continue }
+            picked.append(entry)
+            if picked.count == 2 { break }
+        }
+        guard picked.count == 2 else { return nil }
+        if let a = picked[0].frame, let b = picked[1].frame {
+            guard overlapsLittle(a, b) else { return nil }
+        } else if let firstPlace = picked[0].place, let secondPlace = picked[1].place {
+            let unit = Rect(x: 0, y: 0, width: 1000, height: 1000)
+            guard overlapsLittle(firstPlace.frame(in: unit), secondPlace.frame(in: unit)) else { return nil }
+        }
+        return (picked[0], picked[1])
+    }
+
+    /// Whether two frames meet in at most 5% of the smaller one.
+    private static func overlapsLittle(_ a: Rect, _ b: Rect) -> Bool {
+        let overlap = a.intersection(b).map(areaOf) ?? 0
+        let smaller = min(areaOf(a), areaOf(b))
+        return smaller > 0 && overlap <= 0.05 * smaller
+    }
+
+    /// The on-screen windows of the last placed pair, matching by application so one dragged far is still found.
+    public static func recentPairWindows(
+        _ recent: [RecentlyPlacedWindow], among windows: [SwappableWindow]
+    ) -> (first: SwappableWindow, second: SwappableWindow)? {
+        guard let last = lastPlacedPair(recent),
+              let first = matchingSameApp(last.first, among: windows),
+              let second = matchingSameApp(last.second, among: windows),
+              first.id != second.id else { return nil }
+        return (first, second)
+    }
+
+    private static func sameWindow(_ first: RecentlyPlacedWindow, _ second: RecentlyPlacedWindow) -> Bool {
+        let sameApp: Bool
+        if let a = first.app.bundleID, let b = second.app.bundleID {
+            sameApp = a.caseInsensitiveCompare(b) == .orderedSame
+        } else {
+            sameApp = first.app.pid != 0 && first.app.pid == second.app.pid
+                || TextNormalizer.normalize(first.app.name) == TextNormalizer.normalize(second.app.name)
+        }
+        guard sameApp else { return false }
+        guard let a = first.frame, let b = second.frame else { return true }
+        return abs(a.minX - b.minX) <= 16 && abs(a.minY - b.minY) <= 16
+            && abs(a.maxX - b.maxX) <= 16 && abs(a.maxY - b.maxY) <= 16
+    }
+
     private static func coversMuch(_ first: SwappableWindow, _ second: SwappableWindow) -> Bool {
         let overlap = first.frame.intersection(second.frame).map(areaOf) ?? 0
         let smaller = min(areaOf(first.frame), areaOf(second.frame))
@@ -173,15 +238,26 @@ public enum WindowSwapPlanner {
     }
 
     private static func matching(_ placed: RecentlyPlacedWindow, among windows: [SwappableWindow]) -> SwappableWindow? {
-        let own = windows.filter { candidate in
-            if let bundle = candidate.app.bundleID, let placedBundle = placed.app.bundleID {
-                return bundle.caseInsensitiveCompare(placedBundle) == .orderedSame
-            }
-            return candidate.app.pid == placed.app.pid && placed.app.pid > 0
-                || TextNormalizer.normalize(candidate.app.name) == TextNormalizer.normalize(placed.app.name)
-        }
+        let own = windows.filter { sameApp($0.app, placed.app) }
         guard let frame = placed.frame else { return own.first }
         return own.min { score($0.frame, frame) < score($1.frame, frame) }.flatMap { score($0.frame, frame) <= 16 ? $0 : nil }
+    }
+
+    private static func matchingSameApp(_ placed: RecentlyPlacedWindow, among windows: [SwappableWindow]) -> SwappableWindow? {
+        let own = windows.filter { sameApp($0.app, placed.app) }
+        guard !own.isEmpty else { return nil }
+        // A single window of the program is the placed one even dragged far; with more than one, only the one
+        // near the recorded place is taken, and none is guessed when there is no recorded place.
+        if own.count == 1 { return own[0] }
+        guard let recorded = placed.frame ?? placed.place.map({ $0.frame(in: own[0].area) }) else { return nil }
+        return own.min { score($0.frame, recorded) < score($1.frame, recorded) }
+            .flatMap { score($0.frame, recorded) <= 16 ? $0 : nil }
+    }
+
+    private static func sameApp(_ first: AppRef, _ second: AppRef) -> Bool {
+        if let a = first.bundleID, let b = second.bundleID { return a.caseInsensitiveCompare(b) == .orderedSame }
+        return first.pid == second.pid && first.pid > 0
+            || TextNormalizer.normalize(first.name) == TextNormalizer.normalize(second.name)
     }
 
     /// Whether two windows share a screen and fill it together without lying over one another: the halves of a screen

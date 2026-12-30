@@ -376,10 +376,12 @@ public struct SafetyGate: Sendable {
         return base
     }
 
-    /// The keys that put the window somewhere or fill the screen with it, and a drag that was found to only move it. The keys run whatever
-    /// was read; the drag is a pointer at a place read from the screen, and any doubt about it keeps the question.
+    /// The keys that put the window somewhere or fill the screen with it, a swap of two windows, and a drag that was found to only move it.
+    /// The keys and the swap run whatever was read; the drag is a pointer at a place read from the screen, and any doubt about it keeps the question.
     private static func onlyPlacesTheWindow(_ action: Action, in target: TargetContext, reasons: [SafetyReason], isInDoubt: Bool) -> Bool {
         switch action {
+        case .swapWindows:
+            return Set(reasons).isSubset(of: [.contaminatedSession, .injectionSuspected, .injectionObserved])
         case let .press(combo):
             // "Fill" on a Mac has the keys that fill the screen on the other systems. A terminal may be typed them, so there it asks as before.
             return (WindowPlace.allCases.map(\.command) + [.maximizeWindow]).contains { $0.keys(on: target.system) == [combo] }

@@ -591,6 +591,30 @@ struct MovingAWindowTests {
         #expect(drag { $0.dragMovesTheFrontWindow = true; $0.sensitiveFlows = [.upload] } == .confirm)
         #expect(drag(origin: .untrusted) { $0.dragMovesTheFrontWindow = true } == .block)
     }
+
+    @Test("swapping two windows never asks, whatever was read or is in front")
+    func swapWindows() {
+        let swap = Action.swapWindows(WindowSwap())
+        for origin in [ActionOrigin.planner, .fastPath] {
+            for speaker in Aside.everybody {
+                for taint in [TaintState.clean, Aside.read, Aside.ordersOnScreen] {
+                    #expect(Aside.verdict(swap, on: Aside.element(.textArea, in: Aside.ghostty), in: Aside.ghostty, by: speaker, origin: origin, taint: taint) == .allow,
+                            "\(origin) \(speaker) \(taint)")
+                    #expect(Aside.verdict(swap, on: Aside.element(.textArea, in: Aside.notes), in: Aside.notes, by: speaker, origin: origin, taint: taint) {
+                        $0.sensitiveFlows = [.checkout]
+                    } == .allow)
+                }
+            }
+        }
+        #expect(Aside.verdict(swap, on: Aside.element(.textArea, in: Aside.notes), in: Aside.notes, origin: .planner, taint: Aside.read, injection: 0.9) == .allow)
+        #expect(Aside.verdict(swap, on: Aside.element(.textArea, in: Aside.notes), in: Aside.notes, origin: .planner, taint: .contaminated(since: Aside.now, reasons: [.thirdPartyAudio])) == .allow)
+        #expect(Aside.verdict(swap, on: Aside.element(.textArea, in: Aside.notes), in: Aside.notes, origin: .untrusted, taint: Aside.read) != .allow)
+        // Other planner actions under the same contaminated session keep asking.
+        let field = Aside.element(.textArea, in: Aside.notes)
+        #expect(Aside.verdict(Aside.key(.q, [.command]), on: field, in: Aside.notes, origin: .planner, taint: Aside.read) == .confirm)
+        #expect(Aside.verdict(Aside.key(.return), on: field, in: Aside.notes, origin: .planner, taint: Aside.read) { $0.sensitiveFlows = [.checkout] } == .confirm)
+        #expect(Aside.verdict(Aside.drag(), on: Aside.element(.window, in: Aside.grok), in: Aside.grok, origin: .planner, taint: Aside.read) == .confirm)
+    }
 }
 
 @Suite("Closing the program that was named does not ask")

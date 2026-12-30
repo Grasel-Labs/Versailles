@@ -32,7 +32,7 @@ import VersaillesRuntime
     @Test(arguments: [(true, ScreenOutOfReach.systemWindow), (nil, .unknownScreen)] as [(Bool?, ScreenOutOfReach)])
     func theWindowsAreNotTouchedAndTheReasonGoesUp(_ asking: Bool?, _ reason: ScreenOutOfReach) async {
         let gnome = Self.gnome(asking: asking), shell = GnomeShell(bus: gnome.way)
-        let app = AppRef(bundleID: "org.example.Editor", name: "Editor", pid: 40), window = LinuxWindowCommand(shell: shell)
+        let app = AppRef(bundleID: "org.example.Editor", name: "Editor", pid: 40), window = LinuxWindowCommand(shell: shell, recentLog: LinuxPlacedWindowLog())
         await #expect(throws: reason) {
             try await window.pressMenuItem(titledAnyOf: ScreenIntentResolver.fullScreenMenuTitles(enter: true), in: app, timeout: .seconds(1))
         }

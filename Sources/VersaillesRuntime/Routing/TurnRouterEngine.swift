@@ -658,10 +658,25 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         return WindowRequest.placement(of: opened, rest, applications: fastPath.appResolver, on: fastPath.system).map(Action.press)
     }
 
+    var hasRecentPair: Bool { menuCommand?.hasRecentPair() ?? false }
+
+    /// Whether a misheard swap may close locally: the last two placed windows form a pair and both are still on
+    /// screen, unless three or more windows are open and one of the pair is gone.
+    private func recentPairAvailable(for transcript: Transcript) async -> Bool {
+        guard let menuCommand else { return false }
+        let recent = await menuCommand.recentlyPlacedWindows()
+        guard WindowSwapPlanner.hasRecentPair(recent) else { return false }
+        if WindowRequest.mayBeRecentSwap(transcript.text), let windows = await menuCommand.swappableWindows(),
+           windows.count >= 3, WindowSwapPlanner.recentPairWindows(recent, among: windows) == nil { return false }
+        return true
+    }
+
     /// The steps that place or hide a window (`WindowRequest`).
-    func windowSteps(_ transcript: Transcript, on snapshot: AccessibilitySnapshot?, front: AppRef? = nil, generation: UInt64? = nil) -> [ActionStep]? {
+    func windowSteps(_ transcript: Transcript, on snapshot: AccessibilitySnapshot?, front: AppRef? = nil, generation: UInt64? = nil,
+                     hasRecentPair: Bool = false) -> [ActionStep]? {
         citedApplications.flatMap {
-            WindowRequest.actions(for: transcript.text, front: front ?? snapshot?.app, applications: $0, on: fastPath.system)
+            WindowRequest.actions(for: transcript.text, front: front ?? snapshot?.app, applications: $0, on: fastPath.system,
+                                  hasRecentPair: hasRecentPair)
         }?.map { action in
             ActionStep(id: UUID(), action: action, origin: .fastPath,
                        provenance: Self.provenance(for: action, snapshot: snapshot, snapshotGeneration: generation))
@@ -690,7 +705,11 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
             return .steps([], metrics: metrics, route: .local)
         }
         // Read with that one in front, where it will be: what is in front now is opened again when it is named.
-        guard var steps = windowSteps(transcript, on: snapshot, front: awaited, generation: generation) else { return nil }
+        var foundSteps = windowSteps(transcript, on: snapshot, front: awaited, generation: generation)
+        if foundSteps == nil, WindowRequest.mayBeRecentSwap(transcript.text), await recentPairAvailable(for: transcript) {
+            foundSteps = windowSteps(transcript, on: snapshot, front: awaited, generation: generation, hasRecentPair: true)
+        }
+        guard var steps = foundSteps else { return nil }
         // A window that has no window to move gets one first, in the loop (`ActionExecutor`): no menu item to press here.
         if awaited == nil, let menuCommand, let app = snapshot?.app, case let .press(keys)? = steps.first?.action,
            fastPath.system != .windows, let place = WindowPlace(keys), await menuCommand.hasWindow(of: app) != false {
@@ -879,6 +898,18 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         context: RouterSessionContext,
         utteranceFraction: Double?
     ) -> Speculation {
+        speculated(partial: partial, snapshot: snapshot, screenImage: screenImage, context: context,
+                   utteranceFraction: utteranceFraction, hasRecentPair: hasRecentPair)
+    }
+
+    private func speculated(
+        partial: Transcript,
+        snapshot: AccessibilitySnapshot?,
+        screenImage: ImagePayload?,
+        context: RouterSessionContext,
+        utteranceFraction: Double?,
+        hasRecentPair: Bool
+    ) -> Speculation {
         let fast = fastPath.evaluate(
             transcript: partial,
             sessionOpen: context.sessionOpen,
@@ -928,6 +959,22 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
             return .addressed(
                 probability: probability,
                 isAddressed: probability >= configuration.addressedProbabilityThreshold
+            )
+        }
+
+        // A window swap the grammar closes after the app placed two windows is local at once: no model is drafted.
+        if fast.route != .ignore, !fast.stop, WindowRequest.mayBeRecentSwap(partial.text),
+           let steps = windowSteps(partial, on: snapshot, hasRecentPair: hasRecentPair),
+           steps.contains(where: { if case .swapWindows = $0.action { true } else { false } }) {
+            return .probableRoute(
+                PreparedRoute(
+                    route: .local,
+                    partialTranscript: partial.text,
+                    stop: false,
+                    includesScreenImage: false,
+                    payload: .local(steps.map(\.action)),
+                    screenGeneration: context.snapshotGeneration
+                )
             )
         }
 
@@ -1722,6 +1769,9 @@ extension TurnRouterEngine: TurnRouter, EarlyRoundPlanning {
     public func earlyRound(transcript: Transcript, context: RoutingContext) async -> EarlyPlannerRound? {
         guard let generator, let snapshot = context.snapshot,
               let wasted = await plannerSpeculation.callsAhead(of: transcript) else { return nil }
+        if WindowRequest.mayBeRecentSwap(transcript.text), await recentPairAvailable(for: transcript),
+           let steps = windowSteps(transcript, on: snapshot, hasRecentPair: true),
+           steps.contains(where: { if case .swapWindows = $0.action { true } else { false } }) { return nil }
         let request = await roundRequest(transcript: transcript, snapshot: snapshot, context: context, for: generator)
         guard !Task.isCancelled else { return nil }
         return EarlyPlannerRound(
@@ -1757,12 +1807,14 @@ extension TurnRouterEngine: TurnRouter, EarlyRoundPlanning {
         // grammar does not know is drafted instead of taken for someone else's conversation. "hum" and "ok" are still
         // nothing. Only the reading: nothing runs before the real final.
         let transcript = partial.isDeliberate ? Self.asFinal(partial) : partial
-        let speculation = speculate(
+        let recentPairPresent = WindowRequest.mayBeRecentSwap(transcript.text) ? await recentPairAvailable(for: transcript) : false
+        let speculation = speculated(
             partial: transcript,
             snapshot: context.snapshot,
             screenImage: context.screenImage,
             context: RouterSessionContext(context),
-            utteranceFraction: nil
+            utteranceFraction: nil,
+            hasRecentPair: recentPairPresent
         )
         let prepared: PreparedRoute? = if case let .probableRoute(route) = speculation { route } else { nil }
         guard plannerSpeculationEnabled, let generator else { return prepared }
@@ -1861,7 +1913,7 @@ extension TurnRouterEngine: TurnRouter, EarlyRoundPlanning {
             guard transcript.mentionedApplications.isEmpty,
                   evaluate(partial: transcript, context: context).actions.isEmpty,
                   localScreenSteps(transcript, on: snapshot, generation: context.snapshotGeneration, earlier: context.earlier) == nil,
-                  windowSteps(transcript, on: snapshot) == nil, itemDeletionStep(transcript, on: snapshot, generation: nil) == nil,
+                  windowSteps(transcript, on: snapshot, hasRecentPair: hasRecentPair) == nil, itemDeletionStep(transcript, on: snapshot, generation: nil) == nil,
                   openThenActStep(transcript, on: snapshot, generation: nil) == nil,
                   SeveralSums.read(transcript.text)?.actions(front: snapshot.app, opened: context.openedByThisRequest) == nil,
                   !typesIntoAField(transcript, evaluate(partial: transcript, context: context), on: snapshot),

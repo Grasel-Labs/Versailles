@@ -7,16 +7,22 @@ import VersaillesRuntime
 final class PlacedWindowLogWindows: @unchecked Sendable {
     static let shared = PlacedWindowLogWindows()
     static let maxAge: TimeInterval = 180
+    private struct Entry {
+        var app: AppRef
+        var frame: Rect?
+        var place: WindowPlace?
+        var at: Date
+    }
     private let lock = NSLock()
-    private var entries: [(app: AppRef, at: Date)] = []
+    private var entries: [Entry] = []
 
-    func record(_ app: AppRef, frame: Rect?) {
+    func record(_ app: AppRef, frame: Rect? = nil, place: WindowPlace? = nil) {
         lock.lock()
         defer { lock.unlock() }
         let now = Date()
         entries = entries.filter { now.timeIntervalSince($0.at) < Self.maxAge }
         entries.removeAll { $0.app.pid == app.pid }
-        entries.append((app, now))
+        entries.append(Entry(app: app, frame: frame, place: place, at: now))
         if entries.count > 6 { entries.removeFirst(entries.count - 6) }
     }
 
@@ -24,7 +30,9 @@ final class PlacedWindowLogWindows: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         let now = Date()
-        return entries.filter { now.timeIntervalSince($0.at) < Self.maxAge }.reversed().map { RecentlyPlacedWindow(app: $0.app, frame: nil) }
+        return entries.filter { now.timeIntervalSince($0.at) < Self.maxAge }.reversed().map {
+            RecentlyPlacedWindow(app: $0.app, frame: $0.frame, place: $0.place)
+        }
     }
 }
 
@@ -48,6 +56,8 @@ extension WindowsMenuCommand {
     }
 
     public func recentlyPlacedWindows() async -> [RecentlyPlacedWindow] { PlacedWindowLogWindows.shared.recent() }
+
+    public func hasRecentPair() -> Bool { WindowSwapPlanner.hasRecentPair(PlacedWindowLogWindows.shared.recent()) }
 
     public func performWindowMoves(_ moves: [WindowMove]) async -> WindowMoveOutcome {
         await swapMoves(moves)

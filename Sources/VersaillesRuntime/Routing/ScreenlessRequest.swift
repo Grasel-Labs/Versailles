@@ -247,7 +247,7 @@ extension TurnRouterEngine: ScreenlessRouting {
             lastActionLine: RouterSessionContext(context).lastActionLine)
         guard decision.clarification == nil, !decision.stop else { return false }
         if decision.route != .ignore, let video = VideosOnScreen.request(in: transcript), VideosOnScreen(snapshot).find(video, pointer: context.pointer) != nil { return true }
-        if decision.route != .ignore, windowSteps(transcript, on: snapshot) != nil { return true }
+        if decision.route != .ignore, windowSteps(transcript, on: snapshot, hasRecentPair: hasRecentPair) != nil { return true }
         if decision.route != .ignore, SeveralSums.read(transcript.text)?.actions(front: snapshot.app, opened: context.openedByThisRequest) != nil { return true }
         if decision.route != .ignore, decision.intent == nil, decision.actions.isEmpty, numberedStep(transcript, on: snapshot, generation: nil) != nil { return true }
         if decision.route != .ignore, openThenActStep(transcript, on: snapshot, pointer: context.pointer, generation: nil) != nil { return true }
@@ -388,18 +388,19 @@ extension TurnRouterEngine: ScreenlessRouting {
 
     /// "Troca eles de lugar", "swap Terminal and Safari": the words alone say which windows to swap.
     private func swapsWindows(_ transcript: Transcript) -> Bool {
-        let actions = windowActions(transcript) ?? citedApplications.flatMap {
-            WindowRequest.actions(for: transcript.text, front: nil, applications: $0, on: fastPath.system)
+        let actions = windowActions(transcript, hasRecentPair: hasRecentPair) ?? citedApplications.flatMap {
+            WindowRequest.actions(for: transcript.text, front: nil, applications: $0, on: fastPath.system, hasRecentPair: hasRecentPair)
         }
         return actions?.contains { action in
             if case .swapWindows = action { true } else { false }
         } == true
     }
 
-    private func windowActions(_ transcript: Transcript) -> [Action]? {
+    private func windowActions(_ transcript: Transcript, hasRecentPair: Bool = false) -> [Action]? {
         guard !transcript.continuesLastAction, let front = fastPath.appResolver?.frontBundleID() else { return nil }
         return citedApplications.flatMap {
-            WindowRequest.actions(for: transcript.text, front: AppRef(bundleID: front, name: "", pid: 0), applications: $0, on: fastPath.system)
+            WindowRequest.actions(for: transcript.text, front: AppRef(bundleID: front, name: "", pid: 0), applications: $0,
+                                  on: fastPath.system, hasRecentPair: hasRecentPair)
         }
     }
 

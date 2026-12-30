@@ -97,4 +97,3 @@ TaintTracker: Each gate makes its own, and each session has its own gate, as on 
 WakeController.callReading: The Mac's pill leaves after 5 s without news (`EarlyCallPill.patience`), so the reading extends it. Windows and Linux have no such timer: the listening pill stays until `callEnded` (win_ui.cpp:1729 sets a timer only for a hold above zero, and WindowsSessionAssembly+Wake.swift:265 passes none; ui.js:402 cancels the pill's timer when listening).
 WakeListener.settle(): Test-only helper already called through WakeController.settleForTesting() in Windows tests.
 
-RecentlyPlacedWindow.frame: Windows keeps only the application of the last placed window (frame nil) and matches the frontmost visible window of that application.
