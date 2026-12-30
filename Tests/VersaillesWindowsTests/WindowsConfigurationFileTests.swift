@@ -1,10 +1,10 @@
 import Foundation
 import Testing
-import VersaillesRuntime
+@testable import VersaillesRuntime
 @testable import VersaillesWindows
 import WinSDK
 
-private final class HeldFile: @unchecked Sendable {
+final class HeldFile: @unchecked Sendable {
     private let lock = NSLock()
     private var handle: HANDLE?
     private var closed = false
@@ -38,16 +38,17 @@ struct WindowsConfigurationFileTests {
         let handle = CreateFileW(wideString(file.path), DWORD(GENERIC_READ), 0, nil, DWORD(OPEN_EXISTING), DWORD(FILE_ATTRIBUTE_NORMAL), nil)
         try #require(handle != INVALID_HANDLE_VALUE)
         let held = HeldFile(handle)
-        Thread.detachNewThread {
-            Sleep(100)
-            held.close()
-        }
+        defer { held.close() }
+        let waits = Locked<[Int]>([])
 
         var changed = ProvidersConfiguration.defaults
         changed.providers = []
-        try store.save(changed)
-        held.close()
+        try store.save(changed, sleep: { milliseconds in
+            waits.update { $0.append(milliseconds) }
+            held.close()
+        })
 
+        #expect(waits.value == [10])
         #expect(try store.load() == changed)
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["providers.json"])
     }
@@ -67,14 +68,15 @@ struct WindowsConfigurationFileTests {
         let handle = CreateFileW(wideString(file.path), DWORD(GENERIC_READ), 0, nil, DWORD(OPEN_EXISTING), DWORD(FILE_ATTRIBUTE_NORMAL), nil)
         try #require(handle != INVALID_HANDLE_VALUE)
         let held = HeldFile(handle)
-        Thread.detachNewThread {
-            Sleep(100)
+        defer { held.close() }
+        let waits = Locked<[Int]>([])
+
+        let loaded = try store.load(sleep: { milliseconds in
+            waits.update { $0.append(milliseconds) }
             held.close()
-        }
+        })
 
-        let loaded = try store.load()
-        held.close()
-
+        #expect(waits.value == [10])
         #expect(loaded == changed)
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["providers.json"])
     }

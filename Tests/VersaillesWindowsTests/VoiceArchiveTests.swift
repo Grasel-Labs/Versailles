@@ -2,12 +2,18 @@ import CWinNative
 import Foundation
 import Testing
 @testable import VersaillesWindows
+import WinSDK
 
 @Suite(.timeLimit(.minutes(1))) struct VoiceArchiveTests {
     // Tiny ustar archives compressed with bzip2. Each DLL holds its own name. Only the third entry varies.
     private let good = "QlpoOTFBWSZTWbE/E+IAAOV/gcuAIIBAA/+AAAIUAH7n38AAQQgIMADYBgAaNDRhGTQaNNAYYAGjQ0YRk0GjTQGCKk0I9TT0ptRkHqepkeptT0TJ6nIwm6EGJGKUgJw4VxyeDIaq/ObrdYBAGA8W94nYteKTcmlm5Pu4POUIY5sDBud8FfFgK4YVUq7P15PxayaN1ZU+TEdv1UcqGje7XVZCz5HFqeiROr0fR9WkobgxPZ6mTFzZJIrAsK3PSZ3aQm1OQSTFdz2O5zEimrbEuTJNZBsS88GLJlL+76Td7abGTaaNA0pBgXo/4u5IpwoSFififEA="
     private let escape = "QlpoOTFBWSZTWRPJzCYAAMv/gcuAIIBAA/+AAAIVBH7n38AAQQgIMADRgwBpoaNGIyAaADQwSSmUNGnpBk0DRtIGgaASknpT0NTyTQAaaA0BkxLTjBfhk4c5DwEPpa5UqUT6qoLEpUAwJkRNxEvJyIQLh5AuPlZwK7pmbydjiqFbrkSWpMJKyzo9JPvIEc48ko0M2AqTkQeWyEk9RlU0s3ILDJBiWg0uS03G8aSEkodLKi49CnweEzhIDiTGJgNCJaRCcLBKS/A8gKEsFv0B7QnYQCopFHj334uimlKBRZiJilCg4GDDggn8XckU4UJATycwmA=="
     private let oversized = "QlpoOTFBWSZTWb4JDfIAAOV/gcuAIIBAA/+AAAIUAH7n38AAQQgIMADYBgAaNDRhGTQaNNAYYAGjQ0YRk0GjTQGCKkyKe0TRpMIaep6jJtTEyep8mFzmQYkYpIBNm2qOTuZpbvruZVtYBAGA4vBxO5qcUucmTe5Pu4POcIcujAwdbugr5sBXDCmQF8Bt/X5cdTY0a6ilrYtcHRxlUUMNjU2U2fQ8ml6pE7PV3voyKG8OR6vYyYvRmkyoC0qemdx4ZBc0vMJpxW97ng+xIp5aImtOaVkG1OBqYs2c/7xnc7XSWM3SZtAySDA4I/4u5IpwoSF8Ehvk"
+    // The two tiny files inside `good`, hashed as they are.
+    private let tinyParts = [
+        "onnxruntime.dll": "417438a6d2654b7abf3eee5d783e28952a057e2538962c042fe5c65b12e6118f",
+        "sherpa-onnx-c-api.dll": "f14fedb40b3c901b1a87776936f53a5a0bdd7da1d02e695f8e534922cb095715",
+    ]
 
     @Test func onlyTheTwoLibrariesAreUnpackedAndTheWholeArchiveMustBeSound() throws {
         let files = FileManager.default
@@ -136,6 +142,208 @@ import Testing
         await models.job?.value
         #expect(await models.phase == .idle)
         #expect(WindowsVoiceModels.hasValidFiles(of: model, in: folder))
-        #expect(try files.contentsOfDirectory(atPath: folder.path).sorted() == WindowsVoiceModel.engineParts.keys.sorted())
+        let left = try files.contentsOfDirectory(atPath: folder.path).sorted()
+        let expected = WindowsVoiceModel.engineParts.keys.sorted()
+        #expect(left == expected)
+    }
+
+    private func makeFolder() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    private func writePacked(_ folder: URL) throws -> URL {
+        let packed = folder.appendingPathComponent(WindowsVoiceModel.engine.name + ".part")
+        try #require(Data(base64Encoded: good)).write(to: packed)
+        return packed
+    }
+
+    private func held(_ file: URL) throws -> HeldFile {
+        let handle = CreateFileW(wideString(file.path), DWORD(GENERIC_READ), 0, nil, DWORD(OPEN_EXISTING), DWORD(FILE_ATTRIBUTE_NORMAL), nil)
+        try #require(handle != INVALID_HANDLE_VALUE)
+        return HeldFile(handle)
+    }
+
+    @Test func installWaitsWhileAnExistingLibraryIsHeld() async throws {
+        let files = FileManager.default
+        let folder = try makeFolder()
+        defer { try? files.removeItem(at: folder) }
+        let packed = try writePacked(folder)
+        let existing = folder.appendingPathComponent("onnxruntime.dll")
+        try Data("old".utf8).write(to: existing)
+        let heldFile = try held(existing)
+        defer { heldFile.close() }
+        let waits = Locked<[Int]>([])
+
+        try await WindowsVoiceModels.installEngine(packed, in: folder, parts: tinyParts, sleep: { milliseconds in
+            waits.update { $0.append(milliseconds) }
+            heldFile.close()
+        })
+
+        #expect(waits.value == [10])
+        #expect(try files.contentsOfDirectory(atPath: folder.path).sorted()
+            == (Array(tinyParts.keys) + [packed.lastPathComponent]).sorted())
+        for (name, digest) in tinyParts {
+            #expect(WindowsVoiceModels.sha256(folder.appendingPathComponent(name)) == digest)
+        }
+    }
+
+    @Test func installReportsInUseWhenALibraryStaysHeld() async throws {
+        let files = FileManager.default
+        let folder = try makeFolder()
+        defer { try? files.removeItem(at: folder) }
+        let packed = try writePacked(folder)
+        let existing = folder.appendingPathComponent("onnxruntime.dll")
+        try Data("old".utf8).write(to: existing)
+        let heldFile = try held(existing)
+        defer { heldFile.close() }
+        let waits = Locked<[Int]>([])
+
+        await #expect(throws: WindowsVoiceModels.Failure.inUse) {
+            try await WindowsVoiceModels.installEngine(packed, in: folder, parts: tinyParts, sleep: { milliseconds in
+                waits.update { $0.append(milliseconds) }
+            })
+        }
+
+        #expect(waits.value == [10, 20, 40, 80, 160, 320])
+        #expect(files.fileExists(atPath: existing.path))
+    }
+
+    @Test func installRemovesAnOldStagingFolderAndLeavesWhatIsNotOurs() async throws {
+        let files = FileManager.default
+        let folder = try makeFolder()
+        defer { try? files.removeItem(at: folder) }
+        let outside = try makeFolder()
+        defer { try? files.removeItem(at: outside) }
+        let packed = try writePacked(folder)
+        let old = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: old, withIntermediateDirectories: false)
+        let heldPath = old.appendingPathComponent("left.dll")
+        try Data("old".utf8).write(to: heldPath)
+        let heldFile = try held(heldPath)
+        defer { heldFile.close() }
+        let notOurs = folder.appendingPathComponent(UUID().uuidString + "-backup", isDirectory: true)
+        try files.createDirectory(at: notOurs, withIntermediateDirectories: false)
+        let nested = notOurs.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: nested, withIntermediateDirectories: false)
+        let plain = folder.appendingPathComponent(UUID().uuidString)
+        try Data("keep".utf8).write(to: plain)
+        let outsideFile = outside.appendingPathComponent("keep.txt")
+        try Data("keep".utf8).write(to: outsideFile)
+        let link = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createSymbolicLink(at: link, withDestinationURL: outside)
+        let waits = Locked<[Int]>([])
+
+        try await WindowsVoiceModels.installEngine(packed, in: folder, parts: tinyParts, sleep: { milliseconds in
+            waits.update { $0.append(milliseconds) }
+            heldFile.close()
+        })
+
+        #expect(waits.value == [10])
+        #expect(!files.fileExists(atPath: old.path))
+        #expect(files.fileExists(atPath: notOurs.path))
+        #expect(files.fileExists(atPath: nested.path))
+        #expect(try Data(contentsOf: plain) == Data("keep".utf8))
+        #expect(try Data(contentsOf: outsideFile) == Data("keep".utf8))
+        #expect((try? files.destinationOfSymbolicLink(atPath: link.path)) != nil)
+        let expected = (Array(tinyParts.keys) + [packed.lastPathComponent,
+            notOurs.lastPathComponent, plain.lastPathComponent, link.lastPathComponent]).sorted()
+        #expect(try files.contentsOfDirectory(atPath: folder.path).sorted() == expected)
+    }
+
+    @Test func installReportsInUseWhenAnOldStagingFolderStaysHeld() async throws {
+        let files = FileManager.default
+        let folder = try makeFolder()
+        defer { try? files.removeItem(at: folder) }
+        let packed = try writePacked(folder)
+        let old = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: old, withIntermediateDirectories: false)
+        let heldPath = old.appendingPathComponent("left.dll")
+        try Data("old".utf8).write(to: heldPath)
+        let heldFile = try held(heldPath)
+        defer { heldFile.close() }
+        let waits = Locked<[Int]>([])
+
+        await #expect(throws: WindowsVoiceModels.Failure.inUse) {
+            try await WindowsVoiceModels.installEngine(packed, in: folder, parts: tinyParts, sleep: { milliseconds in
+                waits.update { $0.append(milliseconds) }
+            })
+        }
+
+        #expect(waits.value == [10, 20, 40, 80, 160, 320])
+        #expect(files.fileExists(atPath: old.path))
+    }
+
+    @Test func movingWaitsWhileItsSourceIsHeld() async throws {
+        let files = FileManager.default
+        let folder = try makeFolder()
+        defer { try? files.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("staged.dll")
+        try Data("dll".utf8).write(to: source)
+        let destination = folder.appendingPathComponent("final.dll")
+        let heldFile = try held(source)
+        defer { heldFile.close() }
+        let waits = Locked<[Int]>([])
+
+        try await WindowsVoiceModels.moveItem(at: source, to: destination, sleep: { milliseconds in
+            waits.update { $0.append(milliseconds) }
+            heldFile.close()
+        })
+
+        #expect(waits.value == [10])
+        #expect(!files.fileExists(atPath: source.path))
+        #expect(try Data(contentsOf: destination) == Data("dll".utf8))
+    }
+
+    @Test func movingReportsInUseWhenItsSourceStaysHeld() async throws {
+        let files = FileManager.default
+        let folder = try makeFolder()
+        defer { try? files.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("staged.dll")
+        try Data("dll".utf8).write(to: source)
+        let destination = folder.appendingPathComponent("final.dll")
+        let heldFile = try held(source)
+        defer { heldFile.close() }
+        let waits = Locked<[Int]>([])
+
+        await #expect(throws: WindowsVoiceModels.Failure.inUse) {
+            try await WindowsVoiceModels.moveItem(at: source, to: destination, sleep: { milliseconds in
+                waits.update { $0.append(milliseconds) }
+            })
+        }
+
+        #expect(waits.value == [10, 20, 40, 80, 160, 320])
+        #expect(files.fileExists(atPath: source.path))
+        #expect(!files.fileExists(atPath: destination.path))
+    }
+
+    @Test func removingAVoiceRemovesAnOldStagingFolderAndLeavesOtherFiles() async throws {
+        let files = FileManager.default
+        let root = try makeFolder()
+        defer { try? files.removeItem(at: root) }
+        let name = "voz-\(UUID())"
+        defer { UserDefaults.standard.removePersistentDomain(forName: name) }
+        let model = WindowsVoiceModel(id: "tiny", name: "Tiny", folderName: "tiny", files: [])
+        let models = WindowsVoiceModels(root: root, settings: name, models: [model])
+        let folder = try #require(models.folder(of: model))
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        for name in WindowsVoiceModel.engineParts.keys {
+            try Data().write(to: folder.appendingPathComponent(name))
+        }
+        let old = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: old, withIntermediateDirectories: false)
+        try Data("old".utf8).write(to: old.appendingPathComponent("left.dll"))
+        let personal = folder.appendingPathComponent("personal.txt")
+        try Data("keep".utf8).write(to: personal)
+
+        await models.perform(.remove(model.id))
+        await models.job?.value
+
+        #expect(!files.fileExists(atPath: old.path))
+        #expect(try Data(contentsOf: personal) == Data("keep".utf8))
+        #expect(!files.fileExists(atPath: folder.appendingPathComponent("onnxruntime.dll").path))
+        #expect(await models.phase == .idle)
+        #expect(!files.fileExists(atPath: folder.appendingPathComponent(".versailles-removing").path))
     }
 }
