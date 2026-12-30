@@ -207,10 +207,10 @@ import WinSDK
         }
 
         #expect(waits.value == [10, 20, 40, 80, 160, 320])
-        #expect(files.fileExists(atPath: existing.path))
+        #expect(WindowsVoiceModels.isPresent(existing))
     }
 
-    @Test func installRemovesAnOldStagingFolderAndLeavesWhatIsNotOurs() async throws {
+    @Test func leftoverStagingFolderGoesAndWhatIsNotOursStays() async throws {
         let files = FileManager.default
         let folder = try makeFolder()
         defer { try? files.removeItem(at: folder) }
@@ -235,24 +235,26 @@ import WinSDK
         try files.createSymbolicLink(at: link, withDestinationURL: outside)
         let waits = Locked<[Int]>([])
 
-        try await WindowsVoiceModels.installEngine(packed, in: folder, parts: tinyParts, sleep: { milliseconds in
+        let left = await WindowsVoiceModels.removeLeftoverStagingFolders(in: folder, sleep: { milliseconds in
             waits.update { $0.append(milliseconds) }
             heldFile.close()
         })
 
         #expect(waits.value == [10])
+        #expect(left.isEmpty)
         #expect(!files.fileExists(atPath: old.path))
         #expect(files.fileExists(atPath: notOurs.path))
         #expect(files.fileExists(atPath: nested.path))
         #expect(try Data(contentsOf: plain) == Data("keep".utf8))
         #expect(try Data(contentsOf: outsideFile) == Data("keep".utf8))
         #expect((try? files.destinationOfSymbolicLink(atPath: link.path)) != nil)
+        try await WindowsVoiceModels.installEngine(packed, in: folder, parts: tinyParts)
         let expected = (Array(tinyParts.keys) + [packed.lastPathComponent,
             notOurs.lastPathComponent, plain.lastPathComponent, link.lastPathComponent]).sorted()
         #expect(try files.contentsOfDirectory(atPath: folder.path).sorted() == expected)
     }
 
-    @Test func installReportsInUseWhenAnOldStagingFolderStaysHeld() async throws {
+    @Test func installSucceedsAndLeavesAnOldStagingFolderThatStaysHeld() async throws {
         let files = FileManager.default
         let folder = try makeFolder()
         defer { try? files.removeItem(at: folder) }
@@ -265,14 +267,46 @@ import WinSDK
         defer { heldFile.close() }
         let waits = Locked<[Int]>([])
 
-        await #expect(throws: WindowsVoiceModels.Failure.inUse) {
-            try await WindowsVoiceModels.installEngine(packed, in: folder, parts: tinyParts, sleep: { milliseconds in
-                waits.update { $0.append(milliseconds) }
-            })
-        }
+        let left = await WindowsVoiceModels.removeLeftoverStagingFolders(in: folder, sleep: { milliseconds in
+            waits.update { $0.append(milliseconds) }
+        })
 
+        #expect(left == [old.lastPathComponent])
         #expect(waits.value == [10, 20, 40, 80, 160, 320])
-        #expect(files.fileExists(atPath: old.path))
+        try await WindowsVoiceModels.installEngine(packed, in: folder, parts: tinyParts)
+        #expect(WindowsVoiceModels.isPresent(old))
+        for (name, digest) in tinyParts {
+            #expect(WindowsVoiceModels.sha256(folder.appendingPathComponent(name)) == digest)
+        }
+        let expected = (Array(tinyParts.keys) + [packed.lastPathComponent, old.lastPathComponent]).sorted()
+        #expect(try files.contentsOfDirectory(atPath: folder.path).sorted() == expected)
+    }
+
+    @Test func packedFileHeldAfterInstallLeavesTheEngineInstalled() async throws {
+        let files = FileManager.default
+        let folder = try makeFolder()
+        defer { try? files.removeItem(at: folder) }
+        let packed = try writePacked(folder)
+        let handle = CreateFileW(wideString(packed.path), DWORD(GENERIC_READ), DWORD(FILE_SHARE_READ), nil,
+                                 DWORD(OPEN_EXISTING), DWORD(FILE_ATTRIBUTE_NORMAL), nil)
+        try #require(handle != INVALID_HANDLE_VALUE)
+        let heldFile = HeldFile(handle)
+        defer { heldFile.close() }
+        let waits = Locked<[Int]>([])
+
+        try await WindowsVoiceModels.installEngine(packed, in: folder, parts: tinyParts)
+
+        for (name, digest) in tinyParts {
+            #expect(WindowsVoiceModels.sha256(folder.appendingPathComponent(name)) == digest)
+        }
+        #expect(try files.contentsOfDirectory(atPath: folder.path).sorted()
+            == (Array(tinyParts.keys) + [packed.lastPathComponent]).sorted())
+        let removed = await WindowsVoiceModels.removeItem(at: packed, sleep: { milliseconds in
+            waits.update { $0.append(milliseconds) }
+        })
+        #expect(!removed)
+        #expect(waits.value == [10, 20, 40, 80, 160, 320])
+        #expect(WindowsVoiceModels.isPresent(packed))
     }
 
     @Test func movingWaitsWhileItsSourceIsHeld() async throws {
@@ -314,8 +348,8 @@ import WinSDK
         }
 
         #expect(waits.value == [10, 20, 40, 80, 160, 320])
-        #expect(files.fileExists(atPath: source.path))
-        #expect(!files.fileExists(atPath: destination.path))
+        #expect(WindowsVoiceModels.isPresent(source))
+        #expect(!WindowsVoiceModels.isPresent(destination))
     }
 
     @Test func removingAVoiceRemovesAnOldStagingFolderAndLeavesOtherFiles() async throws {

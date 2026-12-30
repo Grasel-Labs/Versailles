@@ -53,26 +53,27 @@ extension WindowsVoiceModels {
     /// A file the engine still holds open cannot come out and says so.
     static func replace(at url: URL, sleep: (Int) -> Void = { Thread.sleep(forTimeInterval: Double($0) / 1000) }) throws {
         let files = FileManager.default
-        guard (try? files.destinationOfSymbolicLink(atPath: url.path)) != nil
-            || files.fileExists(atPath: url.path) else { return }
         do {
             try SecureFileStorage.retryingBusyFile(sleep: sleep) { try files.removeItem(at: url) }
         } catch {
+            if SecureFileStorage.isNotFoundError(error) { return }
             throw Failure.inUse
         }
     }
 
-    /// Removes `url`, waiting while Windows briefly holds it. Still held throws `Failure.inUse`.
+    /// Removes `url`, waiting while Windows briefly holds it. True when it is gone; still held is false.
+    @discardableResult
     @concurrent static func removeItem(
         at url: URL,
-        sleep: (Int) -> Void = { Thread.sleep(forTimeInterval: Double($0) / 1000) }
-    ) async throws {
-        let files = FileManager.default
-        guard files.fileExists(atPath: url.path) else { return }
+        sleep: @Sendable (Int) -> Void = { Thread.sleep(forTimeInterval: Double($0) / 1000) }
+    ) async -> Bool {
         do {
-            try SecureFileStorage.retryingBusyFile(sleep: sleep) { try files.removeItem(at: url) }
+            try SecureFileStorage.retryingBusyFile(sleep: sleep) {
+                try FileManager.default.removeItem(at: url)
+            }
+            return true
         } catch {
-            throw Failure.inUse
+            return SecureFileStorage.isNotFoundError(error)
         }
     }
 
@@ -80,7 +81,7 @@ extension WindowsVoiceModels {
     @concurrent static func moveItem(
         at source: URL,
         to destination: URL,
-        sleep: (Int) -> Void = { Thread.sleep(forTimeInterval: Double($0) / 1000) }
+        sleep: @Sendable (Int) -> Void = { Thread.sleep(forTimeInterval: Double($0) / 1000) }
     ) async throws {
         do {
             try SecureFileStorage.retryingBusyFile(sleep: sleep) {
@@ -91,26 +92,28 @@ extension WindowsVoiceModels {
         }
     }
 
+    private static func windowsAttributes(of url: URL) -> DWORD {
+        url.path.withCString(encodedAs: UTF16.self) { GetFileAttributesW($0) }
+    }
+
+    /// True when `url` is there, without opening it: a file another program holds unshared still counts.
+    static func isPresent(_ url: URL) -> Bool {
+        windowsAttributes(of: url) != DWORD(0xFFFF_FFFF)
+    }
+
     /// A folder the app itself makes for staging: a real folder, not a shortcut, whose whole name is a UUID.
     private static func isStagingLeftover(_ url: URL) -> Bool {
         guard UUID(uuidString: url.lastPathComponent) != nil else { return false }
-        let files = FileManager.default
-        guard (try? files.destinationOfSymbolicLink(atPath: url.path)) == nil else { return false }
-        let reparsePoint = url.path.withCString(encodedAs: UTF16.self) { path in
-            let attributes = GetFileAttributesW(path)
-            // 0x400 is a reparse point: a junction, a symbolic link, and the like.
-            return attributes != DWORD(0xFFFF_FFFF) && attributes & DWORD(0x400) != 0
-        }
-        guard !reparsePoint, let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else {
-            return false
-        }
-        return values.isDirectory == true && values.isSymbolicLink != true
+        let attributes = windowsAttributes(of: url)
+        guard attributes != DWORD(0xFFFF_FFFF) else { return false }
+        // 0x10 is a directory and 0x400 a reparse point: a junction, a symbolic link, and the like.
+        return attributes & DWORD(0x10) != 0 && attributes & DWORD(0x400) == 0
     }
 
     /// Deletes staging folders an earlier install left directly in `folder`. Returns the names that stayed.
     @concurrent static func removeLeftoverStagingFolders(
         in folder: URL,
-        sleep: (Int) -> Void = { Thread.sleep(forTimeInterval: Double($0) / 1000) }
+        sleep: @Sendable (Int) -> Void = { Thread.sleep(forTimeInterval: Double($0) / 1000) }
     ) async -> [String] {
         let files = FileManager.default
         let names = (try? files.contentsOfDirectory(atPath: folder.path)) ?? []
@@ -118,11 +121,7 @@ extension WindowsVoiceModels {
         for name in names where UUID(uuidString: name) != nil {
             let url = folder.appendingPathComponent(name, isDirectory: true)
             guard isStagingLeftover(url) else { continue }
-            do {
-                try await removeItem(at: url, sleep: sleep)
-            } catch {
-                left.append(name)
-            }
+            if !(await removeItem(at: url, sleep: sleep)) { left.append(name) }
         }
         return left
     }
@@ -131,11 +130,9 @@ extension WindowsVoiceModels {
         _ packed: URL,
         in folder: URL,
         parts: [String: String] = WindowsVoiceModel.engineParts,
-        sleep: (Int) -> Void = { Thread.sleep(forTimeInterval: Double($0) / 1000) }
+        sleep: @Sendable (Int) -> Void = { Thread.sleep(forTimeInterval: Double($0) / 1000) }
     ) async throws {
         let files = FileManager.default
-        let old = await removeLeftoverStagingFolders(in: folder, sleep: sleep)
-        guard old.isEmpty else { throw Failure.inUse }
         let staging = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try files.createDirectory(at: staging, withIntermediateDirectories: false)
         do {
@@ -152,9 +149,9 @@ extension WindowsVoiceModels {
                 }
             }
         } catch {
-            try? await removeItem(at: staging, sleep: sleep)
+            await removeItem(at: staging, sleep: sleep)
             throw error
         }
-        try await removeItem(at: staging, sleep: sleep)
+        await removeItem(at: staging, sleep: sleep)
     }
 }
