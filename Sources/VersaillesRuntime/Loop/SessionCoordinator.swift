@@ -577,6 +577,12 @@ public actor SessionCoordinator {
     private var recentScreens: [(generation: UInt64, snapshot: AccessibilitySnapshot)] = []
     private var recentScreensKept: Int { configuration.maxStepsPerTurn + 4 }
     private var pendingConfirmation: PendingConfirmation?
+    /// A stop already told to interrupt the question `question`, awaited by whoever reads the same stop next.
+    private struct HeardStopInterrupt {
+        var question: UUID
+        var task: Task<Void, Never>
+    }
+    private var heardStopInterrupt: HeardStopInterrupt?
     /// The last question that ended, and how: an answer that comes late is told from one that was already given.
     private var endedQuestion: (id: UUID, outcome: ConfirmationOutcome, act: ItemAct?)?
     /// The last questions that ended, the latest at the end. An answer that comes late may be to one of them.
@@ -2132,7 +2138,10 @@ public actor SessionCoordinator {
         if stopsNow {
             openQuestion = nil
             await dependencies.eventBus.publish(.transcript(transcript))
-            if isInterruptibleState || activeTurnTask != nil {
+            if let heard = heardStopInterrupt, pendingConfirmation?.id == heard.question {
+                heardStopInterrupt = nil
+                await heard.task.value
+            } else if isInterruptibleState || activeTurnTask != nil {
                 await interrupt(source: .voice, keepsMicrophone: transcript.providerID == LiveSpeechCoordinator.clauseProviderID || dependencies.keepsMicrophoneOnVoiceStop?() == true,
                                 saidAt: transcript.updatedAt)
             } else if state == .idle {
@@ -2432,8 +2441,30 @@ public actor SessionCoordinator {
             return takeBackTheRefusal(in: transcript.id)
         }
         // "Não, o da Débora" refuses this one and asks about hers.
-        if refuses, transcript.isFinal, another(transcript, than: pending.act) == nil { return resolveConfirmation(pending.id, .declined) }
+        if refuses, transcript.isFinal, another(transcript, than: pending.act) == nil {
+            // A bare stop is no refusal: it closes the question by interrupting the request as the voice stop.
+            if Self.isImmediateStopCommand(normalized: TextNormalizer.normalize(transcript.text)) {
+                if pending.refusals[transcript.id] == nil { pendingConfirmation?.refusals[transcript.id] = dependencies.onTheirWay.came() }
+                if heardStopInterrupt?.question != pending.id {
+                    let generation = activeTurnGeneration, question = pending.id
+                    let keepsMicrophone = transcript.providerID == LiveSpeechCoordinator.clauseProviderID || dependencies.keepsMicrophoneOnVoiceStop?() == true
+                    let saidAt = transcript.updatedAt
+                    let task = Task { [weak self] in
+                        guard let self else { return }
+                        await self.interruptHeardStop(question: question, generation: generation, keepsMicrophone: keepsMicrophone, saidAt: saidAt)
+                    }
+                    heardStopInterrupt = HeardStopInterrupt(question: question, task: task)
+                }
+                return
+            }
+            return resolveConfirmation(pending.id, .declined)
+        }
         if pending.refusals[transcript.id] == nil { pendingConfirmation?.refusals[transcript.id] = dependencies.onTheirWay.came() }
+    }
+
+    private func interruptHeardStop(question: UUID, generation: UInt64, keepsMicrophone: Bool, saidAt: Date) async {
+        guard activeTurnGeneration == generation, pendingConfirmation?.id == question else { return }
+        await interrupt(source: .voice, keepsMicrophone: keepsMicrophone, saidAt: saidAt)
     }
 
     /// Only the words that seemed to refuse take it back: what somebody says next, or in another microphone, says nothing of them.
