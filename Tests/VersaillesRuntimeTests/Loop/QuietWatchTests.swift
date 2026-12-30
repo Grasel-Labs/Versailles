@@ -66,7 +66,6 @@ struct QuietWatchTests {
     func lateQuietReadingWhereTimeDoesNotLeap() async {
         let time = ManualTimeSource(), playback = Playback(), held = LoopLatch(), once = Box(true)
         let watch = QuietWatch(playback, longestLook: .seconds(60), clock: time.source)
-        await watch.look()
         time.advance(by: .milliseconds(500))
         playback.takes {
             if once.value {

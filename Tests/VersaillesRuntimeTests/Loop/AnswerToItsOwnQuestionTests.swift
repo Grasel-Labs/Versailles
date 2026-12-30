@@ -5,6 +5,28 @@ import VersaillesPlatform
 import VersaillesTestSupport
 @testable import VersaillesRuntime
 
+private enum PendingSoundWatch {
+    case none, watch(QuietWatch), unreadable
+}
+
+extension SessionCoordinator {
+    /// Read inside the actor: no question open, its watch, or the private state it was read from no longer has that shape.
+    fileprivate func pendingSoundWatch() -> PendingSoundWatch {
+        guard pendingQuestion != nil else { return .none }
+        func unwrapped(_ value: Any) -> Any? {
+            let mirror = Mirror(reflecting: value)
+            guard mirror.displayStyle == .optional else { return value }
+            guard let wrapped = mirror.children.first else { return nil }
+            return unwrapped(wrapped.value)
+        }
+        guard let pending = Mirror(reflecting: self).children.first(where: { $0.label == "pendingConfirmation" })?.value,
+              let confirmation = unwrapped(pending),
+              let quiet = Mirror(reflecting: confirmation).children.first(where: { $0.label == "quiet" })?.value,
+              let watch = unwrapped(quiet) as? QuietWatch else { return .unreadable }
+        return .watch(watch)
+    }
+}
+
 /// An answer by voice is weighed for a moment. Meanwhile its question may be over, another may be on the screen, and sound may have come
 /// and gone.
 @Suite("An answer by voice: its own question, its whole length, its time", .timeLimit(.minutes(5)))
@@ -144,34 +166,20 @@ struct AnswerToItsOwnQuestionTests {
             #expect(await waitUntil { playback.timesHeard >= before + times })
         }
 
-        /// The watch of the pending question. Reached through the session's private state so the test can wait for its
-        /// readings to be recorded before the clock moves.
-        private var soundWatch: QuietWatch? {
-            func unwrapped(_ value: Any) -> Any? {
-                let mirror = Mirror(reflecting: value)
-                guard mirror.displayStyle == .optional else { return value }
-                guard let wrapped = mirror.children.first else { return nil }
-                return unwrapped(wrapped.value)
-            }
-            guard let pending = Mirror(reflecting: coordinator).children.first(where: { $0.label == "pendingConfirmation" })?.value,
-                  let confirmation = unwrapped(pending),
-                  let quiet = Mirror(reflecting: confirmation).children.first(where: { $0.label == "quiet" })?.value,
-                  let watch = unwrapped(quiet) else { return nil }
-            return watch as? QuietWatch
-        }
-
         /// The sound is over, and the look that found it last is too.
         func isQuiet() async {
             playback.play(false)
             let before = playback.timesAsked
             #expect(await waitUntil { playback.timesAsked > before + 1 })
-            guard await coordinator.pendingQuestion != nil else { return }
-            guard let watch = soundWatch else {
-                Issue.record("Bench.isQuiet could not read the sound watch from pendingConfirmation.quiet: that private state changed")
+            switch await coordinator.pendingSoundWatch() {
+            case .none:
                 return
+            case let .watch(watch):
+                // Wait for every reading asked before the clock moved to be recorded, and take one more now.
+                await watch.look()
+            case .unreadable:
+                Issue.record("Bench.isQuiet could not read the sound watch from pendingConfirmation.quiet: that private state changed")
             }
-            // Wait for every reading asked before the clock moved to be recorded, and take one more now.
-            await watch.look()
         }
 
         func runs(_ count: Int = 1) async -> Bool { await waitUntil { await executor.executedSteps.count == count } }
