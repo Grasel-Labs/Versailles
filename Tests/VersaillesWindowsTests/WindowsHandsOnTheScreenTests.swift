@@ -553,7 +553,6 @@ extension WindowsPillTests {
         #expect(began.duration(to: .now) < .milliseconds(700))
         guard case let .done(undo) = outcome else { Issue.record("\(outcome)"); return }
         #expect(undo.map(\.frame) == [left, right])
-        try await Task.sleep(for: .milliseconds(200))
         #expect(abs(WindowsWindowPlacement.visibleFrame(of: first).maxX - right.maxX) <= 2)
         #expect(abs(WindowsWindowPlacement.visibleFrame(of: second).minX - left.minX) <= 2)
     }
