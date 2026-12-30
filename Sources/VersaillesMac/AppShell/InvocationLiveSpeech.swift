@@ -453,6 +453,13 @@ final class InvocationLiveSpeech {
             }
         }
         guard !incoming.isEmpty else { return }
+        if let stop = voiceStopAt {
+            incoming.removeAll { request in
+                guard let said = Self.said(request) else { return false }
+                return said < stop
+            }
+            guard !incoming.isEmpty else { return }
+        }
         for request in incoming {
             switch request.kind {
             case let .immediate(transcript), let .clauseTurn(transcript), let .finalTurn(transcript): verdicts[transcript.id] = heardVerdict

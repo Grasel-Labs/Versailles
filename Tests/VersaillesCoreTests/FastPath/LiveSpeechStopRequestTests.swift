@@ -113,6 +113,20 @@ struct LiveSpeechStopRequestTests {
         #expect(!shape(requests).contains("stop"))
     }
 
+    @Test func aStopFromAPartialWithoutWordTimesIsDatedByTheSpeech() {
+        var (coordinator, _) = make()
+        var spoken = transcript("Para começar, abra o aplicativo")
+        spoken.endsSegment = true
+        let requests = coordinator.ingest(spoken) + coordinator.poll()
+        let stop = requests.compactMap { request -> Transcript? in
+            if case let .stop(words) = request.kind { words } else { nil }
+        }.first
+        guard let stop else { Issue.record("no stop: \(requests)"); return }
+        #expect(stop.text == "Para começar")
+        #expect(stop.startedAt == spoken.startedAt)
+        #expect(stop.updatedAt == spoken.updatedAt)
+    }
+
     @Test func aStopRequestKeepsTheClauseKindNeutral() {
         var (coordinator, advance) = make()
         let requests = speak(growing("rola pra baixo, para"), into: &coordinator, advance: advance)

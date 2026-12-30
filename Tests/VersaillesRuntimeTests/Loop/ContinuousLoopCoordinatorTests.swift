@@ -12,6 +12,7 @@ actor FakeStopListener: StopOnlyListening {
     var isListening: Bool { isOpen }
     private(set) var locales: [String] = []
     private var continuation: AsyncStream<ContinuousVoiceCommand>.Continuation?
+    private var heardContinuation: AsyncStream<HeardVoiceCommand>.Continuation?
 
     private(set) var activities: [StopListeningActivity] = []
     private(set) var expected: ExpectedAnswer?
@@ -34,10 +35,22 @@ actor FakeStopListener: StopOnlyListening {
     func holdWhatIsHeard(until latch: LoopLatch?) { handingOver = latch }
 
     private func give(_ command: ContinuousVoiceCommand) {
-        guard let handingOver else { return _ = continuation?.yield(command) }
-        Task { [continuation] in
+        let detail: HeardVoiceCommand
+        switch command {
+        case let .answer(answer): detail = HeardVoiceCommand(command: command, words: answer.words, began: answer.began)
+        default: detail = HeardVoiceCommand(command: command)
+        }
+        give(detail)
+    }
+
+    private func give(_ detail: HeardVoiceCommand) {
+        guard let handingOver else {
+            if let heardContinuation { return _ = heardContinuation.yield(detail) }
+            return _ = continuation?.yield(detail.command)
+        }
+        Task { [heardContinuation, continuation] in
             await handingOver.enterAndWait()
-            continuation?.yield(command)
+            if let heardContinuation { heardContinuation.yield(detail) } else { continuation?.yield(detail.command) }
         }
     }
 
@@ -63,6 +76,16 @@ actor FakeStopListener: StopOnlyListening {
         return stream
     }
 
+    func openHeard(locale: String, during activity: StopListeningActivity) async -> AsyncStream<HeardVoiceCommand> {
+        activities.append(activity)
+        openCount += 1
+        locales.append(locale)
+        isOpen = true
+        let (stream, continuation) = AsyncStream.makeStream(of: HeardVoiceCommand.self)
+        self.heardContinuation = continuation
+        return stream
+    }
+
     private(set) var leftFor: [MicrophoneHandover] = []
 
     func close(leavingItFor next: MicrophoneHandover) async {
@@ -75,12 +98,14 @@ actor FakeStopListener: StopOnlyListening {
         isOpen = false
         continuation?.finish()
         continuation = nil
+        heardContinuation?.finish()
+        heardContinuation = nil
     }
 
     /// The person says "pare".
-    func hearStop() {
+    func hearStop(words: String? = nil, began: ContinuousClock.Instant? = nil) {
         onTheirWay?.aStopCame()
-        give(.stop)
+        give(HeardVoiceCommand(command: .stop, words: words, began: began))
     }
 
     /// The person answers, by name unless told otherwise. `since`: when they began; by default, now. `question`: the one on the screen then.

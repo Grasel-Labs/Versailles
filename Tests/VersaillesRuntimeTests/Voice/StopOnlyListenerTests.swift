@@ -345,6 +345,43 @@ struct StopOnlyListenerTests {
         return (listener, heard, reader)
     }
 
+    @Test("the stop after an echo in the same text begins at the last stop word")
+    func lastStopWordTime() async throws {
+        let time = ManualTimeSource()
+        let recognizer = ScriptedOnDeviceRecognizer()
+        let listener = StopOnlyListener(audioInput: FakeAudioInput.openMicrophone(), recognizer: recognizer, clock: time.source)
+        let commands = await listener.openHeard(locale: "pt-BR", during: .request)
+        let session = try #require(await recognizer.sessions.first)
+        #expect(await SignalWait.poll(limit: .seconds(20), every: .milliseconds(1)) { await listener.gaveAudioForTesting })
+        let since = await listener.weighedForTesting
+        session.say("clicar no botão stop")
+        #expect(await SignalWait.poll(limit: .seconds(20), every: .milliseconds(1)) { await listener.weighedForTesting > since })
+        var iterator = commands.makeAsyncIterator()
+        let echo = try #require(await iterator.next())
+        #expect(echo.command == .stop)
+        let before = time.source.now()
+        time.advance(by: .seconds(5))
+        let weighed = await listener.weighedForTesting
+        session.say("clicar no botão stop stop", isFinal: true)
+        #expect(await SignalWait.poll(limit: .seconds(20), every: .milliseconds(1)) { await listener.weighedForTesting > weighed })
+        let person = try #require(await iterator.next())
+        #expect(person.command == .stop)
+        #expect(person.began.map { $0 >= before + .seconds(3) } == true, "the last stop word, not the first")
+        await listener.close()
+    }
+
+    @Test("the recognizer dies with a half-said 'para': the stop is told and listening opens again")
+    func failedWithPendingStopReopens() async throws {
+        let bench = try await AudioBench()
+        await bench.hear(AudioBench.sound(true, 400, from: 20))
+        #expect(await bench.say("para"))
+        bench.session.die()
+        #expect(await SignalWait.poll(limit: .seconds(20), every: .milliseconds(1)) { bench.heard.values == [.stop] })
+        #expect(await SignalWait.poll(limit: .seconds(20), every: .milliseconds(1)) { await bench.recognizer.sessions.count == 2 })
+        #expect(await SignalWait.poll(limit: .seconds(20), every: .milliseconds(1)) { await bench.listener.isListening })
+        await bench.close()
+    }
+
     @Test("'continua para' with no word after it stops 0.7 s later, however often it is rewritten")
     func unfinishedParaBecomesAStop() async throws {
         let time = ManualTimeSource()
@@ -366,7 +403,7 @@ struct StopOnlyListenerTests {
     private final class AudioBench: @unchecked Sendable {
         static let format = AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16)
         let time: ManualTimeSource, heard: HeardCommands, listener: StopOnlyListener, audio: FakeAudioInput
-        let session: ScriptedStopSession
+        let session: ScriptedStopSession, recognizer: ScriptedOnDeviceRecognizer
         private let reader: Task<Void, Never>
 
         init() async throws {
@@ -380,7 +417,7 @@ struct StopOnlyListenerTests {
                 for await command in commands { heard.add(command) }
                 heard.end()
             }
-            (self.time, self.heard, self.listener, self.audio, self.session, self.reader) = (time, heard, listener, audio, session, reader)
+            (self.time, self.heard, self.listener, self.audio, self.session, self.recognizer, self.reader) = (time, heard, listener, audio, session, recognizer, reader)
             #expect(await eventually { await listener.gaveAudioForTesting })
         }
 
