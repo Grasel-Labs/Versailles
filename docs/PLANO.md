@@ -2,7 +2,7 @@
 
 ## Objetivo
 
-Um agente de computer use em tempo real, de código aberto. A pessoa fala ou digita; ele vê a tela, age e pode ser interrompido a qualquer momento. Começa no macOS. Windows e Linux vêm depois.
+Um agente de computer use em tempo real, de código aberto. A pessoa fala ou digita; ele vê a tela, age e pode ser interrompido a qualquer momento. Roda no macOS, no Windows e no Linux.
 
 ## Decisões
 
@@ -41,7 +41,7 @@ Os alvos portáteis nunca importam frameworks da Apple. O `scripts/check-portabl
 | 2, ciclo em tempo real | ouvir, decidir, agir, verificar e interromper | integrada na `main`, com CI verde no macOS e no Linux |
 | 3 | MCP, modos Padrão e Rápido e avaliação com tarefas no estilo OSWorld | planejada |
 
-Windows e Linux entram depois, como novos adaptadores de `VersaillesPlatform`. O levantamento está em [`pesquisa/plataformas.md`](pesquisa/plataformas.md).
+Windows e Linux entraram na versão 0.3.0, como adaptadores de `VersaillesPlatform`. O levantamento está em [`pesquisa/plataformas.md`](pesquisa/plataformas.md).
 
 ## Futuro
 

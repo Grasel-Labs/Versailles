@@ -6,7 +6,7 @@ O Versailles está em pré-alfa e muda várias vezes por dia. Uma pessoa só dec
 
 ## O que ajuda mais agora
 
-- Testar em Macs diferentes, em português e em inglês, e contar o que falhou. O menu do app tem **Relatar falha**, que
+- Testar em computadores diferentes (Mac, Windows e Linux), em português e em inglês, e contar o que falhou. O menu do app tem **Relatar falha**, que
   mostra o que vai e abre a issue por você (num app compilado do código, ele só copia ou salva o relatório).
 - Consertar frases que ele entende errado. Os pedidos resolvidos sem modelo estão em `Sources/VersaillesCore/FastPath/`.
 - Novas línguas: hoje o app só fala português e inglês, e já pediram chinês. Combine antes.
@@ -15,9 +15,9 @@ O Versailles está em pré-alfa e muda várias vezes por dia. Uma pessoa só dec
 ## Antes de começar
 
 - **Direto no PR:** conserto de erro com um teste, texto errado, tradução, documentação, teste que faltava.
-- **Antes, uma issue e um "pode fazer":** recurso novo, mudança no visual, provedor novo, permissão nova, mudança nas
-  regras de segurança e outro sistema (Windows, Linux). Hoje o Versailles é só para Mac, e ainda não está decidido se
-  outros sistemas ficam neste repositório.
+- **Antes, uma issue e um "pode fazer":** recurso novo, mudança no visual, provedor novo, permissão nova e mudança nas
+  regras de segurança.
+- O Versailles roda no macOS, no Windows e no Linux. O que muda o app vale para os três; se só um precisa, diga por quê.
 - Um PR grande sem combinar pode ser fechado sem revisão: é uma pessoa só revisando, e conversar antes poupa trabalho.
 - Falha de segurança também vai por issue: conte o que acontece sem publicar o passo a passo nem dados pessoais, e a gente continua dali.
 
@@ -64,7 +64,7 @@ Versailles is pre-alpha and changes several times a day. One person decides what
 
 ## What helps most right now
 
-- Trying it on different Macs, in Portuguese and English, and telling us what failed. The app menu has **Report a
+- Trying it on different computers (Mac, Windows and Linux), in Portuguese and English, and telling us what failed. The app menu has **Report a
   problem**, which shows what goes and opens the issue for you (an app built from source only copies or saves it).
 - Fixing phrases it gets wrong. Requests handled without a model live in `Sources/VersaillesCore/FastPath/`.
 - New languages: today the app only speaks Portuguese and English, and people have asked for Chinese. Ask first.
@@ -73,9 +73,9 @@ Versailles is pre-alpha and changes several times a day. One person decides what
 ## Before you start
 
 - **Straight to a pull request:** a bug fix with a test, wrong text, translation, documentation, a missing test.
-- **First an issue and a "go ahead":** a new feature, a visual change, a new provider, a new permission, a change to the
-  safety rules, and another system (Windows, Linux). Today Versailles is Mac only, and it is not decided yet whether
-  other systems live in this repository.
+- **First an issue and a "go ahead":** a new feature, a visual change, a new provider, a new permission and a change to
+  the safety rules.
+- Versailles runs on macOS, Windows and Linux. What changes the app goes to the three; if only one needs it, say why.
 - A large pull request nobody agreed on may be closed without review: one person reviews, and talking first saves work.
 - A security flaw also goes in an issue: say what happens without posting the step by step or personal data, and we take it from there.
 

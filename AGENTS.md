@@ -1,6 +1,7 @@
 # AGENTS.md
 
-Versailles is a Mac voice assistant that reads the screen and acts on it. It is a Swift package.
+Versailles is a voice assistant for macOS, Windows and Linux that reads the screen and acts on it. It is a Swift package.
+A change to what the app does goes to the three systems together.
 Read [CONTRIBUTING.md](CONTRIBUTING.md) for what can be sent and how. This file is what is easy to get wrong.
 
 ## Commands
@@ -31,6 +32,8 @@ scripts/package-app.sh                         # signed .app under ~/.versailles
 - `Sources/VersaillesMac`: Accessibility, capture, input, audio, speech, overlay, windows, updates. Mac only.
 - `Sources/VersaillesApp`: entry point and menu bar. Mac only.
 - `Sources/VersaillesLinux`, `Resources/linux`: Ubuntu with GNOME. Linux only. See `docs/arquitetura/linux.md`.
+- `Sources/VersaillesWindows`, `Sources/VersaillesWinApp`: Windows only. `Sources/VersaillesLinuxApp`: the Linux entry point.
+  How each system is built and tested: `.github/workflows/ci.yml` (Windows), `ci-linux.yml` and `ci-mac.yml`.
 - `relay/`: Node server that turns "Report a problem" into an issue. Test: `cd relay && node --test`.
 - `bench/`: measurements. `spikes/`: early experiments. Neither is part of the root package or CI.
 
@@ -56,6 +59,13 @@ scripts/package-app.sh                         # signed .app under ~/.versailles
   `scripts/package-app.sh` may create its own signing keychain.
 - Write comments in English that say why, with no names of people or tools.
 - Leave `.github/workflows` and `scripts/release.sh` alone unless they are the subject.
+
+## Judgment
+
+What a machine can check is in the code, the types and the tests. What needs judgment is in `.agents/skills/`, one page
+each. Read the one you need when you need it: `project-goals`, `design-principles` and `empirical-research` to decide,
+`prioritization` to choose what comes next, `code-review` and `perf-analysis` before a change goes in, `create-skill` to
+change any of them.
 
 ## Before you hand it over
 
