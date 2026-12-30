@@ -802,6 +802,48 @@ struct SessionCoordinatorTests {
         await harness.coordinator.stop()
     }
 
+    @Test("A stop heard before the voice event interrupts the question as voice")
+    func stopHeardBeforeTheVoiceEventInterrupts() async throws {
+        let step = LoopTestFixtures.step(.click(target: .element(ElementID(rawValue: "e3")), button: .left, count: 1), risk: .high)
+        let gate = FakeStepGate { step, _ in
+            .confirm(
+                request: ConfirmationRequest(
+                    id: UUID(),
+                    summary: "Confirmar?",
+                    risk: .high,
+                    step: step,
+                    expiresAt: .distantFuture
+                )
+            )
+        }
+        let router = FakeTurnRouter { _, _ in .local(steps: [step]) }
+        let harness = LoopTestHarness(router: router, gate: gate, overlay: LoopFakeOverlay(confirmationBehavior: .hang))
+        let collector = await EventCollector(bus: harness.eventBus)
+
+        await harness.coordinator.start()
+        await harness.coordinator.handleTranscript(LoopTestFixtures.transcript("apaga tudo"))
+        let awaiting = await waitUntil { await harness.coordinator.hasPendingConfirmation }
+        #expect(awaiting)
+
+        // As `telling` does before the voice event reaches the handler: a "para" is told to `heard` first. Even with
+        // the event still behind a busy reader, the stop itself has to close the question and interrupt as voice.
+        await harness.coordinator.heard(LoopTestFixtures.transcript("para"))
+
+        #expect(await waitUntil { await harness.coordinator.state != .awaitingConfirmation })
+        try #require(await harness.coordinator.state == .interrupted)
+
+        _ = await collector.waitFor { $0.contains(.interrupted(.voice)) }
+        #expect(await collector.interrupts() == [.voice])
+        #expect(await harness.executor.executedSteps.isEmpty)
+        #expect(await waitUntil { await !harness.coordinator.hasPendingConfirmation })
+
+        let idle = await harness.time.advanceUntil { await harness.coordinator.state == .idle }
+        #expect(idle)
+
+        await collector.stop()
+        await harness.coordinator.stop()
+    }
+
     @Test("Interrupt during acting cancels generator stream so step 2 never emits or executes")
     func interruptCancelsGeneratorAndSkipsNextStep() async {
         let step1 = LoopTestFixtures.step(.wait(milliseconds: 200))
