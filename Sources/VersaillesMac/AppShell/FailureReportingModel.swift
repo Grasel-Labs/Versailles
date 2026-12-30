@@ -53,7 +53,7 @@ public final class FailureReportingModel {
         try? await store.record(
             area: .configuration,
             code: code,
-            message: SettingsFileFailure.logMessage(for: error, code: code)
+            message: SettingsFileFailure.logMessage(for: error)
         )
         revision += 1
     }

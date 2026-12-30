@@ -218,7 +218,7 @@ public actor WindowsSettings {
         try? await log.record(
             area: .configuration,
             code: code,
-            message: SettingsFileFailure.logMessage(for: error, code: code)
+            message: SettingsFileFailure.logMessage(for: error)
         )
         privacy.revision += 1
     }

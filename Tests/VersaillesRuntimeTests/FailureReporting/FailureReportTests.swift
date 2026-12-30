@@ -64,9 +64,10 @@ struct FailureReportTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = FailureLogStore(directoryURL: directory, appVersion: "2.0.0", isEnabled: true)
         let failure = SettingsFileFailure(step: .replace, code: 32, message: "Failed to replace providers configuration")
-        let message = SettingsFileFailure.logMessage(for: failure, code: "settings.save")
+        let message = SettingsFileFailure.logMessage(for: failure)
         #expect(message == "Settings operation failed (replace, 32)")
-        #expect(SettingsFileFailure.logMessage(for: nil, code: "settings.save") == "Settings operation failed")
+        #expect(SettingsFileFailure.logMessage(for: nil) == "Settings operation failed")
+        #expect(SettingsFileFailure.logMessage(for: VersaillesError.decoding("corrupt providers configuration")) == "Settings operation failed")
         try await store.record(area: .configuration, code: "settings.save", message: message)
         let package = try await FailureReportBuilder(store: store, environment: environment()).makePackage()
 

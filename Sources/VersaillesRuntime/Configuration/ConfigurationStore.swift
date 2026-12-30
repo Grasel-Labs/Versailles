@@ -695,33 +695,15 @@ public struct SettingsFileFailure: Error, Hashable, LocalizedError, Sendable {
 
     public var errorDescription: String? { message }
 
-    /// The message for the settings failure log: today's text, plus the step and numeric code when both are known.
-    /// It never includes the file path, the user name, or the contents.
-    public static func logMessage(for error: (any Error)?, code: String) -> String {
-        let details = logDetails(for: error, code: code)
-        guard let step = details.step, let errorCode = details.code else {
-            return "Settings operation failed"
-        }
-        return "Settings operation failed (\(step), \(errorCode))"
-    }
-
-    /// The step and numeric code for the settings failure log; never includes a path, user name, or contents.
-    static func logDetails(for error: (any Error)?, code: String) -> (step: String?, code: Int?) {
-        if let failure = error as? SettingsFileFailure {
-            return (failure.step.rawValue, failure.code)
-        }
-        guard let error else { return (nil, nil) }
-        let step = code.hasSuffix(".load") ? Step.read.rawValue : nil
-        let numeric = numericCode(of: error)
-        return (step, numeric == 0 ? nil : numeric)
+    /// The message for the settings failure log: today's text, plus the step and numeric code of a `SettingsFileFailure`.
+    /// Any other error keeps today's text. It never includes the file path, the user name, or the contents.
+    public static func logMessage(for error: (any Error)?) -> String {
+        guard let failure = error as? SettingsFileFailure else { return "Settings operation failed" }
+        return "Settings operation failed (\(failure.step.rawValue), \(failure.code))"
     }
 
     /// The most specific numeric code in `error`: its Win32 code, a POSIX code under it, or its NSError code.
     static func numericCode(of error: any Error) -> Int {
-        if let failure = error as? SettingsFileFailure { return failure.code }
-        if let versailles = error as? VersaillesError, case let .system(_, code) = versailles {
-            return Int(code)
-        }
         if let windowsCode = SecureFileStorage.windowsErrorCode(of: error) {
             return windowsCode
         }
