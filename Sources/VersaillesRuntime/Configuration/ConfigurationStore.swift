@@ -724,16 +724,16 @@ public struct SettingsFileFailure: Error, Hashable, LocalizedError, Sendable {
     }
 }
 
-enum SecureFileStorage {
+package enum SecureFileStorage {
     /// The waits before each new try when Windows briefly holds a file another program opened.
-    static let busyFileWaits: [Int] = [10, 20, 40, 80, 160, 320]
+    package static let busyFileWaits: [Int] = [10, 20, 40, 80, 160, 320]
 
     /// Sharing violation, lock violation, and access denied while the destination is about to be deleted.
     private static let busyFileCodes: Set<Int> = [5, 32, 33]
 
     /// Runs `write`, trying again after growing short waits while Windows reports the file as busy.
     /// Any other error, or a file still busy after the last wait, is thrown at once.
-    static func retryingBusyFile<T>(
+    package static func retryingBusyFile<T>(
         waits: [Int] = busyFileWaits,
         sleep: (Int) -> Void = { Thread.sleep(forTimeInterval: Double($0) / 1000) },
         _ write: () throws -> T
@@ -1624,7 +1624,11 @@ public struct ConfigurationStore: Sendable {
 
     /// Reads, scans for plaintext secrets, strictly decodes, and validates `ProvidersConfiguration`.
     public func load() throws -> ProvidersConfiguration {
-        let data = try SecureFileStorage.readData(at: fileURL, errorLabel: "providers configuration")
+        try load(sleep: { Thread.sleep(forTimeInterval: Double($0) / 1000) })
+    }
+
+    func load(sleep: (Int) -> Void) throws -> ProvidersConfiguration {
+        let data = try SecureFileStorage.readData(at: fileURL, errorLabel: "providers configuration", sleep: sleep)
         return try Self.decode(data)
     }
 
@@ -1651,6 +1655,10 @@ public struct ConfigurationStore: Sendable {
     /// `ProvidersConfiguration` with POSIX mode `0600` inside a `0700` user-owned directory.
     /// Writes nothing if validation fails.
     public func save(_ configuration: ProvidersConfiguration) throws {
+        try save(configuration, sleep: { Thread.sleep(forTimeInterval: Double($0) / 1000) })
+    }
+
+    func save(_ configuration: ProvidersConfiguration, sleep: (Int) -> Void) throws {
         try ConfigurationValidator.validate(configuration)
         let normalized = Self.normalizeBaseURLs(in: configuration)
 
@@ -1661,7 +1669,7 @@ public struct ConfigurationStore: Sendable {
         // Defense in depth: verify the exact bytes to be written pass strict decoding and secret scans.
         _ = try Self.decode(data)
 
-        try SecureFileStorage.writeAtomically(data, to: fileURL, errorLabel: "providers configuration")
+        try SecureFileStorage.writeAtomically(data, to: fileURL, errorLabel: "providers configuration", sleep: sleep)
     }
 
     private static func normalizeBaseURLs(in configuration: ProvidersConfiguration) -> ProvidersConfiguration {
