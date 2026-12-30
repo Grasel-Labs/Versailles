@@ -69,6 +69,8 @@ struct CatalogAndFolders: FastPathApplicationResolving {
             ? FastPathApplication(displayName: name, bundleID: name) : catalog.resolveExactApplication(named: name)
     }
     func resolveApplication(bundleID: String) -> FastPathApplication? { catalog.resolveApplication(bundleID: bundleID) }
+    func hasApplicationAlias(_ normalizedName: String) -> Bool { catalog.hasApplicationAlias(normalizedName) }
+    func application(wholeNamed name: String) -> FastPathApplication? { catalog.application(wholeNamed: name) }
     func applications(beginningWith name: String, where isWanted: (FastPathApplication) -> Bool) -> [FastPathApplication] {
         catalog.applications(beginningWith: name, where: isWanted)
     }

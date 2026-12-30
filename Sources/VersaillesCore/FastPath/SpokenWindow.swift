@@ -37,21 +37,45 @@ struct SpokenWindow {
             var name = start
             if opening.contains(words[name]) || isPlacing { name += 1 }
             while name < words.count, articles.contains(words[name]) { name += 1 }
-            let said = WindowPlace.said(in: words, from: name), end = said?.words.upperBound ?? words.count
+            let said = WindowPlace.said(in: words, from: name)
+            var end = said?.words.upperBound ?? words.count
             // "Embaixo à…" may still be a corner.
             guard let said, isOver || !said.mayBeOfSomething || !WindowPlace.mayBegin(with: words[end...]) else {
                 if !isPlacing, let begun = begun(in: tokens, from: start, name: name, isEnglish: first == "open", resolver) { result.append(begun) }
                 break
             }
+            let placeEnd = end
+            if said.isLed, let again = Self.repeatedPlaceEnd(in: tokens, from: end, matching: said.place, isOver: isOver) {
+                end = again
+            }
             guard end == words.count || LiveSpeechSegmenter.connectors.contains(words[end]) || tokens.tokens[end - 1].punctuationAfter else { break }
             let nameEnd = said.words.lowerBound
             guard said.isLed, nameEnd > name, let (app, order) = named(name..<nameEnd, in: tokens, from: start, resolver) else { break }
-            result.append(Self(segment: LiveSpeechSegment(text: order + " " + tokens.text(of: nameEnd..<end)), application: app,
+            let segment = LiveSpeechSegment(text: order + " " + tokens.text(of: nameEnd..<placeEnd), words: Array(words[start..<end]))
+            result.append(Self(segment: segment, application: app,
                                start: start, nameEnd: nameEnd, end: end, place: said.place, isPlacingOnly: isPlacing))
             start = end
             while start < words.count, LiveSpeechSegmenter.connectors.contains(words[start]) { start += 1 }
         }
         return result
+    }
+
+    /// Where consecutive led repetitions of `place` (such as "na esquerda na esquerda") end from `start`,
+    /// or nil when `tokens` does not begin with one.
+    static func repeatedPlaceEnd(in tokens: LiveSpeechTokens, from start: Int, matching place: WindowPlace, isOver: Bool = true) -> Int? {
+        let words = tokens.words
+        var cursor = start
+        while cursor < words.count {
+            guard let again = WindowPlace.said(in: words, from: cursor),
+                  again.words.lowerBound == cursor, again.isLed, again.place == place else { break }
+            let after = again.words.upperBound
+            guard isOver || !again.mayBeOfSomething || !WindowPlace.mayBegin(with: words[after...]) else { break }
+            // "na esquerda do Mail" places relative to Mail, not a repeated screen edge.
+            if after < words.count, ["do", "da", "de", "of"].contains(words[after]) { return nil }
+            if again.mayBeOfSomething, after < words.count, ["the", "my"].contains(words[after]) { return nil }
+            cursor = after
+        }
+        return cursor > start ? cursor : nil
     }
 
     /// "Abriu terminal na direita", said to the assistant on purpose: when the whole sentence is only applications and the places of their

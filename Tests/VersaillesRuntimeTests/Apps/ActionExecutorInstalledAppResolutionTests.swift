@@ -166,4 +166,72 @@ struct ActionExecutorInstalledAppResolutionTests {
         #expect(outcome == .success)
         #expect(applications.recordedOpenedApplications() == ["Safari"])
     }
+
+    @Test("A planner step asking for bloco de notas resolves to the same app as the local path on each system",
+          arguments: [HostSystem.mac, .windows, .linux])
+    func plannerBlocoDeNotasMatchesLocalPathOnEachSystem(_ system: HostSystem) async {
+        let catalog: InstalledAppsCatalog
+        let expectedBundleID: String
+        switch system {
+        case .mac:
+            catalog = InstalledAppsCatalog(initialApps: [
+                InstalledApp(displayName: "Notas", bundleID: "com.apple.Notes", path: "/System/Applications/Notes.app"),
+                InstalledApp(displayName: "Editor de Texto", bundleID: "com.apple.TextEdit", path: "/System/Applications/TextEdit.app", alternateNames: ["TextEdit"]),
+            ])
+            expectedBundleID = "com.apple.Notes"
+        case .windows:
+            catalog = InstalledAppsCatalog(initialApps: [
+                InstalledApp(displayName: "Notepad", bundleID: "notepad.exe", path: #"C:\Windows\System32\notepad.exe"#),
+            ], aliases: FastPathConfig.windowsAppAliases)
+            expectedBundleID = "notepad.exe"
+        case .linux:
+            let linuxAliases = AppNameMatcher.defaultAliases.filter { !$0.value.hasPrefix("com.apple.") }
+            catalog = InstalledAppsCatalog(initialApps: [
+                InstalledApp(displayName: "Editor de Texto", bundleID: "org.gnome.texteditor", path: "/usr/share/applications/org.gnome.TextEditor.desktop",
+                             alternateNames: ["Bloco de notas", "Notepad", "meu bloco de notas", "app de notas"]),
+            ], aliases: linuxAliases)
+            expectedBundleID = "org.gnome.texteditor"
+        }
+
+        let applications = FakeApplicationController()
+        let executor = ActionExecutor(
+            input: FakeInputDriver(),
+            applications: applications,
+            accessibility: FakeAccessibilityReader(),
+            applicationResolver: catalog,
+            clock: RecordingClock(),
+            system: system
+        )
+        let outcome = await executor.execute(ActionStep(id: UUID(), action: .openApplication(name: "bloco de notas"), origin: .planner))
+        #expect(outcome == .success)
+        #expect(applications.recordedOpenedApplications() == [expectedBundleID])
+
+        if system == .mac {
+            #expect(await executor.execute(ActionStep(id: UUID(), action: .openApplication(name: "Editor de Texto"), origin: .planner)) == .success)
+            #expect(await executor.execute(ActionStep(id: UUID(), action: .openApplication(name: "TextEdit"), origin: .planner)) == .success)
+            #expect(applications.recordedOpenedApplications() == ["com.apple.Notes", "com.apple.TextEdit", "com.apple.TextEdit"])
+
+            // Prefix/fuzzy names still fail closed.
+            let prefix = await executor.execute(ActionStep(id: UUID(), action: .openApplication(name: "bloc"), origin: .planner))
+            guard case .failed = prefix else { Issue.record("Expected prefix to fail closed"); return }
+        }
+    }
+
+    @Test func exactBlocoDeNotasAppWinsOverNotasAliasInActionExecutor() async {
+        let applications = FakeApplicationController()
+        let catalog = InstalledAppsCatalog(initialApps: [
+            InstalledApp(displayName: "Notas", bundleID: "com.apple.Notes", path: "/System/Applications/Notes.app"),
+            InstalledApp(displayName: "Bloco de Notas", bundleID: "com.example.notes", path: "/Applications/Bloco de Notas.app"),
+        ])
+        let executor = ActionExecutor(
+            input: FakeInputDriver(),
+            applications: applications,
+            accessibility: FakeAccessibilityReader(),
+            applicationResolver: catalog,
+            clock: RecordingClock(),
+            system: .mac
+        )
+        #expect(await executor.execute(ActionStep(id: UUID(), action: .openApplication(name: "bloco de notas"), origin: .planner)) == .success)
+        #expect(applications.recordedOpenedApplications() == ["com.example.notes"])
+    }
 }

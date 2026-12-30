@@ -367,4 +367,17 @@ struct LinuxApplicationsTests {
         let opened = try await controller.open(application: "Janela Atras")
         #expect(opened.pid == 9001)
     }
+
+    @Test("CatalogAndFolders forwards whole-name and alias lookup to the catalog")
+    func catalogAndFoldersForwardsWholeNameLookup() {
+        let catalog = InstalledAppsCatalog(initialApps: [
+            InstalledApp(displayName: "Editor de Texto", bundleID: "org.gnome.texteditor", path: "/usr/share/applications/org.gnome.TextEditor.desktop",
+                         alternateNames: ["Bloco de notas", "Notepad"]),
+        ], aliases: ["editor": "org.gnome.texteditor"])
+        let wrapped = CatalogAndFolders(catalog: catalog)
+        #expect(wrapped.application(wholeNamed: "bloco de notas")?.bundleID == "org.gnome.texteditor")
+        #expect(wrapped.application(wholeNamed: "editor")?.bundleID == "org.gnome.texteditor")
+        #expect(wrapped.hasApplicationAlias("editor"))
+        #expect(wrapped.application(wholeNamed: "edito") == nil)
+    }
 }

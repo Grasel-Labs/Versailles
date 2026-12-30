@@ -386,13 +386,26 @@ enum WindowRequest {
                 guard isOrder || [.left, .right].contains(said.place), said.isLed || hasVerb, isFront || end > rest.start, !(keeps && said.mayBeOverTheRest),
                       isFront || opens != nil || [.left, .right].contains(said.place) || !namesThings(rest.start..<end),
                       let subject = isFront ? .front : rest.subject(upTo: end, applications, isPlacing: hasVerb && opens == nil, openedWith: opens) else { return nil }
+                var lastPlace = said.place
                 orders.append(Order(application: subject.application, keys: keys))
                 guard rest.goPast(said) else { return nil }
-                while isOrder, let isDenied = rest.takesBack() {
-                    rest.skipPlacing()
-                    guard let other = WindowPlace.said(in: plain, from: rest.start), other.words.lowerBound == rest.start,
-                          let keys = other.place.keys(on: system), rest.goPast(other) else { return nil }
-                    if !isDenied { orders[orders.count - 1].keys = keys }
+                while isOrder {
+                    if let isDenied = rest.takesBack() {
+                        rest.skipPlacing()
+                        guard let other = WindowPlace.said(in: plain, from: rest.start), other.words.lowerBound == rest.start,
+                              let keys = other.place.keys(on: system), rest.goPast(other) else { return nil }
+                        if !isDenied {
+                            orders[orders.count - 1].keys = keys
+                            lastPlace = other.place
+                        }
+                    } else if let again = WindowPlace.said(in: plain, from: rest.start), again.words.lowerBound == rest.start,
+                              again.isLed, again.place == lastPlace,
+                              again.words.upperBound == plain.count || !["do", "da", "de", "of"].contains(plain[again.words.upperBound]),
+                              !again.mayBeOfSomething || again.words.upperBound == plain.count || !["the", "my"].contains(plain[again.words.upperBound]) {
+                        guard rest.goPast(again) else { return nil }
+                    } else {
+                        break
+                    }
                 }
                 let courtesyThen = rest.skipCourtesy(seeing: Self.timeLed)
                 guard courtesyThen.any || rest.start == plain.count || isOrder && isMarked[rest.start - 1] else { return nil }

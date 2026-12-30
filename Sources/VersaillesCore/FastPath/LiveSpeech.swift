@@ -1649,10 +1649,27 @@ public struct LiveSpeechCoordinator: Sendable {
             starts.append(cursor)
             cursor = end
         }
-        let restStart = cursor
+        var restStart = cursor
         while cursor < words.count, LiveSpeechSegmenter.connectors.contains(words[cursor]) { cursor += 1 }
         guard cursor < words.count else {
             return [LiveSpeechRequest(kind: .finalHandled, detail: localizedText("Pedido concluído", "Request finished"), skippedClauses: acted.count)]
+        }
+        if let donePlace = acted.last?.window?.place,
+           let afterRepeated = SpokenWindow.repeatedPlaceEnd(in: tokens, from: cursor, matching: donePlace) {
+            let trailing = words[afterRepeated...]
+            if trailing.allSatisfy(Self.softWords.contains) {
+                return [LiveSpeechRequest(kind: .finalHandled, detail: localizedText("Pedido concluído", "Request finished"), skippedClauses: acted.count)]
+            }
+            if let first = trailing.first, LiveSpeechSegmenter.connectors.contains(first) {
+                let afterConnector = words[afterRepeated...].firstIndex { !LiveSpeechSegmenter.connectors.contains($0) } ?? words.count
+                if afterConnector == words.count {
+                    return [LiveSpeechRequest(kind: .finalHandled, detail: localizedText("Pedido concluído", "Request finished"), skippedClauses: acted.count)]
+                }
+                if !Self.correctionWords.contains(words[afterConnector]), words[afterConnector] != "not" {
+                    restStart = afterRepeated
+                    cursor = afterConnector
+                }
+            }
         }
         let remaining = LiveSpeechSegment(text: tokens.text(from: restStart), words: Array(words[restStart...]))
         if asksForNothingMore(remaining.words) || hasJustOpened && SpokenWindow.onlyBeginsAPlace(remaining.words) {

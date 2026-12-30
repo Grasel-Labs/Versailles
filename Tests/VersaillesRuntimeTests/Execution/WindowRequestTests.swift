@@ -428,6 +428,37 @@ struct WindowRequestTests {
             .compactMap { try? $0.line(on: .mac) } == ["open \"Bloco de Notas\"", Self.left])
     }
 
+    @Test("A repeated place counts once and a spoken correction with or without commas uses the last place", arguments: [
+        ("abre o Cartas na esquerda na esquerda.", ["open \"Cartas\"", left]),
+        ("abre o Cartas na esquerda, na esquerda.", ["open \"Cartas\"", left]),
+        ("abre o Cartas na esquerda na esquerda na esquerda", ["open \"Cartas\"", left]),
+        ("abre o Cartas na esquerda na esquerda por favor", ["open \"Cartas\"", left]),
+        ("open Cartas on the left on the left", ["open \"Cartas\"", left]),
+        ("abre o Cartas na direita não na esquerda", ["open \"Cartas\"", left]),
+        ("abre o Cartas na direita, não, na esquerda", ["open \"Cartas\"", left]),
+        ("abre o Cartas na direita não, na esquerda", ["open \"Cartas\"", left]),
+        ("abre o Cartas na direita, não na esquerda", ["open \"Cartas\"", right]),
+        ("abre o Cartas na esquerda na esquerda, não, na direita", ["open \"Cartas\"", right]),
+        ("abre o Cartas na direita, não, na esquerda na esquerda", ["open \"Cartas\"", left]),
+        ("open Cartas on the right no on the left", ["open \"Cartas\"", left]),
+        ("open Cartas on the right, no, on the left", ["open \"Cartas\"", left]),
+        ("abre o Cartas na esquerda e o Bloco Azul na esquerda", ["open \"Cartas\"", left, "open \"Bloco Azul\"", left]),
+        ("abre o Bloco Azul na direita e abre o Cartas na esquerda na esquerda.", ["open \"Bloco Azul\"", right, "open \"Cartas\"", left]),
+    ] as [(String, [String])])
+    func repeatedAndCorrectedPlaces(_ request: String, _ expected: [String]) {
+        #expect(lines(request) == expected, "\(request)")
+    }
+
+    @Test("Two different places without a correction, bare repeats, or relative places stay out of WindowRequest", arguments: [
+        "abre o Cartas na esquerda na direita",
+        "abre o Cartas na esquerda na esquerda do Bloco Azul",
+        "abre o Cartas em cima em cima do Bloco Azul",
+        "open Cartas on the left left",
+    ])
+    func nearMissesForRepeatedPlace(_ request: String) {
+        #expect(lines(request) == nil, "\(request)")
+    }
+
     @Test("The file manager and the calculator have their common names on the Mac")
     func commonNamesOnTheMac() {
         let apps = InstalledAppsCatalog(initialApps: [

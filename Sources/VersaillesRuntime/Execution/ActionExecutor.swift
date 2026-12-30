@@ -1003,7 +1003,7 @@ public struct ActionExecutor: Sendable {
         return try await applications.open(application: identifier)
     }
 
-    /// The identity to open for `name`: the installed application the catalog knows by it, else the running
+    /// The identity to open for `name`: the installed application the catalog knows by it (exact name or whole alias), else the running
     /// application whose bundle identifier it is (a system app the catalog does not list is still there to be
     /// brought forward). Anything else is refused: a name is never handed to the system to guess. The folders that Windows knows by a name of
     /// its own ("shell:Downloads") are in no catalog, and only the ones of the table are opened; so are the pages of its Settings.
@@ -1012,6 +1012,7 @@ public struct ActionExecutor: Sendable {
         if system == .windows, let page = FastPathConfig.windowsSettingsPage(named: name) { return page }
         guard let applicationResolver else { return name }
         if let resolved = applicationResolver.resolveExactApplication(named: name) { return resolved.bundleID }
+        if let resolved = applicationResolver.application(wholeNamed: name) { return resolved.bundleID }
         let running = try await applications.runningApplications()
         guard let bundleID = running.compactMap(\.bundleID).first(where: { $0.caseInsensitiveCompare(name) == .orderedSame })
         else { throw VersaillesError.invalidInput(ApplicationOpenFailure.unresolvedReason(name)) }

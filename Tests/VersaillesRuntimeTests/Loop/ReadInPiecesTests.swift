@@ -257,4 +257,150 @@ struct ReadInPiecesTests {
     @Test func whatIsAskedAfterItWasLeftIsForWhatWasThereBefore() {
         check("abre o Notas, não, deixa pra lá e escreve bom dia", "pt-BR", Outcome(done: ["type \"bom dia\" in front"]))
     }
+
+    @Test("Repeated or corrected place for bloco de notas opens only Terminal and Notas with no model call", arguments: [
+        ("abre o Terminal na direita e abre o bloco de notas na esquerda na esquerda.", false),
+        ("abre o Terminal na direita e abre o bloco de notas na direita, não, na esquerda.", true),
+        ("abre o Terminal na direita e abre o bloco de notas na direita não na esquerda.", true),
+    ])
+    func repeatedPlaceAndCorrectionWithBlocoDeNotas(_ sentence: String, _ allowsCorrectionMove: Bool) {
+        let catalog = InstalledAppsCatalog(initialApps: [
+            InstalledApp(displayName: "Terminal", bundleID: "com.apple.Terminal", path: "/System/Applications/Utilities/Terminal.app"),
+            InstalledApp(displayName: "Notas", bundleID: "com.apple.Notes", path: "/System/Applications/Notes.app"),
+            InstalledApp(displayName: "TextEdit", bundleID: "com.apple.TextEdit", path: "/System/Applications/TextEdit.app", alternateNames: ["Editor de Texto"]),
+            InstalledApp(displayName: "Safari", bundleID: "com.apple.Safari", path: "/Applications/Safari.app"),
+        ])
+        let engine = FastPathEngine(appResolver: catalog, system: .mac)
+        let names = ["Terminal", "Notas", "TextEdit", "Editor de Texto", "Safari"]
+        let pieces = Self.pieces(of: sentence)
+
+        func runLive(cuts: [String]) -> [String] {
+            var live = LiveSpeechCoordinator(fastPath: engine, applicationNames: { names })
+            var requests = cuts.flatMap { live.atThePause(Self.speech($0, locale: "pt-BR")) }
+            requests += live.ingest(Self.speech(sentence, isFinal: true, locale: "pt-BR"))
+            return requests.compactMap {
+                switch $0.kind {
+                case let .immediate(order), let .clauseTurn(order), let .finalTurn(order), let .stop(order): order.text
+                case let .corrected(_, final): "CORRECTED \(final)"
+                case .deferred, .finalHandled, .takeBack: nil
+                }
+            }
+        }
+
+        func runWhileSaid() -> [String] {
+            let rules = RequestAtAPause(fastPath: engine, applicationNames: { names }, locale: "pt-BR")
+            var ran: [String] = []
+            for piece in pieces + [sentence] {
+                while let order = rules.mayRunAlready(in: piece, after: ran) { ran.append(order) }
+            }
+            guard !ran.isEmpty else { return [sentence] }
+            guard case let .request(rest, _) = rules.rest(of: ran.joined(separator: ", "), in: sentence) else { return ran }
+            return ran + [rest]
+        }
+
+        var readings: [(String, [String])] = [
+            ("whole", [sentence]),
+            ("while said", runWhileSaid()),
+            ("held, at every word", runLive(cuts: pieces)),
+        ]
+        for (index, piece) in pieces.enumerated() {
+            readings.append(("held | \(piece) |", runLive(cuts: [piece])))
+            for second in pieces[(index + 1)...] {
+                readings.append(("held | \(piece) | \(second) |", runLive(cuts: [piece, second])))
+            }
+            let rules = RequestAtAPause(fastPath: engine, applicationNames: { names }, locale: "pt-BR")
+            if rules.mayRun(piece) {
+                if case let .request(rest, _) = rules.rest(of: piece, in: sentence) {
+                    readings.append(("called | \(piece) |", [piece, rest]))
+                } else {
+                    readings.append(("called | \(piece) |", [piece]))
+                }
+            }
+        }
+
+        for (how, texts) in readings {
+            var opened: [String] = []
+            var placed: [String: String] = [:]
+            var moves = 0
+            var asked: [String] = []
+            var last: AppRef?
+
+            func apply(_ text: String) {
+                let openIDs = Set(opened.compactMap { catalog.resolveExact(name: $0)?.bundleID })
+                let finder = CitedApplicationFinder(applications: catalog, openBundleIDs: { openIDs })
+                let order = engine.asAnOrder(Self.speech(text, isFinal: true, locale: "pt-BR"))
+                if let actions = WindowRequest.actions(for: order.text, front: last, applications: finder, on: .mac) {
+                    for action in actions {
+                        switch action {
+                        case let .openApplication(name):
+                            opened.append(name)
+                            let id = catalog.resolveExact(name: name)?.bundleID ?? "unknown.\(name)"
+                            last = AppRef(bundleID: id, name: name, pid: 1)
+                        default:
+                            moves += 1
+                            if let app = last?.name { placed[app] = (try? action.line(on: .mac)) ?? "?" }
+                        }
+                    }
+                    return
+                }
+                let decision = engine.evaluate(transcript: order, sessionOpen: true, snapshot: nil, lastActionLine: nil)
+                for action in decision.actions {
+                    if case let .openApplication(name) = action {
+                        opened.append(name)
+                        let id = catalog.resolveExact(name: name)?.bundleID ?? "unknown.\(name)"
+                        last = AppRef(bundleID: id, name: name, pid: 1)
+                    }
+                }
+                if let rest = decision.remainder { return apply(rest) }
+                if decision.route != .local || decision.clarification != nil { asked.append(order.text) }
+            }
+
+            for text in texts { apply(text) }
+            #expect(asked.isEmpty, "\(how) \(texts) asked=\(asked)")
+            #expect(opened == ["Terminal", "Notas"], "\(how) \(texts) opened=\(opened)")
+            #expect(placed == ["Terminal": "press ctrl+fn+right", "Notas": "press ctrl+fn+left"], "\(how) \(texts) placed=\(placed)")
+            if !allowsCorrectionMove {
+                #expect(moves == 2, "\(how) \(texts) moves=\(moves)")
+            }
+        }
+    }
+
+    @Test("A repeated place followed by another window order keeps the second window and does not repeat the first")
+    func repeatedPlaceFollowedByAnotherWindow() {
+        let catalog = InstalledAppsCatalog(initialApps: [
+            InstalledApp(displayName: "Terminal", bundleID: "com.apple.Terminal", path: "/System/Applications/Utilities/Terminal.app"),
+            InstalledApp(displayName: "Notas", bundleID: "com.apple.Notes", path: "/System/Applications/Notes.app"),
+            InstalledApp(displayName: "Safari", bundleID: "com.apple.Safari", path: "/Applications/Safari.app"),
+        ])
+        let engine = FastPathEngine(appResolver: catalog, system: .mac)
+        let sentence = "abre o Terminal na direita e abre o bloco de notas na esquerda na esquerda e abre o Safari na esquerda."
+        var live = LiveSpeechCoordinator(fastPath: engine, applicationNames: { ["Terminal", "Notas", "Safari"] })
+        var requests = live.atThePause(Self.speech("abre o Terminal na direita e abre o bloco de notas na esquerda", locale: "pt-BR"))
+        requests += live.ingest(Self.speech(sentence, isFinal: true, locale: "pt-BR"))
+        let texts = requests.compactMap {
+            switch $0.kind {
+            case let .immediate(order), let .finalTurn(order): order.text
+            default: nil
+            }
+        }
+        var opened: [String] = []
+        var placed: [String: String] = [:]
+        var last: AppRef?
+        let finder = CitedApplicationFinder(applications: catalog, openBundleIDs: { [] })
+        for text in texts {
+            let actions = WindowRequest.actions(for: text, front: last, applications: finder, on: .mac)
+            #expect(actions != nil, "\(text)")
+            for action in actions ?? [] {
+                switch action {
+                case let .openApplication(name):
+                    opened.append(name)
+                    last = AppRef(bundleID: catalog.resolveExact(name: name)?.bundleID, name: name, pid: 1)
+                default:
+                    if let name = last?.name { placed[name] = (try? action.line(on: .mac)) ?? "?" }
+                }
+            }
+        }
+        #expect(opened == ["Terminal", "Notas", "Safari"], "\(texts)")
+        #expect(placed == ["Terminal": "press ctrl+fn+right", "Notas": "press ctrl+fn+left", "Safari": "press ctrl+fn+left"], "\(texts)")
+    }
 }
