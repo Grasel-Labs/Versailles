@@ -779,6 +779,27 @@ package enum SecureFileStorage {
         }
     }
 
+    /// Reads `url` like `readData`, but returns nil only when the file does not exist.
+    /// Busy until the last wait is an error, never nil.
+    static func readDataIfPresent(
+        at url: URL,
+        errorLabel: String,
+        waits: [Int] = busyFileWaits,
+        sleep: (Int) -> Void = { Thread.sleep(forTimeInterval: Double($0) / 1000) },
+        read: (URL) throws -> Data = { try Data(contentsOf: $0) }
+    ) throws -> Data? {
+        do {
+            return try retryingBusyFile(waits: waits, sleep: sleep) { try read(url) }
+        } catch {
+            if isNotFoundError(error) { return nil }
+            throw SettingsFileFailure(
+                step: .read,
+                code: SettingsFileFailure.numericCode(of: error),
+                message: "Failed to read \(errorLabel)"
+            )
+        }
+    }
+
     /// The numeric Win32 code Foundation hides under `NSUnderlyingErrorKey`, found through its internal `Win32Error`.
     /// Once bridged to `NSError` the value loses the Win32 code, so `code` is read with reflection.
     static func windowsErrorCode(of error: any Error) -> Int? {
@@ -1696,8 +1717,11 @@ public struct ConfigurationStore: Sendable {
     /// Commits the new references only once their keys are safe: while the vault refuses, the old entry goes on working and
     /// the next opening tries again. The item of the old option stays available for rollback.
     public func loadIfPresent(migratingKeysIn secrets: any SecretStore) async throws -> ProvidersConfiguration? {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
-        let original = try load()
+        try await loadIfPresent(migratingKeysIn: secrets, sleep: { Thread.sleep(forTimeInterval: Double($0) / 1000) })
+    }
+
+    func loadIfPresent(migratingKeysIn secrets: any SecretStore, sleep: @Sendable (Int) -> Void) async throws -> ProvidersConfiguration? {
+        guard let original = try loadIfPresent(sleep: sleep) else { return nil }
         let (separated, moved) = original.separatingBorrowedKeys()
         let upgraded = separated.upgradingQuebraGalho()
         guard original != upgraded else {
@@ -1731,9 +1755,17 @@ public struct ConfigurationStore: Sendable {
 
     /// Returns the loaded configuration if the file exists, or `nil` when missing.
     public func loadIfPresent() throws -> ProvidersConfiguration? {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+        try loadIfPresent(sleep: { Thread.sleep(forTimeInterval: Double($0) / 1000) })
+    }
+
+    func loadIfPresent(sleep: (Int) -> Void) throws -> ProvidersConfiguration? {
+        guard let data = try SecureFileStorage.readDataIfPresent(
+            at: fileURL,
+            errorLabel: "providers configuration",
+            sleep: sleep
+        ) else {
             return nil
         }
-        return try load()
+        return try Self.decode(data)
     }
 }

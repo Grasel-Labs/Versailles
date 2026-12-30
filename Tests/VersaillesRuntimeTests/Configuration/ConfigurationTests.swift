@@ -302,6 +302,21 @@ struct ConfigurationTests {
         }
     }
 
+    @Test func loadIfPresentReturnsNilWhenTheFileIsMissing() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let config = ConfigurationStore(fileURL: dir.appendingPathComponent("providers.json"))
+        let onboarding = OnboardingStateStore(fileURL: dir.appendingPathComponent("onboarding.json"))
+        #expect(try config.loadIfPresent() == nil)
+        #expect(try onboarding.loadIfPresent() == nil)
+#if !os(Windows)
+        let link = dir.appendingPathComponent("broken.json")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: dir.appendingPathComponent("missing.json"))
+        #expect(try ConfigurationStore(fileURL: link).loadIfPresent() == nil)
+        #expect(try OnboardingStateStore(fileURL: link).loadIfPresent() == nil)
+#endif
+    }
+
     @Test func savesAtomicallyWith0600PermissionsAndNoTempLeftovers() throws {
         let tempDir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: tempDir) }

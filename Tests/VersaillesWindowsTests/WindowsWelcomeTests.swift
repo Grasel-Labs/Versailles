@@ -213,6 +213,67 @@ import WinSDK
         #expect(told.value > 0)
     }
 
+    @Test func onboardingLoadIfPresentWaitsForTheOtherProgramToLetTheFileGo() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("versailles-busy-onboarding-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("onboarding.json")
+        let store = OnboardingStateStore(fileURL: file)
+        var saved = OnboardingState()
+        saved.currentStep = .providers
+        try store.save(saved)
+
+        let handle = CreateFileW(wideString(file.path), DWORD(GENERIC_READ), 0, nil, DWORD(OPEN_EXISTING), DWORD(FILE_ATTRIBUTE_NORMAL), nil)
+        try #require(handle != INVALID_HANDLE_VALUE)
+        let held = HeldFile(handle)
+        defer { held.close() }
+        let waits = Locked<[Int]>([])
+
+        let loaded = try store.loadIfPresent(sleep: { milliseconds in
+            waits.update { $0.append(milliseconds) }
+            held.close()
+        })
+
+        #expect(waits.value == [10])
+        #expect(loaded == saved)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["onboarding.json"])
+    }
+
+    @Test func onboardingLoadIfPresentReportsBusyFileInsteadOfMissing() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("versailles-busy-onboarding-fails-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("onboarding.json")
+        let store = OnboardingStateStore(fileURL: file)
+        var saved = OnboardingState()
+        saved.currentStep = .providers
+        try store.save(saved)
+
+        let handle = CreateFileW(wideString(file.path), DWORD(GENERIC_READ), 0, nil, DWORD(OPEN_EXISTING), DWORD(FILE_ATTRIBUTE_NORMAL), nil)
+        try #require(handle != INVALID_HANDLE_VALUE)
+        let held = HeldFile(handle)
+        defer { held.close() }
+        let waits = Locked<[Int]>([])
+
+        do {
+            _ = try store.loadIfPresent(sleep: { milliseconds in
+                waits.update { $0.append(milliseconds) }
+            })
+            Issue.record("Expected busy onboarding loadIfPresent to fail")
+        } catch let failure as SettingsFileFailure {
+            #expect(failure.step == .read)
+            #expect([5, 32, 33].contains(failure.code))
+        } catch {
+            Issue.record("Expected SettingsFileFailure, got \(error)")
+        }
+        #expect(waits.value == [10, 20, 40, 80, 160, 320])
+        held.close()
+        #expect(try store.loadIfPresent() == saved)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["onboarding.json"])
+    }
+
     private final class LookCount: @unchecked Sendable {
         private let lock = NSLock()
         private var count = 0
