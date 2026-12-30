@@ -212,36 +212,26 @@ struct PersonInterventionTests {
         await harness.coordinator.stop()
     }
 
-    @Test func sendQuestionRepeatsAfterScreenChangeBetweenApprovalAndClick() async {
+    @Test(arguments: [
+        ("Enviar mensagem?", ConfirmationCategory.sendOrPublish, "Conversa A", "Conversa B", "Enviar", "envia a mensagem"),
+        ("Confirmar pagamento?", .payOrBuy, "Checkout 1", "Checkout 2", "Pagar", "faz o pagamento"),
+        ("Apagar item?", .deletePermanently, "Item 1", "Item 2", "Apagar", "apaga esse item"),
+    ])
+    func sendQuestionRepeatsAfterScreenChangeBetweenApprovalAndClick(
+        summary: String,
+        category: ConfirmationCategory,
+        firstTitle: String,
+        secondTitle: String,
+        buttonLabel: String,
+        requestText: String
+    ) async {
         await verifyQuestionRepeatsAfterInputBetweenApprovalAndClick(
-            summary: "Enviar mensagem?",
-            category: .sendOrPublish,
-            firstTitle: "Conversa A",
-            secondTitle: "Conversa B",
-            buttonLabel: "Enviar",
-            requestText: "envia a mensagem"
-        )
-    }
-
-    @Test func paymentQuestionRepeatsAfterScreenChangeBetweenApprovalAndClick() async {
-        await verifyQuestionRepeatsAfterInputBetweenApprovalAndClick(
-            summary: "Confirmar pagamento?",
-            category: .payOrBuy,
-            firstTitle: "Checkout 1",
-            secondTitle: "Checkout 2",
-            buttonLabel: "Pagar",
-            requestText: "faz o pagamento"
-        )
-    }
-
-    @Test func deletionQuestionRepeatsAfterScreenChangeBetweenApprovalAndClick() async {
-        await verifyQuestionRepeatsAfterInputBetweenApprovalAndClick(
-            summary: "Apagar item?",
-            category: .deletePermanently,
-            firstTitle: "Item 1",
-            secondTitle: "Item 2",
-            buttonLabel: "Apagar",
-            requestText: "apaga esse item"
+            summary: summary,
+            category: category,
+            firstTitle: firstTitle,
+            secondTitle: secondTitle,
+            buttonLabel: buttonLabel,
+            requestText: requestText
         )
     }
 
@@ -888,7 +878,8 @@ struct PersonInterventionTests {
         await harness.coordinator.stop()
     }
 
-    @Test func typedRequestIgnoresSingleSubmissionKeyRightAfterStart() async {
+    @Test(arguments: [UserInputEvent.keyPressed, .mouseClicked])
+    func typedRequestIgnoresSingleSubmissionKeyRightAfterStart(_ event: UserInputEvent) async {
         let screen = snapshot(windowTitle: "App", elements: [element("e1", title: "Abrir")])
         let observer = FakeObserver(snapshot: screen)
         let (holdStream, holdWrite) = AsyncThrowingStream<PlannedStep, Error>.makeStream()
@@ -900,35 +891,7 @@ struct PersonInterventionTests {
         let turn = Task { await harness.coordinator.runTurn(transcript: typedTranscript("abre isso")) }
         #expect(await waitUntil { await router.routedContexts.count == 1 })
 
-        await harness.coordinator.handleUserInputEvent(.keyPressed)
-        holdWrite.yield(.action(step))
-        holdWrite.yield(.control(.done))
-        holdWrite.finish()
-        let finished = await waitUntil(timeout: .seconds(2)) { await harness.coordinator.state == .idle }
-        if !finished, let next = harness.time.nextWake, next - harness.time.elapsed <= .milliseconds(700) {
-            harness.time.advance(by: .milliseconds(700))
-        }
-        await turn.value
-
-        #expect(await router.routedContexts.count == 1)
-        #expect(await harness.executor.executedSteps.count == 1)
-        #expect(harness.time.elapsed == .zero)
-        await harness.coordinator.stop()
-    }
-
-    @Test func typedRequestIgnoresSingleSubmissionClickRightAfterStart() async {
-        let screen = snapshot(windowTitle: "App", elements: [element("e1", title: "Abrir")])
-        let observer = FakeObserver(snapshot: screen)
-        let (holdStream, holdWrite) = AsyncThrowingStream<PlannedStep, Error>.makeStream()
-        let router = FakeTurnRouter(routeHandler: { _, _ in .planner(stream: holdStream) })
-        let harness = LoopTestHarness(observer: observer, router: router, stopsOnUserInput: { false })
-        let step = stepOn("e1", generation: 1)
-
-        await harness.coordinator.start()
-        let turn = Task { await harness.coordinator.runTurn(transcript: typedTranscript("abre isso")) }
-        #expect(await waitUntil { await router.routedContexts.count == 1 })
-
-        await harness.coordinator.handleUserInputEvent(.mouseClicked)
+        await harness.coordinator.handleUserInputEvent(event)
         holdWrite.yield(.action(step))
         holdWrite.yield(.control(.done))
         holdWrite.finish()

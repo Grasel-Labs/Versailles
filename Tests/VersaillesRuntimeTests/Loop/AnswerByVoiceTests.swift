@@ -1140,17 +1140,30 @@ struct AnswerByVoiceTests {
 
     @Test("a sentence of a video that starts as a stop does stops nothing", arguments: [
         "Para quem não me conhece, eu sou o apresentador", "Para começar, abra o aplicativo", "Espera que eu vou te mostrar",
-        "Segura essa informação", "cancela",
+        "Segura essa informação",
     ], [MeasuredVoice.loudspeaker, nil] as [MeasuredVoice?])
     func aVideoStopsNothing(words: String, measured: MeasuredVoice?) async {
-        // Nobody can tell who said "cancela": it is a no, which does no harm.
-        guard measured != nil || words != "cancela" else { return }
         let bench = Bench()
         let turn = await bench.ask(.shortcut, conversation: .playing)
         var said = bench.said(words, .openMicrophone, measured: measured)
         said.conversation = .playing
         await bench.coordinator.handleTranscript(said)
         await bench.staysAsking()
+        await bench.end(turn)
+    }
+
+    /// Nobody can tell who said "cancela": it is a no, which ends the question without running the step.
+    @Test func aVideoCancelaDeclinesTheQuestionWithoutRunning() async {
+        let bench = Bench()
+        let turn = await bench.ask(.shortcut, conversation: .playing)
+        var said = bench.said("cancela", .openMicrophone, measured: nil)
+        said.conversation = .playing
+        await bench.coordinator.handleTranscript(said)
+        await turn.value
+        #expect(await bench.coordinator.pendingQuestion == nil)
+        #expect(await bench.coordinator.state == .idle)
+        #expect(await bench.executor.executedSteps.isEmpty)
+        #expect(await bench.overlay.confirmationRequests.count == 1)
         await bench.end(turn)
     }
 

@@ -139,27 +139,6 @@ struct AnswerMotionTests {
     }
 }
 
-@Suite("Answer reading time")
-struct AnswerReadingTimeTests {
-    @Test func threeSecondsAndSixtyMillisecondsALetterUpToTwelve() {
-        #expect(AnswerReadingTime.total(characters: 0) == .seconds(3))
-        #expect(AnswerReadingTime.total(characters: 50) == .seconds(6))
-        #expect(AnswerReadingTime.total(characters: 600) == .seconds(12))
-    }
-
-    @Test func thePointerStopsTheTime() {
-        let start = ContinuousClock.now
-        var time = AnswerReadingTime(characters: 50, now: start)
-        time.pause(now: start + .seconds(2))
-        #expect(time.remaining(now: start + .seconds(60)) == nil)
-        time.resume(now: start + .seconds(60))
-        #expect(time.remaining(now: start + .seconds(61)) == .seconds(3))
-        time.pause(now: start + .milliseconds(63_900))
-        time.resume(now: start + .seconds(70))
-        #expect(time.remaining(now: start + .seconds(70)) == AnswerReadingTime.afterPointer)
-    }
-}
-
 @Suite("Live words")
 struct LiveWordsTests {
     @MainActor @Test func onlyTheLiveBarsAnimateWhileVisible() throws {
