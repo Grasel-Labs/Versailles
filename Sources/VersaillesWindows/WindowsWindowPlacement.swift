@@ -1,6 +1,7 @@
 import Foundation
 import WinSDK
 import VersaillesCore
+import VersaillesRuntime
 
 /// Minimize, maximize, hide and a place on the screen: asked of the window, never typed, and only by the name of the command (`WindowsCommand`). Ctrl+H
 /// opens a browser's history, Ctrl+M is not minimize, and F11 is full screen, which is not the same as a maximized window: a key that is
@@ -142,8 +143,8 @@ enum WindowsWindowPlacement {
             _ = try? move(entry.window, to: whole(for: entry.move.to, seeing: now), resizing: true)
         }
         var done = Array(repeating: false, count: entries.count)
-        var lastAsk = Array(repeating: Date.distantPast, count: entries.count)
-        let deadline = Date().addingTimeInterval(1.5)
+        var lastAsk = Array(repeating: Date(), count: entries.count), last = [Rect?](repeating: nil, count: entries.count)
+        let began = Date(), deadline = began.addingTimeInterval(1.5)
         while Date() < deadline {
             do { try await Task.sleep(for: .milliseconds(20)) } catch {
                 for entry in entries { _ = try? move(entry.window, to: entry.original.whole, resizing: true) }
@@ -156,17 +157,24 @@ enum WindowsWindowPlacement {
             var allDone = true
             for index in entries.indices where !done[index] {
                 let entry = entries[index], now = frames(of: entry.window)
-                if isAt(now.whole, whole(for: entry.move.to, seeing: now)) { done[index] = true; continue }
-                let own = Size(width: Double(now.seen.right - now.seen.left), height: Double(now.seen.bottom - now.seen.top))
-                let kept = entry.move.place.frame(in: entry.move.area, keeping: own)
-                let fallback = whole(for: kept, seeing: now)
-                if isAt(now.whole, fallback) && abs(own.width - entry.move.to.size.width) > 4 { done[index] = true; continue }
+                let seen = Rect(now.seen), rests = seen == last[index]
+                last[index] = seen
+                // One still where it was may only be late to answer: until then it has refused nothing.
+                let hasMoved = seen != Rect(entry.original.seen)
+                let progress = WindowSwapPlanner.progress(of: seen, toward: entry.move.to, at: entry.move.place, in: entry.move.area)
+                if progress == .arrived || progress == .keptOwnSize && rests && (hasMoved || Date().timeIntervalSince(began) >= 0.3) {
+                    done[index] = true
+                    continue
+                }
                 allDone = false
                 if Date().timeIntervalSince(lastAsk[index]) >= 0.1 {
                     lastAsk[index] = Date()
-                    let refusesSize = abs(own.width - entry.move.to.size.width) > 4 || abs(own.height - entry.move.to.size.height) > 4
-                    let target = refusesSize ? fallback : whole(for: entry.move.to, seeing: now)
-                    _ = try? move(entry.window, to: target, resizing: !refusesSize)
+                    let own = Size(width: Double(now.seen.right - now.seen.left), height: Double(now.seen.bottom - now.seen.top))
+                    let refusesSize = hasMoved && WindowSwapPlanner.refusesSize(of: seen, toward: entry.move.to)
+                    let target = refusesSize
+                        ? entry.move.place.frame(in: entry.move.area, keeping: own)
+                        : entry.move.to
+                    _ = try? move(entry.window, to: whole(for: target, seeing: now), resizing: !refusesSize)
                 }
             }
             if allDone {
@@ -177,18 +185,13 @@ enum WindowsWindowPlacement {
             }
         }
         for entry in entries { _ = try? move(entry.window, to: entry.original.whole, resizing: true) }
-        return .refused(app: entries[0].move.app)
+        return .refused(app: entries[done.firstIndex(of: false) ?? 0].move.app)
     }
 
     /// The whole frame that shows `seen` inside the invisible border of `now`.
     private static func whole(for seen: Rect, seeing now: (whole: RECT, seen: RECT)) -> RECT {
         RECT(left: LONG(seen.minX) - (now.seen.left - now.whole.left), top: LONG(seen.minY) - (now.seen.top - now.whole.top),
              right: LONG(seen.maxX) + (now.whole.right - now.seen.right), bottom: LONG(seen.maxY) + (now.whole.bottom - now.seen.bottom))
-    }
-
-    private static func isAt(_ whole: RECT, _ target: RECT) -> Bool {
-        abs(whole.left - target.left) <= 3 && abs(whole.top - target.top) <= 3
-            && abs(whole.right - target.right) <= 3 && abs(whole.bottom - target.bottom) <= 3
     }
 
     /// The program gets to it when it can: up to a second.

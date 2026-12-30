@@ -93,12 +93,13 @@ extension AXMenuCommand {
     public func performWindowMoves(_ moves: [WindowMove]) async -> WindowMoveOutcome {
         guard AXIsProcessTrusted(), !moves.isEmpty else { return moves.isEmpty ? .notEnoughWindows : .blocked(app: moves[0].app, why: .system) }
         guard !Task.isCancelled else { return .taken }
-        let screens = await Self.screens()
         let isCancelled = OSAllocatedUnfairLock(initialState: false)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 Self.queue.async {
-                    continuation.resume(returning: Self.moveTogether(moves, screens: screens, isCancelled: { isCancelled.withLock { $0 } }))
+                    continuation.resume(returning: Self.moveTogether(
+                        moves, find: { Self.movableWindow(id: $0.id, app: $0.app) },
+                        isCancelled: { isCancelled.withLock { $0 } }))
                 }
             }
         } onCancel: { isCancelled.withLock { $0 = true } }
@@ -137,14 +138,18 @@ extension AXMenuCommand {
 
     // MARK: - Moving both windows together (on `AXMenuCommand.queue`)
 
-    private static func moveTogether(
-        _ moves: [WindowMove], screens: [(frame: CGRect, visible: CGRect)], isCancelled: @Sendable () -> Bool
+    private struct SwapProgress { var last: Rect?; var rested = 0; var corrections = 0; var isDone = false }
+
+    static func moveTogether<W: MovableWindow & Sendable>(
+        _ moves: [WindowMove], find: @escaping @Sendable (WindowMove) -> W?,
+        forbids: @escaping @Sendable (AppRef) -> Bool = { SystemQuestion.forbidsMoving($0) },
+        isCancelled: @escaping @Sendable () -> Bool
     ) -> WindowMoveOutcome {
         guard moves.count >= 1 else { return .notEnoughWindows }
-        var windows: [(move: WindowMove, window: AXMovableWindow, original: Rect)] = []
+        var windows: [(move: WindowMove, window: W, original: Rect)] = []
         for move in moves {
-            if SystemQuestion.forbidsMoving(move.app) { return .blocked(app: move.app, why: .system) }
-            guard let window = movableWindow(id: move.id, app: move.app), let frame = window.frame else {
+            if forbids(move.app) { return .blocked(app: move.app, why: .system) }
+            guard let window = find(move), let frame = window.frame else {
                 return .blocked(app: move.app, why: .system)
             }
             if window.isFullScreen { return .blocked(app: move.app, why: .fullScreen) }
@@ -157,7 +162,6 @@ extension AXMenuCommand {
         let hands = windows.map { _ in Hands() }
         // Both are told first, before any wait: they move together, not one after the other.
         for entry in windows { tell(entry.window, entry.move.to) }
-        struct SwapProgress { var last: Rect?; var rested = 0; var corrections = 0; var isDone = false }
         var progress = Array(repeating: SwapProgress(), count: windows.count)
         let started = ContinuousClock.now
         let limit: Duration = .seconds(1.5), late: Duration = .milliseconds(300)
@@ -176,17 +180,21 @@ extension AXMenuCommand {
                     for one in windows { tell(one.window, one.original) }
                     return .refused(app: move.app)
                 }
-                if close(now, move.to, within: 2) {
+                let state = WindowSwapPlanner.progress(of: now, toward: move.to, at: move.place, in: move.area)
+                if state == .arrived {
                     progress[index].isDone = true
                     continue
                 }
-                let fallback = move.place.frame(in: move.area, keeping: now.size)
-                let keepsOwnSize = abs(now.size.width - move.to.size.width) > 4 || abs(now.size.height - move.to.size.height) > 4
-                let onFallback = abs(now.minX - fallback.minX) <= 2 && abs(now.minY - fallback.minY) <= 2
-                    && abs(now.size.width - fallback.size.width) <= 2 && abs(now.size.height - fallback.size.height) <= 2
-                if progress[index].rested >= 2, keepsOwnSize, onFallback {
-                    // It refuses that size: it keeps its own and leans on the right edge of the other's place.
-                    progress[index].isDone = true
+                if state == .keptOwnSize {
+                    // It refuses that size and rests on the place with its own: ready once it stops moving. One that was there
+                    // from the start may only be late to answer.
+                    progress[index].rested = now == progress[index].last ? progress[index].rested + 1 : 0
+                    progress[index].last = now
+                    if progress[index].rested >= 2, now != entry.original || started.duration(to: ContinuousClock.now) >= late {
+                        progress[index].isDone = true
+                        continue
+                    }
+                    allDone = false
                     continue
                 }
                 allDone = false
@@ -194,14 +202,17 @@ extension AXMenuCommand {
                 progress[index].last = now
                 if progress[index].rested >= 2 {
                     let elapsed = started.duration(to: ContinuousClock.now)
-                    guard progress[index].corrections < 3, elapsed < late else {
+                    guard elapsed < late else {
                         for one in windows { tell(one.window, one.original) }
                         return .refused(app: move.app)
                     }
+                    // A busy program answers late: it is told again now and then, and waited for until then.
+                    guard elapsed >= .milliseconds(100) * progress[index].corrections else { continue }
                     progress[index].corrections += 1
                     progress[index].rested = 0
-                    if keepsOwnSize {
-                        tell(entry.window, fallback)
+                    // One still where it was has refused nothing yet.
+                    if now != entry.original, WindowSwapPlanner.refusesSize(of: now, toward: move.to) {
+                        tell(entry.window, move.place.frame(in: move.area, keeping: now.size))
                     } else {
                         tell(entry.window, move.to)
                     }

@@ -15,6 +15,16 @@ public enum WindowSwapPlan: Hashable, Sendable {
     case notEnough
 }
 
+/// How far one window of a swap is from where it was told to go.
+public enum WindowMoveProgress: Hashable, Sendable {
+    /// It has the frame it was asked for, within three points.
+    case arrived
+    /// It kept its own size and rests on the place it was given.
+    case keptOwnSize
+    /// It is still on its way.
+    case moving
+}
+
 /// The pure choice of which windows a swap takes and where each one goes.
 public enum WindowSwapPlanner {
     public static func plan(
@@ -300,6 +310,26 @@ public enum WindowSwapPlanner {
         guard first.id != second.id, first.frame != second.frame else { return .notEnough }
         return .swaps([move(of: first, to: second), move(of: second, to: first)])
     }
+
+    /// Where a window is in the swap: arrived, resting at its place with its own size, or still on its way.
+    public static func progress(of now: Rect, toward target: Rect, at place: WindowPlace, in area: Rect) -> WindowMoveProgress {
+        if !refusesSize(of: now, toward: target), edgesClose(now, target) { return .arrived }
+        guard refusesSize(of: now, toward: target) else { return .moving }
+        let fallback = place.frame(in: area, keeping: now.size)
+        return edgesClose(now, fallback) ? .keptOwnSize : .moving
+    }
+
+    /// Whether `now` differs from the size asked for by more than what counts as arrived, in either dimension.
+    public static func refusesSize(of now: Rect, toward target: Rect) -> Bool {
+        abs(now.size.width - target.size.width) > tolerance || abs(now.size.height - target.size.height) > tolerance
+    }
+
+    private static func edgesClose(_ one: Rect, _ other: Rect) -> Bool {
+        abs(one.minX - other.minX) <= tolerance && abs(one.minY - other.minY) <= tolerance
+            && abs(one.maxX - other.maxX) <= tolerance && abs(one.maxY - other.maxY) <= tolerance
+    }
+
+    private static let tolerance = 3.0
 
     private static func areaOf(_ rect: Rect) -> Double { max(0, rect.size.width) * max(0, rect.size.height) }
 }

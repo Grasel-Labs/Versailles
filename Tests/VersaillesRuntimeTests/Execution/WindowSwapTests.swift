@@ -424,6 +424,38 @@ struct WindowSwapTests {
         let finder = CitedApplicationFinder(applications: apps, openBundleIDs: { ["com.apple.Safari", "com.apple.Notes"] })
         #expect(WindowRequest.actions(for: request, front: nil, applications: finder, on: .mac, hasRecentPair: true) == nil, "\(request)")
     }
+
+    @Test("A window on its way is arrived, kept at its place, or still moving", arguments: [
+        ("height", 0, WindowMoveProgress.arrived),
+        ("height", 1, .arrived), ("height", 2, .arrived),
+        ("height", 3, .arrived), ("height", 4, .keptOwnSize), ("height", 5, .keptOwnSize), ("height", 9, .keptOwnSize),
+        ("width", 0, .arrived),
+        ("width", 1, .arrived), ("width", 2, .arrived),
+        ("width", 3, .arrived), ("width", 4, .keptOwnSize), ("width", 5, .keptOwnSize), ("width", 9, .keptOwnSize),
+        ("both", 0, .arrived),
+        ("both", 1, .arrived), ("both", 2, .arrived),
+        ("both", 3, .arrived), ("both", 4, .keptOwnSize), ("both", 5, .keptOwnSize), ("both", 9, .keptOwnSize),
+    ] as [(String, Double, WindowMoveProgress)])
+    func windowMoveProgress(_ axis: String, _ less: Double, _ expected: WindowMoveProgress) {
+        let area = Rect(x: 0, y: 25, width: 1440, height: 900)
+        let place = WindowPlace.left
+        let target = place.frame(in: area)
+        let size: Size
+        switch axis {
+        case "height": size = Size(width: target.size.width, height: target.size.height - less)
+        case "width": size = Size(width: target.size.width - less, height: target.size.height)
+        default: size = Size(width: target.size.width - less, height: target.size.height - less)
+        }
+        let kept = place.frame(in: area, keeping: size)
+        #expect(WindowSwapPlanner.progress(of: kept, toward: target, at: place, in: area) == expected)
+        let elsewhere = Rect(x: kept.minX + 100, y: kept.minY + 100, width: size.width, height: size.height)
+        #expect(WindowSwapPlanner.progress(of: elsewhere, toward: target, at: place, in: area) == .moving)
+    }
+
+    @Test("A window that did not move is still on its way")
+    func unmovedWindowProgress() {
+        #expect(WindowSwapPlanner.progress(of: Self.leftHalf, toward: Self.rightHalf, at: .right, in: Self.area) == .moving)
+    }
 }
 
 /// A menu that answers the swap from the test and keeps what it was asked to move and to put back.

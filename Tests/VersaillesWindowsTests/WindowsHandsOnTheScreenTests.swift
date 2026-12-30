@@ -19,6 +19,8 @@ final class TouchedWindow: @unchecked Sendable {
     /// A field to write in, all over it.
     private(set) var field: HWND?
     private let className: String
+    /// The height of a line of text, for a window that only takes whole ones, as a terminal does.
+    private let line: Int32?
 
     /// Whether there is a desktop to touch: a service has none, and neither has a computer that is locked.
     static let hasScreen: Bool = {
@@ -29,7 +31,8 @@ final class TouchedWindow: @unchecked Sendable {
     }()
 
     /// `isSizable`: with the frame of an ordinary window, which can be made larger and smaller.
-    init(withField: Bool = false, isSizable: Bool = false) {
+    init(withField: Bool = false, isSizable: Bool = false, line: Int32? = nil) {
+        self.line = line
         className = "VersaillesTouchedWindow-\(UUID().uuidString)"
         let ready = DispatchSemaphore(value: 0)
         Thread.detachNewThread { [self] in
@@ -41,6 +44,10 @@ final class TouchedWindow: @unchecked Sendable {
                 kind.lpfnWndProc = { window, message, wide, long in
                     if let window, let owner = TouchedWindow.table.withLock({ TouchedWindow.byHandle[handleValue(window)] }) {
                         owner.lock.withLock { owner.recorded.append(Heard(message: message, wide: wide, long: long)) }
+                        if let line = owner.line, message == UINT(WM_WINDOWPOSCHANGING),
+                           let asked = UnsafeMutablePointer<WINDOWPOS>(bitPattern: Int(long)), asked.pointee.flags & UINT(SWP_NOSIZE) == 0 {
+                            asked.pointee.cy -= asked.pointee.cy % line
+                        }
                     }
                     if message == UINT(WM_DESTROY) { PostQuitMessage(0) }
                     return DefWindowProcW(window, message, wide, long)
@@ -514,6 +521,30 @@ extension WindowsPillTests {
         // The same again: the window that is already there.
         #expect(try await apps.open(application: "shell:Downloads").pid == front.pid)
         #expect(foregroundWindow().map { handleValue($0.handle) } == handleValue(front.handle))
+    }
+
+    /// A window that only takes whole lines never has the exact frame of the other one: both stay where they went, and come back on undo.
+    @Test func aWindowOfWholeLinesStaysSwapped() async throws {
+        let lines = TouchedWindow(isSizable: true, line: 37), plain = TouchedWindow(isSizable: true)
+        defer { lines.close(); plain.close() }
+        let first: HWND = try #require(lines.window), second: HWND = try #require(plain.window)
+        #expect(try await WindowsWindowPlacement.place(first, at: .left))
+        #expect(try await WindowsWindowPlacement.place(second, at: .right))
+        let left = WindowsWindowPlacement.visibleFrame(of: first), right = WindowsWindowPlacement.visibleFrame(of: second)
+        let area = try #require(WindowsWindowPlacement.workArea(of: first)), app = AppRef(bundleID: nil, name: "Versailles test", pid: 1)
+        #expect(abs(left.size.height - right.size.height) > 4)
+
+        let began = ContinuousClock.now
+        let outcome = await WindowsWindowPlacement.swap([
+            WindowMove(id: UInt64(handleValue(first)), app: app, from: left, to: right, place: .right, area: area),
+            WindowMove(id: UInt64(handleValue(second)), app: app, from: right, to: left, place: .left, area: area),
+        ])
+        #expect(began.duration(to: .now) < .milliseconds(700))
+        guard case let .done(undo) = outcome else { Issue.record("\(outcome)"); return }
+        #expect(undo.map(\.frame) == [left, right])
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(abs(WindowsWindowPlacement.visibleFrame(of: first).maxX - right.maxX) <= 2)
+        #expect(abs(WindowsWindowPlacement.visibleFrame(of: second).minX - left.minX) <= 2)
     }
 
     /// Of two windows of a program, what is said is about the one in front, not about the largest.

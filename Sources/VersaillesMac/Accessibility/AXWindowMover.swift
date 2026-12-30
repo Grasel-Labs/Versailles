@@ -247,9 +247,16 @@ protocol MovableWindow {
     var frame: Rect? { get }
     /// Not hidden, in the Dock or in a screen of its own.
     var isShown: Bool { get }
+    var isFullScreen: Bool { get }
+    var canMove: Bool { get }
     func isSame(as other: Self) -> Bool
     func move(to origin: Point)
     func resize(to size: Size)
+}
+
+extension MovableWindow {
+    var isFullScreen: Bool { false }
+    var canMove: Bool { true }
 }
 
 /// Only the name of a window, which any thread may ask about: nothing in it changes.
