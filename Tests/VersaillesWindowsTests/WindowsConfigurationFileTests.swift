@@ -51,4 +51,31 @@ struct WindowsConfigurationFileTests {
         #expect(try store.load() == changed)
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["providers.json"])
     }
+
+    @Test func aReadWaitsForTheOtherProgramToLetTheFileGo() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("versailles-busy-read-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("providers.json")
+        let store = ConfigurationStore(fileURL: file)
+        try store.save(.defaults)
+        var changed = ProvidersConfiguration.defaults
+        changed.providers = []
+        try store.save(changed)
+
+        let handle = CreateFileW(wideString(file.path), DWORD(GENERIC_READ), 0, nil, DWORD(OPEN_EXISTING), DWORD(FILE_ATTRIBUTE_NORMAL), nil)
+        try #require(handle != INVALID_HANDLE_VALUE)
+        let held = HeldFile(handle)
+        Thread.detachNewThread {
+            Sleep(100)
+            held.close()
+        }
+
+        let loaded = try store.load()
+        held.close()
+
+        #expect(loaded == changed)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["providers.json"])
+    }
 }

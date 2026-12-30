@@ -174,7 +174,7 @@ public final class ShellModel {
         } catch {
             ShortcutTrace.log("load failed: \(ShortcutTrace.describe(error))", level: .error)
             ready = false
-            await FailureReportingModel.shared.recordSettingsFailure(code: "settings.load")
+            await FailureReportingModel.shared.recordSettingsFailure(code: "settings.load", error: error)
             notice = appText("Não foi possível ler os ajustes. Confira os arquivos de configuração e tente novamente.", "Couldn't read the settings. Check the configuration files and try again.")
         }
     }
@@ -314,7 +314,7 @@ public final class ShellModel {
             } catch let error as UnsuitableModel {
                 notice = error.message
             } catch {
-                await FailureReportingModel.shared.recordSettingsFailure(code: "settings.save")
+                await FailureReportingModel.shared.recordSettingsFailure(code: "settings.save", error: error)
                 notice = appText("Não foi possível salvar. Confira os dados, as permissões e o acesso às Chaves.", "Couldn't save. Check the details, the permissions, and access to the keychain.")
             }
             await update()

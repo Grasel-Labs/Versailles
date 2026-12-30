@@ -44,6 +44,31 @@ struct FailureReportingModelTests {
         #expect(((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []).isEmpty)
     }
 
+    @Test func settingsFailureMessageCarriesStepAndNumericCodeWithoutFileDetails() async throws {
+        let id = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: id))
+        let directory = FileManager.default.temporaryDirectory.appending(path: id)
+        defer {
+            defaults.removePersistentDomain(forName: id)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let model = FailureReportingModel(directory: directory, defaults: defaults, version: "1")
+        await model.update(enabled: true)
+        let failure = SettingsFileFailure(step: .replace, code: 32, message: "Failed to replace providers configuration")
+        await model.recordSettingsFailure(code: "settings.save", error: failure)
+        await model.recordSettingsFailure(code: "settings.save")
+        let entries = try await model.store.recentEntries()
+        #expect(entries.count == 2)
+        #expect(entries[0].code == "settings.save")
+        #expect(entries[0].message == "Settings operation failed (replace, 32)")
+        #expect(entries[1].message == "Settings operation failed")
+        let logs = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        for url in logs {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            #expect(!text.contains("providers.json") && !text.contains("/Users/") && !text.contains("Failed to replace"))
+        }
+    }
+
     @Test func packagedAddressDecidesWhetherSendingExists() {
         func endpoint(_ value: Any?) -> URL? {
             FailureReportWindow.configuredEndpoint(in: value.map { ["VersaillesReportURL": $0] } ?? [:])

@@ -990,6 +990,142 @@ struct ConfigurationTests {
         #expect(waits.isEmpty)
     }
 
+    @Test func aBusyReadIsTriedAgainAfterTwoWaits() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("providers.json")
+        let saved = try JSONEncoder().encode(ProvidersConfiguration.defaults)
+        try saved.write(to: file)
+        var waits: [Int] = []
+        var attempts = 0
+        let data = try SecureFileStorage.readData(
+            at: file,
+            errorLabel: "providers configuration",
+            sleep: { waits.append($0) }
+        ) { _ in
+            attempts += 1
+            if attempts <= 2 { throw busyFileError(32) }
+            return saved
+        }
+        #expect(data == saved)
+        #expect(attempts == 3)
+        #expect(waits == [10, 20])
+    }
+
+    @Test func aReadBusyForeverFailsAfterSixWaitsWithStepAndCode() {
+        let file = URL(fileURLWithPath: "/nonexistent-versailles-read")
+        var waits: [Int] = []
+        var attempts = 0
+        do {
+            _ = try SecureFileStorage.readData(
+                at: file,
+                errorLabel: "providers configuration",
+                sleep: { waits.append($0) }
+            ) { _ in
+                attempts += 1
+                throw busyFileError(33)
+            }
+            Issue.record("Expected busy read failure")
+        } catch let failure as SettingsFileFailure {
+            #expect(failure.step == .read)
+            #expect(failure.code == 33)
+            #expect(failure.message == "Failed to read providers configuration")
+        } catch {
+            Issue.record("Expected SettingsFileFailure, got \(error)")
+        }
+        #expect(attempts == 7)
+        #expect(waits == [10, 20, 40, 80, 160, 320])
+    }
+
+    @Test func aMissingFileFailsAtOnceWithTheSameReadError() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let missing = dir.appendingPathComponent("missing.json")
+        var waits: [Int] = []
+        var attempts = 0
+        do {
+            _ = try SecureFileStorage.readData(
+                at: missing,
+                errorLabel: "providers configuration",
+                sleep: { waits.append($0) }
+            ) { url in
+                attempts += 1
+                return try Data(contentsOf: url)
+            }
+            Issue.record("Expected missing file failure")
+        } catch let failure as SettingsFileFailure {
+            #expect(failure.step == .read)
+            #expect(failure.message == "Failed to read providers configuration")
+            #expect(failure.code != 0)
+        } catch {
+            Issue.record("Expected SettingsFileFailure, got \(error)")
+        }
+        #expect(attempts == 1)
+        #expect(waits.isEmpty)
+        let store = ConfigurationStore(fileURL: missing)
+        #expect(throws: Error.self) { _ = try store.load() }
+    }
+
+    @Test func aCorruptFileFailsAtOnceWithTheSameDecodeError() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("providers.json")
+        try Data("{corrupt".utf8).write(to: file)
+        var waits: [Int] = []
+        var attempts = 0
+        let data = try SecureFileStorage.readData(
+            at: file,
+            errorLabel: "providers configuration",
+            sleep: { waits.append($0) }
+        ) { url in
+            attempts += 1
+            return try Data(contentsOf: url)
+        }
+        #expect(attempts == 1)
+        #expect(waits.isEmpty)
+        #expect(throws: VersaillesError.self) { _ = try ConfigurationStore.decode(data) }
+        let store = ConfigurationStore(fileURL: file)
+        #expect(throws: VersaillesError.self) { _ = try store.load() }
+    }
+
+    @Test func aFailingStepAfterTheReplaceDoesNotUndoSave() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("providers.json")
+        let store = ConfigurationStore(fileURL: file)
+        try store.save(.defaults)
+        let replacement = try Data(contentsOf: file)
+        var older = ProvidersConfiguration.defaults
+        older.providers = []
+        try store.save(older)
+
+        var attributeCalls = 0
+        var failedAfterReplace = false
+        try SecureFileStorage.writeAtomically(
+            replacement,
+            to: file,
+            errorLabel: "providers configuration",
+            waits: [],
+            sleep: { _ in },
+            setAttributes: { fileManager, attributes, path in
+                attributeCalls += 1
+                if path == file.path {
+                    failedAfterReplace = true
+                    throw NSError(domain: NSCocoaErrorDomain, code: CocoaError.Code.fileWriteNoPermission.rawValue)
+                }
+                try fileManager.setAttributes(attributes, ofItemAtPath: path)
+            }
+        )
+#if os(Windows)
+        #expect(attributeCalls == 0)
+        #expect(!failedAfterReplace)
+#else
+        #expect(failedAfterReplace)
+        #expect(attributeCalls >= 2)
+#endif
+        #expect(try store.load() == .defaults)
+    }
+
     private func decodeSingleProviderBaseURL(_ rawBaseURL: String) throws -> ProvidersConfiguration {
         let json = """
         {

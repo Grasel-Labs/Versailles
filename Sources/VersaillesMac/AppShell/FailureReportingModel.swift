@@ -48,9 +48,13 @@ public final class FailureReportingModel {
         }
     }
 
-    func recordSettingsFailure(code: String) async {
+    func recordSettingsFailure(code: String, error: (any Error)? = nil) async {
         guard enabled else { return }
-        try? await store.record(area: .configuration, code: code, message: "Settings operation failed")
+        try? await store.record(
+            area: .configuration,
+            code: code,
+            message: SettingsFileFailure.logMessage(for: error)
+        )
         revision += 1
     }
 }
